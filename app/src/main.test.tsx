@@ -2,10 +2,37 @@
 import { act } from 'react'
 import { expect, test, vi } from 'vitest'
 
+const scene = vi.hoisted(()=>({ready:undefined as undefined | (()=>void)}))
+vi.mock('./scene/Scene',()=>({
+  Scene:({move,miss,idle,loop,debug,onReady}:{
+    move:string,miss:boolean,idle:boolean,loop?:boolean,debug?:boolean,onReady?:()=>void
+  })=>{
+    scene.ready = onReady
+    return <div className="scene" data-move={move} data-idle={idle} data-debug={debug} data-miss={miss} data-loop={loop}/>
+  }
+}))
+
+test('the clip browser loops a valid move with optional dodge and frame counter', async()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+  document.body.innerHTML = '<div id="root"></div>'
+  history.replaceState(null,'','?scene=belly-slide&miss=1&debug=1')
+  try {
+    await act(async()=>{await import('./main')})
+    expect(document.querySelector<HTMLElement>('.scene')?.dataset).toMatchObject({
+      move:'belly-slide',idle:'false',loop:'true',debug:'true',miss:'true'
+    })
+    expect(document.querySelector('header')).toBeNull()
+  } finally {
+    history.replaceState(null,'','/')
+    vi.resetModules()
+    vi.unstubAllGlobals()
+  }
+})
+
 test('free match, hidden pick, keyboard, speed change, replay and restart', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
   vi.spyOn(Math,'random').mockReturnValue(0.25)
-  vi.useFakeTimers({toFake:['setInterval','clearInterval','performance']})
+  vi.useFakeTimers({toFake:['setInterval','clearInterval','setTimeout','clearTimeout','performance']})
   document.body.innerHTML = '<div id="root"></div>'
   const read = (selector:string) => document.querySelector(selector)?.textContent
   function click(text:string) {
@@ -14,10 +41,24 @@ test('free match, hidden pick, keyboard, speed change, replay and restart', asyn
     act(()=>button!.click())
   }
   const wait = (ms:number) => act(()=>{vi.advanceTimersByTime(ms)})
+  const ready = () => act(()=>{scene.ready!()})
+  const finishRound = () => {
+    ready()
+    wait(2000)
+    wait(10000)
+    expect(document.querySelector<HTMLElement>('.scene')?.dataset.idle).toBe('false')
+    ready()
+    wait(4200)
+  }
   try {
     await act(async()=>{await import('./main')})
     click('Play free')
     click('PENGU')
+    expect(document.querySelector<HTMLElement>('.arena .scene')?.dataset).toMatchObject({move:'iceberg-drop',idle:'true'})
+    expect(document.querySelector('.arena .chart')).toBeTruthy()
+    wait(3000)
+    expect(read('.status')).toContain('Pick a line')
+    ready()
     expect(document.querySelector('input')?.checked).toBe(true)
     expect(document.querySelectorAll('.level')).toHaveLength(7)
     act(()=>{window.dispatchEvent(new KeyboardEvent('keydown',{key:'1'}))})
@@ -32,13 +73,25 @@ test('free match, hidden pick, keyboard, speed change, replay and restart', asyn
     click('2x')
     wait(5000)
     expect(read('.status b:last-child')).toMatch(/Hit|Miss/)
-    wait(1000)
+    expect(document.querySelector<HTMLElement>('.scene')?.dataset.idle).toBe('false')
+    wait(8000)
+    expect(read('.status b:last-child')).toMatch(/Hit|Miss/)
+    ready()
+    wait(2000)
+    click('1x')
+    wait(2199)
+    expect(read('.status b:last-child')).toMatch(/Hit|Miss/)
+    wait(1)
+    expect(read('.status')).toContain('Pick a line')
+    click('2x')
     expect(document.querySelector('.level.spent')).toBeTruthy()
-    wait(39000)
+    finishRound()
+    finishRound()
+    if (!document.querySelector('tbody')) finishRound()
     expect(document.querySelectorAll('tbody tr').length).toBeGreaterThanOrEqual(3)
     const before = read('tbody tr:last-child td:nth-child(2)')
     click('Replay last round with a different line')
-    wait(13000)
+    finishRound()
     expect(read('tbody tr:last-child td:nth-child(2)')).not.toBe(before)
     click('Play again')
     expect(read('h1')).toContain('Choose your side')

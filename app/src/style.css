@@ -40,16 +40,29 @@ small,.hint,footer{color:var(--muted)}
 .status b{width:23%;color:var(--lime)}
 .hit{animation:pop .45s ease-out}
 @keyframes pop{50%{transform:scale(1.25);color:white}}
-.chart{position:relative;height:clamp(340px,48vh,495px);background:#151a22;border-radius:0 0 12px 12px;border:1px solid var(--edge)}
+.playing{max-width:960px}
+.preview{position:fixed;inset:0;display:grid;place-items:center;background:#000}
+.scene{position:relative;display:block;width:100%;aspect-ratio:16/9;overflow:hidden}
+.scene canvas{display:block;width:100%;height:100%}
+.scene>small,.scene>span{z-index:3;pointer-events:none}
+.preview .scene{width:min(100vw,177.77778dvh)}
+.arena{position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1fr);align-items:center;min-height:340px;background:#111620;border-radius:0 0 12px 12px;overflow:hidden}
+.chart{position:absolute;inset:0;background:linear-gradient(90deg,#070d18cc,rgba(7,13,24,.32) 32% 68%,#070d18cc);text-shadow:0 1px 4px #000}
+.reveal .chart{inset:3% 2% auto auto;width:27%;aspect-ratio:2.8;background:#0c1421c9;border:1px solid #ffffff35;border-radius:6px}
+.reveal .plot{inset:0 6px}
+.reveal .level :is(b,kbd,small){display:none}
+.reveal .level{padding-inline:6px}
+.reveal .level:not(.active){opacity:.35}
+.reveal .plot i{width:5px;height:5px}
 .plot{position:absolute;inset:0 70px 0 72px;pointer-events:none;z-index:2;background:repeating-linear-gradient(90deg,#ffffff08 0 1px,transparent 1px 25%)}
-.plot svg{width:100%;height:100%;overflow:visible}
+.plot svg{width:100%;height:100%;overflow:visible;filter:drop-shadow(0 1px 2px #000)}
 .plot i{position:absolute;transform:translate(-50%,-50%);width:9px;height:9px;border-radius:50%;background:white;box-shadow:0 0 10px white}
 .level{position:absolute;left:0;right:0;display:flex;align-items:center;height:10%;transform:translateY(-50%);gap:7px;padding:0 8px}
 .level b{width:36px;border-radius:6px;background:#303946;padding:5px 0}
-.level kbd{color:#a5aebe;width:14px}
-.level span{flex:1;border-top:1px dashed #667487}
-.level small{width:50px}
-.level.active b,.level:enabled:hover b{background:var(--lime);color:#141820}
+.level kbd{color:#e5ebf4;width:14px}
+.level span{flex:1;border-top:1px dashed #dfebff80}
+.level small{width:50px;color:#e5ebf4}
+.level.active b,.level:enabled:hover b{background:var(--lime);color:#141820;text-shadow:none}
 .level.active span{border-top:2px solid var(--lime)}
 .level.spent{opacity:.35;text-decoration:line-through}
 .controls{padding-top:14px;font-size:14px}
