@@ -39,3 +39,29 @@ it('fades only the pixels that run into the cell border', () => {
   expect(alpha(2, 10)).toBeGreaterThan(alpha(0, 10))
   expect(alpha(2, 10)).toBeLessThan(255)
 })
+
+it('fades cut-off side edges over the wide band, the top over twice that, and keeps the ground edge narrow', () => {
+  const sheet = Buffer.alloc(40 * 40 * 4)
+  for (let y = 0; y < 40; y++) for (let x = 0; x < 40; x++) sheet[(y * 40 + x) * 4 + 3] = 255
+  const cell = cropCell(sheet, 40, 0, 0, 40, 40, 4, 12)
+  const alpha = (x, y) => cell.pixels[(y * cell.w + x) * 4 + 3]
+  expect(alpha(20, 30)).toBe(255)
+  expect(alpha(6, 30)).toBeLessThan(255)
+  expect(alpha(12, 30)).toBe(255)
+  expect(alpha(33, 30)).toBeLessThan(255)
+  expect(alpha(20, 18)).toBeLessThan(255)
+  expect(alpha(20, 33)).toBe(255)
+  expect(alpha(20, 38)).toBeLessThan(255)
+})
+
+it('keeps the narrow band where only a few pixels touch an edge', () => {
+  const sheet = Buffer.alloc(40 * 40 * 4)
+  for (let y = 10; y < 30; y++) for (let x = 0; x < 30; x++) {
+    if (x < 8 && (y < 18 || y > 19)) continue
+    sheet[(y * 40 + x) * 4 + 3] = 255
+  }
+  const cell = cropCell(sheet, 40, 0, 0, 40, 40, 4, 12)
+  const alpha = (x, y) => cell.pixels[(y * cell.w + x) * 4 + 3]
+  expect(cell).toMatchObject({ cy: 10 })
+  expect(alpha(6, 8)).toBe(255)
+})

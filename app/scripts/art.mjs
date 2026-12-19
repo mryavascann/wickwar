@@ -26,7 +26,12 @@ export function anchor(pixels, w, h) {
 
 // Drawings sometimes run past their grid cell on the sheet; feather fades the
 // last pixels before the cell border so a cut-off spray never shows a hard edge.
-export function cropCell(sheet, stride, left, top, width, height, feather = 0) {
+// A top or side edge that the drawing really runs into fades over the wider
+// band and the top over twice that, since falling ice is cut there. The bottom
+// edge is the ground line, where feet stand, so it stays narrow.
+const CUT = 24
+
+export function cropCell(sheet, stride, left, top, width, height, feather = 0, wide = feather) {
   let x0 = width, y0 = height, x1 = -1, y1 = -1
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
@@ -45,13 +50,25 @@ export function cropCell(sheet, stride, left, top, width, height, feather = 0) {
     sheet.copy(pixels, 4 * w * y, offset, offset + 4 * w)
   }
   if (feather > 0) {
+    const solid = (x, y) => sheet[4 * ((top + y) * stride + left + x) + 3] > 128
+    let l = 0, r = 0, t = 0
+    for (let y = 0; y < height; y++) { l += solid(0, y); r += solid(width - 1, y) }
+    for (let x = 0; x < width; x++) t += solid(x, 0)
+    const band = n => n >= CUT ? Math.max(feather, wide) : feather
+    const edges = [[band(l), x => x0 + x, () => 0], [band(r), x => width - 1 - x0 - x, () => 0],
+      [t >= CUT ? 2 * Math.max(feather, wide) : feather, () => 0, y => y0 + y], [feather, () => 0, y => height - 1 - y0 - y]]
+    const fade = (d, f) => {
+      if (d >= f) return 1
+      const s = (d + .5) / f
+      return s * s * (3 - 2 * s)
+    }
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
-        const d = Math.min(x0 + x, y0 + y, width - 1 - x0 - x, height - 1 - y0 - y)
-        if (d >= feather) continue
-        const t = (d + .5) / feather
+        let k = 1
+        for (const [f, dx, dy] of edges) k = Math.min(k, fade(dx(x) + dy(y), f))
+        if (k === 1) continue
         const i = 4 * (y * w + x) + 3
-        pixels[i] = Math.round(pixels[i] * t * t * (3 - 2 * t))
+        pixels[i] = Math.round(pixels[i] * k)
       }
     }
   }
@@ -79,7 +96,7 @@ async function atlas(key) {
   const cells = single
     ? [{ pixels: data, w: width, h: height, cx: width / 2, cy: height / 2 }]
     : Array.from({ length: 12 }, (_, i) => cropCell(data, width,
-      (i % 4) * width / 4 + 6, Math.floor(i / 4) * height / 3 + 6, width / 4 - 12, height / 3 - 12, 16))
+      (i % 4) * width / 4 + 6, Math.floor(i / 4) * height / 3 + 6, width / 4 - 12, height / 3 - 12, 16, 48))
 
   // Group similar heights, keeping the frame array in playback order.
   let packedWidth = 0, packedHeight = 0
