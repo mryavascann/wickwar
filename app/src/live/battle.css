@@ -10,6 +10,7 @@
 .live-picks .spent{opacity:.4;text-decoration:line-through}
 .live-chart{z-index:1;overflow:hidden;border-radius:0 0 12px 12px}
 .live-chart .plot{inset-inline:52px 65px}
+.live-stage.reveal .plot{inset-inline:6px}
 .live-chart .level{font:600 13px monospace}
 @media(max-width:540px){
   .live-picks kbd{display:none}

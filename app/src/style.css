@@ -79,7 +79,9 @@ td,th{padding:14px 0;border-bottom:1px solid var(--edge)}
 th{color:var(--muted)}
 footer{font:12px/1.55 Arial;margin:24px auto 0;max-width:465px}
 @media(max-width:480px){
- main{padding-inline:10px}
+ header{position:sticky;line-height:1.4;text-wrap:balance}
+ main{padding:12px 10px 18px}
+ h1:has(em){font-size:min(13vw,54px);line-height:1.12}
  .controls small,.eyebrow{font-size:11px}
  .status{font-size:13px}
  .board{font-size:12px}

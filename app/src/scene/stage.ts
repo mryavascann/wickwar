@@ -1,5 +1,5 @@
 ﻿import {Application, Assets, BlurFilter, Container, Rectangle, RenderTexture, Sprite, Texture} from 'pixi.js'
-import {depthAt,ease,easeOut,sample,scale,w2s,type Clip,type Point,type Pose} from './timeline'
+import {clips,depthAt,ease,easeOut,sample,scale,w2s,type Clip,type Point,type Pose} from './timeline'
 import {effects,motion,noise} from './effects'
 import {highlights,plate,post,quad} from './shaders'
 
@@ -54,10 +54,19 @@ export async function createStage(host:HTMLDivElement){
   const sheets:Record<string,Drawing[]>={}
   const pool:Sprite[]=[]
   let used=0,dead=false
-  async function load(c:Clip){
-    const keys=[c.attacker+'/'+c.move,c.defender+'/react-front',c.defender+'/cutin-hit',
+  function keys(c:Clip){
+    return [c.attacker+'/'+c.move,c.defender+'/react-front',c.defender+'/cutin-hit',
       'vfx/'+c.effect,'vfx/fire','vfx/smoke','vfx/debris','vfx/speed-lines']
-    await Promise.all([...new Set(keys)].map(async key=>{
+  }
+  // Fill the shared Pixi cache without drawing warm-up frames over the current clip.
+  async function preload(){
+    for(const key of new Set(Object.values(clips).flatMap(keys))){
+      if(dead) return
+      if(!sheets[key]) await image(key).catch(()=>{}) // Retry on demand.
+    }
+  }
+  async function load(c:Clip){
+    await Promise.all([...new Set(keys(c))].map(async key=>{
       if(sheets[key]) return
       const {source}=await image(key)
       if(dead) return
@@ -213,5 +222,5 @@ export async function createStage(host:HTMLDivElement){
     trail.destroy()
     chunk.destroy()
   }
-  return {load,draw,destroy}
+  return {load,preload,draw,destroy}
 }

@@ -3,6 +3,16 @@ Memecoin duels on a live chart.
 
 Turn your memecoin rivalry into a duel for your friend's real coins: secretly pick where to strike on a live price chart.
 
+[Free demo at wickwar.xyz](https://wickwar.xyz/) · [Live duel on Devnet](https://wickwar.xyz/?live) · [Weekly pool](https://wickwar.xyz/?live&pool)
+
+Devnet program [`B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ`](https://explorer.solana.com/address/B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ?cluster=devnet)
+
+## How to try
+1. Use two browser profiles with separate Phantom wallets. In each, enable Testnet Mode and select Solana Devnet.
+2. Get Devnet SOL for both wallets from the [Solana faucet](https://faucet.solana.com).
+3. Open the live duel in both profiles. Create a room in one and join it from the other.
+4. Both wallets receive test tokens automatically on entry.
+
 ## How a match works
 
 1. You have 4 seconds to secretly pick one of seven lines (−3 to +3), and you can’t reuse a line.

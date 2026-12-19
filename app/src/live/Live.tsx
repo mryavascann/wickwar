@@ -90,7 +90,7 @@ function Match(){
   const canEnter=duel && !missing && !setup && !duel.playing && (!address || room?.phase===10)
   return <>
     <header>{net.header}</header>
-    <main className="duel">
+    <main className={battle?'duel playing':'duel'}>
       <nav><strong>WICK<em>WAR</em></strong>
         {wallet && <small>{wallet.slice(0,4)}…{wallet.slice(-4)}</small>}
         {!playing && <a href={net.live+'&pool'}>Pool</a>}

@@ -23,6 +23,11 @@ it('assembles all 14 hits and misses with the generated atlas and real Pixi spri
       return new pixi.Texture({source:new pixi.TextureSource({width:4096,height:4096})})
     })
     const stage=await createStage(document.createElement('div'))
+    await stage.preload()
+    expect(render).not.toHaveBeenCalled()
+    const urls=vi.mocked(pixi.Assets.load).mock.calls.map(([url])=>url)
+    expect(new Set(urls).size).toBe(urls.length)
+    for(const c of Object.values(clips)) expect(urls).toContain('/art/'+c.attacker+'/'+c.move+'.webp')
     for(const clip of Object.values(clips)){
       await stage.load(clip)
       stage.draw(clip,105,false,true)

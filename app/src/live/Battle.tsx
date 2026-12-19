@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Fighter } from '../components/Fighter'
 import { battle } from '../components/battle'
 import { keys, label } from '../components/Chart'
@@ -116,10 +116,13 @@ export function Battle(props:Props) {
   const {room,seat,onChoose} = props
   const {game,phase} = room
   const history = historyFor(props)
-  const last = history.at(-1)
   const done = phase===3
-  const reveal = phase===1 || phase===4 || (done && game.result!==4)
-  const clip = battle(sides[seat],reveal?last:undefined)
+  // On reconnect skip old rounds. Once mounted, consume results in order,
+  // independently of the next pick window and candle.
+  const [played,setPlayed] = useState(()=>Math.max(0,history.length-Number(phase!==2)))
+  const reveal = history[played]
+  const clip = battle(sides[seat],reveal)
+  const finish = useCallback(()=>setPlayed(n=>n+1),[])
   return <section className="live-battle">
     <div className="board">
       <div><Fighter side={sides[seat]}/><b>You · {sides[seat]}</b></div>
@@ -127,8 +130,8 @@ export function Battle(props:Props) {
         <strong>{game.score[seat]} – {game.score[1-seat]}</strong></div>
       <div><Fighter side={sides[1-seat]}/><b>Rival · {sides[1-seat]}</b></div>
     </div>
-    <div className="live-stage">
-      <div className="arena"><Scene {...clip}/></div>
+    <div className={reveal?'live-stage reveal':'live-stage'}>
+      <div className="arena"><Scene {...clip} preload={!done} onEnd={reveal?finish:undefined}/></div>
       {!done && <LiveRound key={game.round} room={room} history={history} onChoose={onChoose}/>}
     </div>
     {phase===1 && <p className="hint">Tap a line or press 1–7. Unused lines only. No pick? The game chooses for you.</p>}
