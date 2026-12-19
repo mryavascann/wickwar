@@ -14,10 +14,12 @@ use hydra_api::{
     state::{crank_account_size, region_len_for},
 };
 use wickwar_engine as engine;
+mod drip;
 mod funds;
 mod oracle;
 mod per;
 mod state;
+use drip::*;
 use funds::*;
 use oracle::{BONK_FEED, PENGU_FEED};
 use per::*;
@@ -33,6 +35,12 @@ const SEED: [u8; 32] = [0; 32];
 #[program]
 pub mod wickwar {
     use super::*;
+    pub fn init_test_mints(ctx: Context<InitTestMints>) -> Result<()> {
+        drip::initialize(ctx.accounts)
+    }
+    pub fn faucet(ctx: Context<Faucet>, index: u8) -> Result<()> {
+        drip::issue(ctx.accounts, index, ctx.bumps.mint)
+    }
     pub fn create_room(ctx: Context<CreateRoom>, stake: [u64; 2], session: Pubkey) -> Result<()> {
         funds::create(ctx.accounts, stake, session)
     }
@@ -62,7 +70,7 @@ pub mod wickwar {
         let clock = Clock::get()?;
         let r = &mut c.room;
         require!(
-            [r.a, r.b].contains(&c.payer.key()) && clock.unix_timestamp < r.created_at + 120,
+            r.can_start(c.payer.key(), clock.unix_timestamp),
             MeasurementError::BadPhase
         );
         let (expected, _) = find_ephemeral_crank_pda(&r.key().to_bytes(), &SEED);

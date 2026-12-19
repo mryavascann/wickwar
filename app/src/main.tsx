@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Fighter, type Side } from './components/Fighter'
 import { Chart, keys, label } from './components/Chart'
@@ -16,6 +16,7 @@ const hit = (ok:boolean) => ok?'Hit':'Miss'
 const params = new URLSearchParams(location.search)
 const preview = params.get('scene')
 const debug = params.get('debug')==='1'
+const Live=lazy(()=>import('./live/Live'))
 
 function App(){
   const [side,setSide] = useState<Side|null>(null)
@@ -79,6 +80,7 @@ function App(){
     <header>Free trial · Bot opponent · Recorded price movement · No real coins</header>
     <main className={playing?'playing':undefined}>
       <nav><strong>WICK<em>WAR</em></strong>
+        {!game && <a className="live-link" href="?live">Live duel</a>}
         <div className="speed">{[1,2].map(s=><button key={s} aria-pressed={speed===s} onClick={()=>setSpeed(s)}>{s}x</button>)}</div>
       </nav>
       {!game || !side ? <section className="intro">
@@ -127,5 +129,7 @@ function App(){
 createRoot(document.getElementById('root')!).render(
   preview && Object.hasOwn(clips,preview)
     ? <div className="preview"><Scene move={preview} miss={params.get('miss')==='1'} idle={false} loop debug={debug}/></div>
-    : <App/>
+    : params.has('live') || params.has('room')
+      ? <Suspense fallback={<main>Loading devnet…</main>}><Live/></Suspense>
+      : <App/>
 )

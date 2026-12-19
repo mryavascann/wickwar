@@ -1,6 +1,55 @@
 use super::*;
 
 #[test]
+fn only_bound_sessions_and_wallets_can_start_a_delegated_match() {
+    let room = Room {
+        a: Pubkey::new_unique(),
+        b: Pubkey::new_unique(),
+        session_a: Pubkey::new_unique(),
+        session_b: Pubkey::new_unique(),
+        phase: DELEGATED,
+        created_at: 100,
+        ..Room::default()
+    };
+    for key in [room.a, room.b, room.session_a, room.session_b] {
+        assert!(room.can_start(key, 219));
+        assert!(!room.can_start(key, 220));
+    }
+    assert!(!room.can_start(Pubkey::new_unique(), 110));
+    let joined = Room {
+        phase: JOINED,
+        ..room
+    };
+    assert!(!joined.can_start(joined.session_a, 110));
+}
+
+#[test]
+fn test_mints_and_faucet_are_devnet_only() {
+    assert!(drip::amount(2).is_err());
+    assert!(drip::amount(255).is_err());
+    if cfg!(feature = "mainnet") {
+        assert!(drip::enabled().is_err());
+        assert!(drip::amount(0).is_err());
+        assert!(drip::amount(1).is_err());
+    } else {
+        drip::enabled().unwrap();
+        assert_eq!(drip::amount(0).unwrap(), 10_000_000 * 100_000);
+        assert_eq!(drip::amount(1).unwrap(), 10_000 * 1_000_000);
+    }
+}
+
+#[test]
+fn faucet_requires_the_callers_ata() {
+    let caller = Pubkey::new_unique();
+    let mint = Pubkey::new_unique();
+    let ata = funds::recipient(caller, mint);
+    assert!(drip::check_destination(caller, mint, ata).is_ok());
+    assert!(drip::check_destination(Pubkey::new_unique(), mint, ata).is_err());
+    assert!(drip::check_destination(caller, Pubkey::new_unique(), ata).is_err());
+    assert!(drip::check_destination(caller, mint, Pubkey::new_unique()).is_err());
+}
+
+#[test]
 fn room_mint_pairs() {
     let bonk = pubkey!("DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263");
     let pengu = pubkey!("2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv");

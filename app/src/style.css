@@ -1,4 +1,5 @@
 *{box-sizing:border-box}
+.live-link{color:var(--lime);font-size:14px;font-weight:bold;text-underline-offset:4px}
 :root{font-family:Arial,sans-serif;color:#f8fafb;background:#101216;--lime:#c1fc63;--edge:#343944;--muted:#a6afbd}
 body{min-height:100vh;background:radial-gradient(ellipse at top,#212837,transparent 72%)}
 header{position:fixed;inset:0 0 auto;z-index:5;text-align:center;background:var(--lime);color:#141921;font-weight:700;font-size:clamp(10px,2.6vw,13px);padding:10px 3px}

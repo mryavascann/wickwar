@@ -20,6 +20,12 @@ pub struct Room {
     pub game: Board,
 }
 impl Room {
+    pub fn can_start(&self, signer: Pubkey, now: i64) -> bool {
+        self.phase == DELEGATED
+            && now < self.created_at + 120
+            && (self.authorized(0, signer) || self.authorized(1, signer))
+    }
+
     pub fn authorized(&self, seat: u8, key: Pubkey) -> bool {
         match seat {
             0 => key == self.a || key == self.session_a,

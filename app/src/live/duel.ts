@@ -1,0 +1,150 @@
+import {Keypair,PublicKey,SYSVAR_CLOCK_PUBKEY,type Connection,type TransactionInstruction} from '@solana/web3.js'
+import {decodeRoom,type Room} from './room'
+import * as ix from './transactions'
+import {login,quote,send,sweep,TEE,type Wallet} from './network'
+import {acceptable,action,type Stakes} from './policy'
+
+// Covers settlement account rent and fees. Delegation is paid in the join transaction.
+export const RESERVE=8_000_000
+type Step=NonNullable<ReturnType<typeof action>>
+export class Duel {
+  room?:Room
+  seat?:0|1
+  stakes?:Stakes
+  links:{label:string,url:string}[]=[]
+  complete=false
+  private doneAt=0
+  private fallbackAt=0
+  private nextBaseRead=0
+  private delegated=false
+  private pending?:Step
+  private submitted=false
+  private lastLogin=Date.now()
+  constructor(readonly wallet:Wallet,private session:Keypair,readonly l1:Connection,
+    public tee:Connection,public address?:PublicKey){}
+
+  get active(){
+    return this.seat!==undefined && (this.seat===0?this.room?.sessionA:this.room?.sessionB)?.equals(this.session.publicKey)
+  }
+  get recovery(){return !this.active && this.seat!==undefined ? this.pending:undefined}
+  get playing(){return this.submitted || this.seat!==undefined}
+
+  private record(label:string,tee:boolean,sig:string){
+    const cluster=tee?'custom&customUrl='+encodeURIComponent(TEE):'devnet'
+    this.links.push({label,url:'https://explorer.solana.com/tx/'+sig+'?cluster='+cluster})
+  }
+  private async submit(label:string,items:TransactionInstruction[],tee=false,wallet=false){
+    return send(tee?this.tee:this.l1,wallet?this.wallet:this.session,items,tee,sig=>{
+      this.record(label,tee,sig)
+      if(label==='Create'||label==='Join'){
+        this.submitted=true
+        this.address??=ix.roomAddress(this.wallet.publicKey,this.session.publicKey)
+      }
+    })
+  }
+  async setup(){await this.submit('Test mints',ix.setupMints(this.wallet.publicKey),false,true)}
+
+  async enter(){
+    if(this.playing) throw Error('Already submitted')
+    const stakes=await quote(this.tee)
+    const wallet=this.wallet.publicKey, key=this.session.publicKey
+    if(this.address){
+      await this.read()
+      if(this.room?.phase!==10 || this.seat!==undefined || !acceptable(this.room.stake,stakes))
+        throw Error('Invalid invitation')
+      await this.submit('Join',ix.join(wallet,key,this.address,RESERVE),false,true)
+    } else {
+      if(!this.stakes || !acceptable(this.stakes,stakes)){
+        this.stakes=stakes
+        throw Error('Review the new quote')
+      }
+      await this.submit('Create',ix.create(wallet,key,this.stakes,RESERVE),false,true)
+      this.address=ix.roomAddress(wallet,key)
+    }
+    this.submitted=true
+  }
+
+  async cancel(){
+    if(this.seat!==0 || this.room?.phase!==10) throw Error('Room unavailable')
+    await this.submit('Cancel',ix.cancel(this.wallet.publicKey,this.address!),false,true)
+  }
+
+  async choose(line:number,round:number){
+    if(!this.active || this.room?.phase!==1 || this.room.game.round!==round)
+      throw Error('Selection closed')
+    await this.submit('Round '+(round+1),ix.choose(this.session.publicKey,this.address!,this.seat!,line),true)
+  }
+
+  private async read(){
+    const key=this.address!
+    const clock=SYSVAR_CLOCK_PUBKEY
+    let ready=false
+    let accounts
+    if(!this.delegated || Date.now()>=this.nextBaseRead){
+      const base=await this.l1.getMultipleAccountsInfo([key,clock,ix.choiceAddress(key,0),ix.choiceAddress(key,1)])
+      if(!base[0]) throw Error('Missing room')
+      this.delegated=base[0].owner.equals(ix.DELEGATION)
+      if(!this.delegated){
+        accounts=base
+        ready=base.slice(2).every(info=>info?.owner.equals(ix.PROGRAM))
+      }
+      this.nextBaseRead=Date.now()+3000
+    }
+    if(!accounts && Date.now()-this.lastLogin>300000){
+      this.tee=await login(this.session)
+      this.lastLogin=Date.now()
+    }
+    const [account,time]=accounts??await this.tee.getMultipleAccountsInfo([key,clock])
+    if(!time || !account?.owner.equals(ix.PROGRAM)) throw Error('Waiting for room')
+    const r=decodeRoom(account.data)
+    if(!ix.roomAddress(r.a,r.sessionA).equals(key) || !ix.MINTS[0].equals(r.mintA) || !ix.MINTS[1].equals(r.mintB))
+      throw Error('Invalid room')
+    this.room=r
+    this.stakes=r.stake
+    this.seat=r.a.equals(this.wallet.publicKey)?0:r.b.equals(this.wallet.publicKey)?1:undefined
+    if(r.phase===3){
+      this.nextBaseRead=0
+      this.doneAt ||= Date.now()
+    }
+    this.pending=action(r,Number(time.data.readBigInt64LE(32)),this.delegated,ready,Date.now()-this.doneAt)??undefined
+  }
+
+  async tick(){
+    if(!this.address || this.complete) return
+    await this.read()
+    const step=this.pending
+    if(!step){this.fallbackAt=0;return}
+    if(step==='sweep'){
+      if(this.active){
+        const sig=await sweep(this.l1,this.session,this.wallet.publicKey)
+        if(sig) this.record('SOL returned',false,sig)
+      }
+      this.complete=true
+      return
+    }
+    if(!this.active) return
+    // Give A the first attempt. B continues if A goes offline.
+    if(this.seat===1){
+      this.fallbackAt ||= Date.now()+(step==='start'?1500:4000)
+      if(Date.now()<this.fallbackAt) return
+    }
+    await this.execute(step,false)
+  }
+
+  async recover(){
+    await this.read()
+    if(this.recovery && this.recovery!=='sweep') await this.execute(this.recovery,true)
+  }
+
+  private async execute(step:Step,wallet:boolean){
+    const payer=wallet?this.wallet.publicKey:this.session.publicKey
+    const key=this.address!, r=this.room!
+    switch(step){
+      case 'delegate': return this.submit('Delegate',ix.delegate(payer,key),false,wallet)
+      case 'start': return this.submit('Start',ix.start(payer,key),true,wallet)
+      case 'finish': return this.submit('Finish',ix.finish(payer,key),true,wallet)
+      case 'expire': return this.submit('Expire',ix.expire(key),false,wallet)
+      case 'settle': return this.submit('Settle',ix.settle(payer,key,r.a,r.b,r.createdAt),false,wallet)
+    }
+  }
+}

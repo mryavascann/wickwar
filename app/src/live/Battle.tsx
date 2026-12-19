@@ -1,0 +1,143 @@
+import { useEffect, useRef, useState } from 'react'
+import { Fighter } from '../components/Fighter'
+import { battle } from '../components/battle'
+import { keys, label } from '../components/Chart'
+import thresholds from '../data/lines.json'
+import type { Round } from '../engine/rules'
+import { Scene } from '../scene/Scene'
+import type { Room } from './room'
+import './battle.css'
+
+type Props = {
+  room: Room
+  seat: 0 | 1
+  onChoose?: (line:number, round:number)=>Promise<void>
+}
+const sides = ['BONK','PENGU'] as const
+const verdict = (point:number)=>point===0?'Draw':point===1?'You win':'Rival wins'
+const describe = (line:number,hit:boolean)=>label(line)+(hit?' Hit':' Miss')
+
+function historyFor({room:{game,phase},seat}:Props):Round[] {
+  // DONE retains the final round index. A timeout never reveals the unfinished round.
+  const count = game.round + Number(phase===3 && game.result>=1 && game.result<=3)
+  const other = 1-seat
+  return game.lines.slice(0,count).map((lines,i)=>({
+    a: lines[seat], b: lines[other],
+    hitA: game.hits[i][seat], hitB: game.hits[i][other],
+    winner: game.winners[i]===0 ? 0 : game.winners[i]===seat+1 ? 1 : -1
+  }))
+}
+
+function Candle({game,selected}:{game:Room['game'],selected:number|null}) {
+  const r = game.round
+  const path = [0,...game.samples[r].slice(0,game.count[r])]
+  const end = path.at(-1)!
+  // Use the trial chart's fixed line spacing even for unusually long wicks.
+  const limit = thresholds[2]
+  const peak = Math.max(...path.map(Math.abs))
+  function y(ppm:number) {
+    const distance = Math.abs(ppm)
+    const height = distance<=limit ? 38*distance/limit : 38+10*(distance-limit)/(peak-limit)
+    return 50-Math.sign(ppm)*height
+  }
+  const x = (path.length-1)*2.3
+  const color = end>=0?'#c1fc63':'#ff9976'
+  return <div className="chart live-chart">
+    <div className="plot">
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-label="Live BONK / PENGU candle">
+        <polyline points={path.map((v,i)=>[i*2.3,y(v)].join(',')).join(' ')}
+          fill="none" stroke="white" strokeWidth="2.5" vectorEffect="non-scaling-stroke"/>
+        <line x1="97" x2="97" y1={y(Math.max(...path))} y2={y(Math.min(...path))}
+          stroke={color} strokeWidth="2" vectorEffect="non-scaling-stroke"/>
+        <rect x="95" width="4" y={Math.min(y(end),50)} height={Math.max(.35,Math.abs(y(end)-50))} fill={color}/>
+      </svg>
+      <i style={{left:x+'%',top:y(end)+'%'}}/>
+    </div>
+    {keys.map(d=>{
+      const value = d===0 ? 0 : Math.sign(d)*thresholds[Math.abs(d)-1]
+      return <div key={d} className={'level '+(d===selected?'active':'')} style={{top:y(value)+'%'}}>
+        <b>{label(d)}</b><span/><small>{label(value)}</small>
+      </div>
+    })}
+  </div>
+}
+
+function LiveRound({room:{phase,game},history,onChoose}:Pick<Props,'room'|'onChoose'> & {history:Round[]}) {
+  const [selected,setSelected] = useState<number|null>(null)
+  const [pending,setPending] = useState(false)
+  const [failed,setFailed] = useState(false)
+  const sending = useRef(false)
+  const spent = (line:number)=>history.some(r=>r.a===line)
+  const picking = phase===1
+  const seconds = Math.max(0,Math.ceil((400-game.lastSlot+game.startSlot)/100),4-game.lastTime+game.startTime)
+  async function choose(line:number) {
+    if (!picking || !onChoose || sending.current || spent(line) || line===selected) return
+    sending.current=true
+    setPending(true)
+    setFailed(false)
+    try {
+      await onChoose(line,game.round)
+      setSelected(line)
+    } catch {
+      setFailed(true)
+    } finally {
+      sending.current=false
+      setPending(false)
+    }
+  }
+  useEffect(()=>{
+    function handle(e:KeyboardEvent) {
+      if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && /^[1-7]$/.test(e.key)
+        && !(e.target instanceof HTMLInputElement)) void choose(keys[Number(e.key)-1])
+    }
+    if (!picking || !onChoose) return
+    window.addEventListener('keydown',handle)
+    return ()=>window.removeEventListener('keydown',handle)
+  })
+  const count = game.count[game.round]
+  return <>
+    <div className="status" aria-live="polite">
+      <b>{pending?'Sending…':selected===null?'Auto':label(selected)}</b>
+      <strong>{picking?'Pick a line · '+seconds+'s':phase===4?'Waiting for prices':'BONK / PENGU · '+Math.ceil((40-count)/2)+'s'}</strong>
+      <b>?</b>
+    </div>
+    {picking && <div className="live-picks">
+      {keys.map((d,i)=><button key={d} aria-pressed={selected===d} disabled={!onChoose || spent(d) || pending}
+        className={spent(d)?'spent':''} onClick={()=>void choose(d)}>
+        <kbd>{i+1}</kbd> {label(d)}
+      </button>)}
+    </div>}
+    {failed && <div role="alert">Choice unconfirmed. {picking?'Try again before the lock.':'Check the reveal.'}</div>}
+    {phase===2 && <Candle game={game} selected={selected}/>}
+  </>
+}
+
+export function Battle(props:Props) {
+  const {room,seat,onChoose} = props
+  const {game,phase} = room
+  const history = historyFor(props)
+  const last = history.at(-1)
+  const done = phase===3
+  const reveal = phase===1 || phase===4 || (done && game.result!==4)
+  const clip = battle(sides[seat],reveal?last:undefined)
+  return <section className="live-battle">
+    <div className="board">
+      <div><Fighter side={sides[seat]}/><b>You · {sides[seat]}</b></div>
+      <div><small>{done?'FINAL':game.round===3?'OVERTIME':'ROUND '+(game.round+1)+' / 3'}</small>
+        <strong>{game.score[seat]} – {game.score[1-seat]}</strong></div>
+      <div><Fighter side={sides[1-seat]}/><b>Rival · {sides[1-seat]}</b></div>
+    </div>
+    <div className="live-stage">
+      <div className="arena"><Scene {...clip}/></div>
+      {!done && <LiveRound key={game.round} room={room} history={history} onChoose={onChoose}/>}
+    </div>
+    {phase===1 && <p className="hint">Tap a line or press 1–7. Unused lines only. No pick? The game chooses for you.</p>}
+    {phase===2 && <p className="hint">Change in ppm · {game.count[game.round]} / 40 samples · {game.stale[game.round]} stale</p>}
+    {history.length>0 && <table>
+      <thead><tr><th>Round</th><th>You</th><th>Rival</th><th>Result</th></tr></thead>
+      <tbody>{history.map((r,i)=><tr key={i}>
+        <td>{i===3?'OT':i+1}</td><td>{describe(r.a,r.hitA)}</td><td>{describe(r.b,r.hitB)}</td><td>{verdict(r.winner)}</td>
+      </tr>)}</tbody>
+    </table>}
+  </section>
+}

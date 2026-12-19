@@ -1,0 +1,166 @@
+import { Buffer } from 'buffer'
+import {
+  ComputeBudgetProgram, PublicKey, SystemProgram, TransactionInstruction, type AccountMeta,
+} from '@solana/web3.js'
+
+export const PROGRAM = new PublicKey('B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ')
+export const VALIDATOR = new PublicKey('MTEWGuqxUpYZGFJQcp8tLN7x5v9BSeoFHYWQQ3n3xzo')
+export const DELEGATION = new PublicKey('DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh')
+export const FEEDS = [
+  new PublicKey('4WWpu2fva3uZjmZS95fezYFfoydmYi3PU7ApnqG9cYss'),
+  new PublicKey('4guYu7di8tSfFgt7hWntxr2v4ZJLf6yp4X8Dq7ECEbqW'),
+] as const
+const MAGIC = new PublicKey('Magic11111111111111111111111111111111111111')
+const CONTEXT = new PublicKey('MagicContext1111111111111111111111111111111')
+const VAULT = new PublicKey('MagicVau1t999999999999999999999999999999999')
+const HYDRA = new PublicKey('eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf')
+const ACL = new PublicKey('ACLseoPoyC3cBqoUtkbjZ4aDrkurZW86v19pXz2XQnp1')
+const ASSOCIATED = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
+const TOKEN = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
+const SYSTEM = SystemProgram.programId
+
+type Seat = 0 | 1
+function pda(program: PublicKey, ...seeds: (string | PublicKey | Uint8Array)[]) {
+  return PublicKey.findProgramAddressSync(seeds.map(s =>
+    typeof s === 'string' ? Buffer.from(s) : 'toBytes' in s ? s.toBytes() : s
+  ),program)[0]
+}
+
+export const MINTS = [pda(PROGRAM,'test_mint',Uint8Array.of(0)), pda(PROGRAM,'test_mint',Uint8Array.of(1))] as const
+export const roomAddress = (wallet: PublicKey, session: PublicKey) => pda(PROGRAM,'room',wallet,session)
+export const choiceAddress = (room: PublicKey, side: Seat) => pda(PROGRAM,'choice',room,Uint8Array.of(side))
+export const ata = (wallet: PublicKey, mint: PublicKey) => pda(ASSOCIATED,wallet,TOKEN,mint)
+const vault = (room: PublicKey, side: Seat) => pda(PROGRAM,'vault',room,Uint8Array.of(side))
+
+// First eight bytes of sha256("global:<instruction>") from the Anchor ABI.
+const discriminators = {
+  init_test_mints: [98,134,132,253,65,197,247,16],
+  faucet: [0,98,59,30,144,142,113,12],
+  create_room: [130,166,32,2,247,120,178,53],
+  join_room: [95,232,188,81,124,130,78,139],
+  delegate_match: [30,116,9,69,147,61,133,238],
+  start_match: [100,246,223,181,176,101,255,19],
+  choose: [212,121,167,99,231,205,250,76],
+  cancel_room: [91,107,215,178,200,224,241,237],
+  expire: [243,83,205,58,57,201,247,146],
+  finish: [67,74,170,132,125,233,182,37],
+  settle: [175,42,185,87,144,131,102,212],
+}
+
+function instruction(name: keyof typeof discriminators, keys: AccountMeta[], ...args: Uint8Array[]) {
+  const data = Buffer.concat([Buffer.from(discriminators[name]), ...args])
+  return new TransactionInstruction({programId: PROGRAM, keys, data})
+}
+const read = (pubkey: PublicKey) => ({pubkey, isSigner:false, isWritable:false})
+const write = (pubkey: PublicKey) => ({pubkey, isSigner:false, isWritable:true})
+const signer = (pubkey: PublicKey, isWritable = true) => ({pubkey, isSigner:true, isWritable})
+const budget = () => ComputeBudgetProgram.setComputeUnitLimit({units:800_000})
+function u64(value: bigint) {
+  if (value < 0n || value > 0xffff_ffff_ffff_ffffn) throw new Error('Invalid u64')
+  const bytes = new Uint8Array(8)
+  new DataView(bytes.buffer).setBigUint64(0,value,true)
+  return bytes
+}
+
+export function setupMints(wallet: PublicKey) {
+  return [budget(),instruction('init_test_mints',[signer(wallet),...MINTS.map(write),read(TOKEN),read(SYSTEM)])]
+}
+
+// SPL Associated Token Account CreateIdempotent, including the receiving token.
+function ensureAta(payer: PublicKey, owner: PublicKey, mint: PublicKey) {
+  return new TransactionInstruction({
+    programId: ASSOCIATED, data: Buffer.from([1]),
+    keys: [signer(payer),write(ata(owner,mint)),read(owner),read(mint),read(SYSTEM),read(TOKEN)],
+  })
+}
+
+function prepare(wallet: PublicKey, session: PublicKey, side: Seat, lamports: number) {
+  const mint = MINTS[side]
+  return [
+    budget(), ...MINTS.map(m => ensureAta(wallet,wallet,m)),
+    instruction('faucet',[signer(wallet,false),write(mint),write(ata(wallet,mint)),read(TOKEN)],Uint8Array.of(side)),
+    SystemProgram.transfer({fromPubkey:wallet,toPubkey:session,lamports}),
+  ]
+}
+
+export function create(wallet: PublicKey, session: PublicKey, stake: readonly [bigint,bigint], lamports: number) {
+  if (stake.some(n => n <= 0n)) throw new Error('Invalid stake')
+  const room = roomAddress(wallet,session)
+  return [...prepare(wallet,session,0,lamports),instruction('create_room',[
+    signer(wallet),write(room),...MINTS.map(read),write(ata(wallet,MINTS[0])),
+    write(vault(room,0)),write(choiceAddress(room,0)),read(TOKEN),read(SYSTEM),
+  ],u64(stake[0]),u64(stake[1]),session.toBytes())]
+}
+
+export function join(wallet: PublicKey, session: PublicKey, room: PublicKey, lamports: number) {
+  return [...prepare(wallet,session,1,lamports),instruction('join_room',[
+    signer(wallet),write(room),read(MINTS[1]),write(ata(wallet,MINTS[1])),
+    write(vault(room,1)),write(choiceAddress(room,1)),read(TOKEN),read(SYSTEM),
+  ],session.toBytes()),delegateInstruction(wallet,room)]
+}
+
+function delegateInstruction(payer: PublicKey, room: PublicKey) {
+  const accounts = [room,choiceAddress(room,0),choiceAddress(room,1)]
+  return instruction('delegate_match',[
+    signer(payer),...accounts.map(write),
+    ...accounts.flatMap(key => [
+      write(pda(PROGRAM,'buffer',key)),write(pda(DELEGATION,'delegation',key)),
+      write(pda(DELEGATION,'delegation-metadata',key)),
+    ]),
+    read(PROGRAM),read(DELEGATION),read(SYSTEM),
+  ])
+}
+
+export function delegate(payer: PublicKey, room: PublicKey) {
+  return [budget(),delegateInstruction(payer,room)]
+}
+
+function hydraAccounts(payer: PublicKey, room: PublicKey) {
+  return [
+    signer(payer),write(room),write(choiceAddress(room,0)),write(choiceAddress(room,1)),
+    write(pda(HYDRA,'crank',room,new Uint8Array(32))),write(VAULT),read(MAGIC),read(HYDRA),
+  ]
+}
+
+export function start(payer: PublicKey, room: PublicKey) {
+  return [instruction('start_match',[
+    ...hydraAccounts(payer,room),
+    write(pda(ACL,'permission:',choiceAddress(room,0))),
+    write(pda(ACL,'permission:',choiceAddress(room,1))),read(ACL),
+  ])]
+}
+
+export function choose(session: PublicKey, room: PublicKey, side: Seat, line: number) {
+  if (!Number.isInteger(line) || Math.abs(line) > 3) throw new Error('Invalid line')
+  return [instruction('choose',[
+    signer(session,false),read(room),write(choiceAddress(room,side)),
+  ],Uint8Array.of(line))]
+}
+
+export function finish(payer: PublicKey, room: PublicKey) {
+  return [instruction('finish',[...hydraAccounts(payer,room),write(CONTEXT)])]
+}
+
+export function expire(room: PublicKey) {
+  return [instruction('expire',[write(room)])]
+}
+
+export function cancel(wallet: PublicKey, room: PublicKey) {
+  return [ensureAta(wallet,wallet,MINTS[0]),instruction('cancel_room',[
+    signer(wallet),write(room),write(vault(room,0)),write(ata(wallet,MINTS[0])),read(TOKEN),
+  ])]
+}
+
+export function settle(payer: PublicKey, room: PublicKey, a: PublicKey, b: PublicKey, createdAt: number) {
+  const day = Math.floor(createdAt / 86400)
+  const ordered = [a.toBuffer(),b.toBuffer()].sort(Buffer.compare)
+  const recipients = [a,b].flatMap(owner => MINTS.map(mint => ({owner,mint})))
+  // A player can close an empty ATA during the duel. Recreate it before paying out.
+  return [budget(), ...recipients.map(({owner,mint}) => ensureAta(payer,owner,mint)),instruction('settle',[
+    signer(payer),write(room),write(vault(room,0)),write(vault(room,1)),...MINTS.map(read),
+    ...recipients.map(({owner,mint}) => write(ata(owner,mint))),
+    ...MINTS.map(mint => write(pda(PROGRAM,'community',mint))),
+    write(pda(PROGRAM,'league',u64(BigInt(Math.floor(day / 7))))),
+    write(pda(PROGRAM,'pair',...ordered,u64(BigInt(day)))),read(TOKEN),read(SYSTEM),
+  ])]
+}

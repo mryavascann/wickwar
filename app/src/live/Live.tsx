@@ -1,0 +1,129 @@
+import './buffer'
+import {useEffect,useReducer,useState} from 'react'
+import {Keypair,PublicKey} from '@solana/web3.js'
+import {Battle} from './Battle'
+import {Duel,RESERVE} from './duel'
+import {devnet,login,phantom,quote} from './network'
+import {MINTS} from './transactions'
+import {format,winnings} from './policy'
+import './live.css'
+
+const params=new URLSearchParams(location.search)
+const invite=params.get('room')
+const setup=params.has('setup')
+const explorer='https://explorer.solana.com/address/'
+const stages:Record<number,string>={10:'Waiting for a rival',11:'Waiting for delegation',12:'Opening the private room'}
+
+export default function Live(){
+  const [duel,setDuel]=useState<Duel>()
+  const [missing,setMissing]=useState(false)
+  const [busy,setBusy]=useState('')
+  const [error,setError]=useState('')
+  const [sync,setSync]=useState('')
+  const [copied,setCopied]=useState(false)
+  const [,refresh]=useReducer(x=>x+1,0)
+  const room=duel?.room
+  const playing=duel?.playing && !duel.complete
+  const address=duel?.address?.toBase58()
+  const link=location.origin+location.pathname+'?room='+address
+  const wallet=duel?.wallet.publicKey.toBase58()
+  const battle=room && room.phase<10 && duel.seat!==undefined && !room.b.equals(PublicKey.default)
+
+  useEffect(()=>{
+    document.title='WickWar · Live duel'
+    if(playing && address) history.replaceState(null,'',link)
+    function warn(e:BeforeUnloadEvent){e.preventDefault();e.returnValue=true}
+    if(playing) window.addEventListener('beforeunload',warn)
+    return ()=>window.removeEventListener('beforeunload',warn)
+  },[playing,address,link])
+
+  useEffect(()=>{
+    if(!duel || !address || busy || duel.complete) return
+    let stopped=false, timer:number
+    async function poll(d:Duel){
+      let delay=400
+      try {
+        await d.tick()
+        if(d.room?.phase===10 || d.room?.phase===3) delay=1300
+        setSync('')
+      }catch{
+        delay=1500
+        setSync('Waiting for devnet or the private room. Retrying…')
+      }
+      if(stopped) return
+      refresh()
+      if(!d.complete) timer=window.setTimeout(()=>poll(d),delay)
+    }
+    void poll(duel)
+    return ()=>{stopped=true;clearTimeout(timer)}
+  },[duel,address,busy])
+
+  async function run(label:string,fn:()=>Promise<void>,failure:string){
+    setBusy(label)
+    setError('')
+    try{await fn()}catch{setError(failure)}
+    finally{setBusy('');refresh()}
+  }
+
+  async function connect(){
+    const owner=await phantom()
+    const session=Keypair.generate()
+    const l1=await devnet()
+    const tee=await login(session)
+    const d=new Duel(owner,session,l1,tee,invite===null?undefined:new PublicKey(invite))
+    const mints=await l1.getMultipleAccountsInfo([...MINTS])
+    setMissing(mints.some(m=>!m))
+    if(!d.address && !setup) d.stakes=await quote(tee)
+    setDuel(d)
+  }
+  const canEnter=duel && !missing && !setup && !duel.playing && (!address || room?.phase===10)
+  return <>
+    <header>Solana devnet · Test tokens only · No real coins</header>
+    <main className="duel">
+      <nav><strong>WICK<em>WAR</em></strong>
+        {wallet && <small>{wallet.slice(0,4)}…{wallet.slice(-4)}</small>}
+        <a href={location.pathname}>Free trial</a>
+      </nav>
+      {!battle && <section className="intro">
+        <div className="eyebrow">BONK / PENGU · 3 ROUNDS</div>
+        <h1>Live <em>duel</em></h1>
+        {!duel && <>
+          <p>{invite!==null?'You’re invited to play PENGU.':'Create a room as BONK and invite a friend to play PENGU.'} Pick a line the live price will touch in 20 seconds. Each line burns after one use.</p>
+          <button className="primary" disabled={!!busy} onClick={()=>run('Connecting…',connect,'Check Phantom, the invitation and your devnet connection. Try again.')}>Connect Phantom</button>
+        </>}
+        {duel?.stakes && <div className="stakes">{duel.stakes.map((n,i)=>
+          <div key={i}><small>{i?'PENGU · Guest':'BONK · Host'}</small><b>{format(n,i)}</b></div>)}</div>}
+        {duel && missing && (setup?
+          <button className="primary" disabled={!!busy} onClick={()=>run('Initializing…',async()=>{await duel.setup();setMissing(false)},'Mint setup failed. Check the deployed program.')}>Initialize test mints</button>
+          :<p>Test mints are not initialized yet.</p>)}
+        {duel && !missing && setup && <a href="?live">Mints ready · Open lobby</a>}
+        {canEnter && <>
+          <p>About $1 per side in test tokens. Prices are checked before signing. Includes {RESERVE/1e9} devnet SOL for session costs. Unused SOL returns after settlement.</p>
+          <button className="primary" disabled={!!busy} onClick={()=>run('Confirm in Phantom…',()=>duel.enter(),'Entry failed. Check devnet SOL and transaction status. Both stakes must be within 10% of $1.')}>{address?'Join':'Create duel'}</button>
+        </>}
+        {room && room.phase>=10 && <h2>{stages[room.phase]}</h2>}
+        {duel?.seat===0 && room?.phase===10 && <>
+          <label>Invite your rival<input readOnly value={link} onFocus={e=>e.target.select()}/></label>
+          <button className="primary" onClick={()=>navigator.clipboard.writeText(link).then(()=>setCopied(true),()=>setError('Select and copy the link above.'))}>{copied?'Copied':'Copy invite'}</button>
+          <button className="secondary" disabled={!!busy} onClick={()=>run('Canceling…',()=>duel.cancel(),'Cancellation failed. Check the room status.')}>Cancel room</button>
+        </>}
+        {room && room.phase!==10 && duel.seat===undefined && <p>This room is closed to new players.</p>}
+      </section>}
+      {battle && <Battle room={room} seat={duel.seat!} onChoose={duel.active?(line,round)=>duel.choose(line,round):undefined}/>}
+      {room?.phase===3 && <section className="results"><h2>{winnings(room.stake,room.game.result)}</h2>
+        <p>{room.settled?'Settled on devnet':'Waiting for settlement…'}</p>
+        {duel?.complete && <a href="?live">New duel</a>}</section>}
+      {playing && <p className="hint">{duel.active || !room?'Keep this tab open until the session SOL returns.':'Original session unavailable. Return to the original tab to play.'}</p>}
+      {duel?.recovery && !duel.complete && <button disabled={!!busy} onClick={()=>run('Recovering…',()=>duel.recover(),'Recovery failed. Check room status.')}>Recover with Phantom · {duel.recovery}</button>}
+      <div role="status">{busy || sync}</div>
+      {error && <p role="alert">{error}</p>}
+      <div className="receipts">
+        {address && <a href={explorer+address+'?cluster=devnet'} target="_blank" rel="noreferrer">Room ↗</a>}
+        {duel?.links.map(({label,url})=><a key={url} href={url} target="_blank" rel="noreferrer">{label} ↗</a>)}
+      </div>
+      <footer>Winner keeps their stake and receives 97% of the rival’s stake. The weekly community pot gets 3%.
+        <p><a href="https://faucet.solana.com" target="_blank" rel="noreferrer">Get devnet SOL ↗</a></p>
+      </footer>
+    </main>
+  </>
+}

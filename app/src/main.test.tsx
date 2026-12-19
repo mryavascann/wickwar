@@ -52,6 +52,7 @@ test('free match, hidden pick, keyboard, speed change, replay and restart', asyn
   }
   try {
     await act(async()=>{await import('./main')})
+    expect(document.querySelector('a[href="?live"]')?.textContent).toBe('Live duel')
     click('Play free')
     click('PENGU')
     expect(document.querySelector<HTMLElement>('.arena .scene')?.dataset).toMatchObject({move:'iceberg-drop',idle:'true'})

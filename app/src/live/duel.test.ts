@@ -1,0 +1,97 @@
+import {expect,test,vi} from 'vitest'
+import {Keypair,type Connection,SYSVAR_CLOCK_PUBKEY} from '@solana/web3.js'
+import {Duel} from './duel'
+import * as ix from './transactions'
+import * as net from './network'
+
+vi.mock('./network',async load=>({
+  ...await load<typeof net>(),send:vi.fn(async()=> 'tx'), sweep:vi.fn(), quote:vi.fn(async()=>[100n,200n])
+}))
+
+function setup(){
+  const wallet={publicKey:Keypair.generate().publicKey,sign:vi.fn()}
+  const session=Keypair.generate()
+  const addr=ix.roomAddress(wallet.publicKey,session.publicKey)
+  const bytes=Buffer.alloc(1109)
+  bytes.set([156,199,67,27,222,23,185,94])
+  bytes.set(wallet.publicKey.toBytes(),8)
+  bytes.set(session.publicKey.toBytes(),72)
+  bytes.set(ix.MINTS[0].toBytes(),136)
+  bytes.set(ix.MINTS[1].toBytes(),168)
+  bytes.writeBigUInt64LE(100n,200)
+  bytes.writeBigUInt64LE(200n,208)
+  bytes.writeBigInt64LE(100n,216)
+  bytes[224]=10
+  let delegated=false
+  const clock=Buffer.alloc(40)
+  clock.writeBigInt64LE(101n,32)
+  function rpc(tee:boolean){
+    return {getMultipleAccountsInfo:async(keys:typeof addr[])=>keys.map(key=>
+      key.equals(SYSVAR_CLOCK_PUBKEY)?{data:clock}:{data:bytes,owner:delegated&&!tee?ix.DELEGATION:ix.PROGRAM})} as Connection
+  }
+  const l1=rpc(false), tee=rpc(true)
+  const duel=new Duel(wallet,session,l1,tee,addr)
+  return {duel,bytes,wallet,session,tee,l1,addr,delegate:()=>delegated=true,restore:()=>delegated=false}
+}
+
+test('creator uses session for automatic start, private choice, settlement and sweep',async()=>{
+  vi.clearAllMocks()
+  const {duel,bytes,wallet,session,tee,l1,addr,delegate,restore}=setup()
+  await duel.tick()
+  expect(duel.seat).toBe(0)
+  expect(net.send).not.toHaveBeenCalled()
+  delegate()
+  bytes[224]=12
+  await duel.tick()
+  expect(net.send).toHaveBeenCalledWith(tee,session,ix.start(session.publicKey,addr),true,expect.any(Function))
+  bytes[224]=1
+  bytes.writeBigInt64LE(100n,285)
+  await duel.tick()
+  await expect(duel.choose(1,2)).rejects.toThrow()
+  await duel.choose(1,0)
+  expect(net.send).toHaveBeenCalledWith(tee,session,ix.choose(session.publicKey,addr,0,1),true,expect.any(Function))
+  bytes[224]=3
+  await duel.tick() // TEE reports DONE before the accounts return.
+  restore()
+  await duel.tick()
+  expect(net.send).toHaveBeenCalledWith(l1,session,expect.any(Array),false,expect.any(Function))
+  bytes[257]=1
+  await duel.tick()
+  expect(net.sweep).toHaveBeenCalledWith(l1,session,wallet.publicKey)
+  expect(wallet.sign).not.toHaveBeenCalled()
+})
+test('visitor cannot join a substituted mint or oversized invitation',async()=>{
+  vi.clearAllMocks()
+  const {duel,bytes}=setup()
+  const visitor=new Duel({...duel.wallet,publicKey:Keypair.generate().publicKey},Keypair.generate(),duel.l1,duel.tee,duel.address)
+  bytes[136]++
+  await expect(visitor.tick()).rejects.toThrow()
+  bytes[136]--
+  bytes.writeBigUInt64LE(10000n,208)
+  await expect(visitor.enter()).rejects.toThrow()
+  expect(net.send).not.toHaveBeenCalled()
+  bytes.writeBigUInt64LE(200n,208)
+  await visitor.enter()
+  expect(net.send).toHaveBeenCalledWith(duel.l1,visitor.wallet,expect.any(Array),false,expect.any(Function))
+})
+
+test('creation respects the displayed amounts and cancellation belongs to the host',async()=>{
+  vi.clearAllMocks()
+  const {duel,wallet,session,l1,addr}=setup()
+  duel.address=undefined
+  duel.stakes=[99n,202n]
+  await duel.enter()
+  expect(net.send).toHaveBeenCalledWith(l1,wallet,ix.create(wallet.publicKey,session.publicKey,[99n,202n],8000000),false,expect.any(Function))
+  await duel.tick()
+  await duel.cancel()
+  expect(net.send).toHaveBeenCalledWith(l1,wallet,ix.cancel(wallet.publicKey,addr),false,expect.any(Function))
+})
+
+test('a stalled candle is finished by the session without another wallet signature',async()=>{
+  vi.clearAllMocks()
+  const {duel,bytes,delegate,tee,session,addr}=setup()
+  bytes[224]=2
+  delegate()
+  await duel.tick()
+  expect(net.send).toHaveBeenCalledWith(tee,session,ix.finish(session.publicKey,addr),true,expect.any(Function))
+})

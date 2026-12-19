@@ -1,0 +1,101 @@
+import { getWallets } from '@wallet-standard/app'
+import { Connection, Keypair, PublicKey, SystemProgram, Transaction, type TransactionInstruction, SYSVAR_CLOCK_PUBKEY } from '@solana/web3.js'
+import bs58 from 'bs58'
+import nacl from 'tweetnacl'
+import { FEEDS, VALIDATOR } from './transactions'
+import { stakeFor, type Stakes } from './policy'
+
+export const TEE='https://devnet-tee.magicblock.app'
+const request:typeof fetch=(url,init)=>fetch(url,{...init,redirect:'error',signal:AbortSignal.timeout(9000)})
+function connect(url:string){
+  return new Connection(url,{commitment:'confirmed',fetch:request,disableRetryOnRateLimit:true})
+}
+export async function devnet(rpc=connect('https://api.devnet.solana.com')){
+  if(await rpc.getGenesisHash()!=='EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG')
+    throw Error('Unexpected network')
+  return rpc
+}
+
+export async function login(session:Keypair,http=request){
+  const pubkey=session.publicKey.toBase58()
+  async function json(url:string,body?:object){
+    const response=await http(url,body && {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    if(!response.ok) throw Error('TEE unavailable')
+    return response.json()
+  }
+  const {challenge}=await json(TEE+'/auth/challenge?pubkey='+pubkey)
+  if(!challenge || typeof challenge!=='string') throw Error('Missing challenge')
+  const signature=bs58.encode(nacl.sign.detached(new TextEncoder().encode(challenge),session.secretKey))
+  const {token}=await json(TEE+'/auth/login',{pubkey,challenge,signature})
+  if(!token || typeof token!=='string') throw Error('Missing token')
+  const url=TEE+'/?'+new URLSearchParams({token})
+  const identity=await json(url,{jsonrpc:'2.0',id:1,method:'getIdentity'})
+  if(identity.result?.identity!==String(VALIDATOR)) throw Error('Unexpected validator')
+  return connect(url)
+}
+
+export async function quote(tee:Connection):Promise<Stakes>{
+  const [a,b,clock]=await tee.getMultipleAccountsInfo([...FEEDS,SYSVAR_CLOCK_PUBKEY])
+  const oracle='PriCems5tHihc6UDXDjzjeawomAwBduWMGAi8ZUjppd'
+  if(!clock || !a || !b || String(a.owner)!==oracle || String(b.owner)!==oracle ||
+    Math.abs(Number(a.data.readBigInt64LE(93)-b.data.readBigInt64LE(93)))>2)
+    throw Error('Missing price pair')
+  const now=Number(clock.data.readBigInt64LE(32))
+  return [stakeFor(a.data,5,now,FEEDS[0].toBytes()),stakeFor(b.data,6,now,FEEDS[1].toBytes())]
+}
+
+type Account={publicKey:Uint8Array}
+type Features={
+  'standard:connect':{connect():Promise<{accounts:Account[]}>}
+  'solana:signTransaction':{signTransaction(input:{account:Account,chain:string,transaction:Uint8Array}):Promise<{signedTransaction:Uint8Array}[]>}
+}
+export async function phantom(wallets=getWallets().get()){
+  const features=wallets.find(w=>w.name==='Phantom')?.features as Features|undefined
+  if(!features?.['solana:signTransaction']) throw Error('Phantom unavailable')
+  const {accounts:[account]}=await features['standard:connect'].connect()
+  return {
+    publicKey:new PublicKey(account.publicKey),
+    async sign(tx:Transaction){
+      const original=tx.serializeMessage()
+      const [{signedTransaction}]=await features['solana:signTransaction'].signTransaction({
+        account,chain:'solana:devnet',transaction:tx.serialize({requireAllSignatures:false})
+      })
+      const signed=Transaction.from(signedTransaction)
+      if(!original.equals(signed.serializeMessage())) throw Error('Transaction changed')
+      return signed
+    }
+  }
+}
+export type Wallet=Awaited<ReturnType<typeof phantom>>
+export const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))
+
+export async function send(rpc:Connection,payer:Wallet|Keypair,ix:TransactionInstruction[],tee=false,
+  submitted?:(sig:string)=>void, block=rpc.getLatestBlockhash()){
+  const tx=new Transaction({feePayer:payer.publicKey,...await block}).add(...ix)
+  if(payer instanceof Keypair) tx.sign(payer)
+  const signed=payer instanceof Keypair?tx:await payer.sign(tx)
+  const raw=signed.serialize()
+  const sig=bs58.encode(signed.signature!)
+  if(await rpc.sendRawTransaction(raw,{preflightCommitment:'confirmed'})!==sig) throw Error('Signature mismatch')
+  submitted?.(sig)
+  const deadline=Date.now()+40000
+  do {
+    const {value:[status]}=await rpc.getSignatureStatuses([sig])
+    if(status?.err) throw Error('Transaction failed')
+    if(status?.confirmationStatus==='confirmed'||status?.confirmationStatus==='finalized') return sig
+    await wait(tee?150:750)
+  } while(Date.now()<deadline)
+  throw Error('Confirmation timeout')
+}
+
+export async function sweep(rpc:Connection,session:Keypair,owner:PublicKey){
+  const fromPubkey=session.publicKey
+  const balance=await rpc.getBalance(fromPubkey)
+  if(!balance) return
+  const block=await rpc.getLatestBlockhash()
+  const transfer=(lamports:number)=>SystemProgram.transfer({fromPubkey,toPubkey:owner,lamports})
+  const message=new Transaction({feePayer:fromPubkey,...block}).add(transfer(1)).compileMessage()
+  const {value:fee}=await rpc.getFeeForMessage(message)
+  if(fee===null || balance<=fee) throw Error('No spendable remainder')
+  return send(rpc,session,[transfer(balance-fee)],false,undefined,Promise.resolve(block))
+}

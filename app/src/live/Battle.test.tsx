@@ -1,0 +1,98 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { Battle } from './Battle'
+import { decodeRoom } from './room'
+
+vi.mock('../scene/Scene',()=>({
+  Scene:({move,idle}:{move:string,idle:boolean})=><div className="scene" data-move={move} data-idle={idle}/>
+}))
+
+let root: ReturnType<typeof createRoot>
+beforeEach(()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+  document.body.innerHTML = '<div id="root"></div>'
+  root = createRoot(document.getElementById('root')!)
+})
+afterEach(()=>{
+  act(()=>root.unmount())
+  vi.unstubAllGlobals()
+})
+
+function fixture(){
+  const data = new Uint8Array(1109)
+  data.set([156,199,67,27,222,23,185,94])
+  data[224] = data[258] = 1
+  data.fill(9,1041,1049)
+  return decodeRoom(data)
+}
+const key = (key:string)=>window.dispatchEvent(new KeyboardEvent('keydown',{key}))
+const buttons = ()=>[...document.querySelectorAll('button')]
+
+test('the second player sees confirmed choices only, live samples and instant next-round controls over a reveal',async()=>{
+  const room = fixture()
+  const game = room.game
+  const onChoose = vi.fn(async()=>{})
+  const update = ()=>act(()=>root.render(<Battle room={room} seat={1} onChoose={onChoose}/>))
+  update()
+  expect(buttons()).toHaveLength(7)
+  expect(document.querySelector('.status')?.textContent).toContain('4s')
+  await act(async()=>{key('1')})
+  expect(onChoose).toHaveBeenCalledWith(3,0)
+  expect(buttons()[0].getAttribute('aria-pressed')).toBe('true')
+  room.phase = 4
+  update()
+  act(()=>{key('7')})
+  expect(onChoose).toHaveBeenCalledTimes(1)
+  room.phase = 2
+  game.count[0] = 2
+  game.samples[0] = [0,443,-5000]
+  update()
+  expect(document.querySelector('polyline')?.getAttribute('points')?.split(' ')).toHaveLength(3)
+  expect(document.querySelector('.status')?.textContent).toContain('19s')
+  expect(document.querySelector('.status')?.textContent).toContain('?')
+  expect(document.querySelector('table')).toBeNull()
+  game.count[0] = 3
+  update()
+  const positions = [...document.querySelectorAll<HTMLElement>('.live-chart .level')].map(el=>parseFloat(el.style.top))
+  expect(positions).toHaveLength(7)
+  expect(positions[6]-positions[0]).toBeGreaterThanOrEqual(70)
+  game.lines[0] = [-1,3]
+  game.hits[0] = [false,true]
+  game.winners[0] = 2
+  game.score = [0,1]
+  game.round = 1
+  room.phase = 1
+  update()
+  expect(document.querySelector<HTMLElement>('.scene')?.dataset).toMatchObject({move:'iceberg-drop',idle:'false'})
+  expect(document.querySelector('tbody')?.textContent).toContain('+3 Hit')
+  expect(buttons()[0].disabled).toBe(true)
+  await act(async()=>{key('1');key('5')})
+  expect(onChoose).toHaveBeenCalledTimes(2)
+  expect(onChoose).toHaveBeenLastCalledWith(-1,1)
+  room.phase = 3
+  game.result = 4
+  update()
+  expect(document.querySelectorAll('tbody tr')).toHaveLength(1)
+  expect(buttons().every(b=>b.disabled)).toBe(true)
+})
+
+test('a refused choice allows retry and the final clip uses the winner even for the losing player',async()=>{
+  const room = fixture()
+  const onChoose = vi.fn(async()=>{}).mockRejectedValueOnce(new Error('unavailable'))
+  const update = ()=>act(()=>root.render(<Battle room={room} seat={1} onChoose={onChoose}/>))
+  update()
+  await act(async()=>buttons()[3].click())
+  expect(document.querySelector('[role=alert]')).toBeTruthy()
+  await act(async()=>buttons()[4].click())
+  expect(document.querySelector('[role=alert]')).toBeNull()
+  room.phase = 3
+  room.game.result = 1
+  room.game.lines[0] = [3,-1]
+  room.game.hits[0] = [true,false]
+  room.game.winners[0] = 1
+  update()
+  expect(document.querySelector<HTMLElement>('.scene')?.dataset.move).toBe('moon-bonk')
+  expect(document.querySelector('tbody')?.textContent).toContain('-1 Miss')
+})

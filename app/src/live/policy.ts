@@ -1,0 +1,46 @@
+export type Stakes = readonly [bigint,bigint]
+
+export function stakeFor(data:Uint8Array, decimals:number, now:number, id:Uint8Array) {
+  const view=new DataView(data.buffer,data.byteOffset,data.byteLength)
+  const price=view.getBigInt64(73,true)
+  const precision=Math.abs(view.getInt32(89,true))
+  const age=now-Number(view.getBigInt64(93,true))
+  if ([234,161,14,36,172,239,15,232].some((b,i)=>data[i]!==b) ||
+      data[40]!==1 || id.length!==32 || id.some((b,i)=>data[41+i]!==b) || !view.getBigUint64(125,true) ||
+      price<=0n || precision>12 || age<0 || age>3) throw Error('Invalid or stale feed')
+  const units=(10n**BigInt(decimals+precision)+price/2n)/price
+  if (!units || units>2n**64n-1n) throw Error('Price out of range')
+  return units
+}
+
+export function acceptable(stakes:Stakes, quote:Stakes){
+  const faucet=[1_000_000_000_000n,10_000_000_000n]
+  return stakes.every((v,i)=>v>0n && v<=faucet[i] && v*10n>=9n*quote[i] && v*10n<=11n*quote[i])
+}
+
+export function format(value:bigint,i:number){
+  const scale=i===0?100000n:1000000n
+  const fraction=String(value%scale).padStart(5+i,'0').replace(/0+$/,'')
+  return String(value/scale)+(fraction?'.'+fraction:'')+(i===0?' dBONK':' dPENGU')
+}
+
+export function winnings(stakes:Stakes,result:number){
+  if(result!==1 && result!==2) return (result===3?'Draw':'Void')+' · Full refund'
+  const win=result-1, other=1-win
+  return (win?'PENGU':'BONK')+' wins '+format(stakes[other]-stakes[other]*3n/100n,other)+' + '+format(stakes[win],win)+' returned'
+}
+
+type State={phase:number,createdAt:number,settled:boolean,game:{lastTime:number}}
+export function action(r:State,now:number,tee:boolean,ready:boolean,doneMs:number){
+  if (!tee){
+    if (r.settled) return 'sweep'
+    if (r.phase===11) return now>=r.createdAt+120?'expire':'delegate'
+    if (r.phase===3 && ready) return 'settle'
+  } else {
+    if (r.phase===12 && now<r.createdAt+120) return 'start'
+    if ((r.phase===12 && now>=r.createdAt+180) ||
+        ([1,2,4].includes(r.phase) && now>r.game.lastTime+15) ||
+        (r.phase===3 && doneMs>=10000)) return 'finish'
+  }
+  return null
+}
