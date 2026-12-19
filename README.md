@@ -27,8 +27,10 @@ A brief wick can decide a round. Reading prices every 2 seconds missed short spi
 
 ## Status
 
-- Timer + price feed proof on MagicBlock devnet TEE: done → [experiments/timer-proof](experiments/timer-proof/)
-- Match program (hidden choices + scoring + settlement): in progress
+- Timer + price feed proof on MagicBlock devnet TEE → [experiments/timer-proof](experiments/timer-proof/)
+- Full match on devnet, end to end: both picks stay private inside the TEE (the opponent's read is denied), Hydra samples BONK/PENGU 40 times per candle, three rounds are scored on-chain, and settlement pays the winner 97% of the loser's stake with 3% to the community pool → [onchain/proof](onchain/proof/devnet-match-2026-12-19.md) (every transaction is linked to the explorer)
+- Match program, shared Rust rules engine and golden matches → [onchain](onchain/)
+- Free match against a bot in the browser, replaying recorded TEE prices → [app](app/)
 
 ## Built with
 
