@@ -1,0 +1,1 @@
+{"name":"fitil-deneme","private":true,"type":"module","scripts":{"test":"node --test --test-isolation=none client.test.mjs summary.test.mjs"},"dependencies":{"@anchor-lang/core":"1.0.2","@magicblock-labs/ephemeral-rollups-sdk":"0.18.0","@solana/web3.js":"1.99.0","bs58":"6.0.0","tweetnacl":"1.0.3"}}
