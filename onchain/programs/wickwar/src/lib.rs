@@ -33,6 +33,8 @@ mod tests;
 declare_id!("B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ");
 const FEE_VAULT: Pubkey = pubkey!("EUJssY6kG5fb35s9Lc6jyh6joRPo2e2MhJqoKCqcTt5b");
 const SEED: [u8; 32] = [0; 32];
+// Half the session fees for the room and both choices.
+const HOST_SHARE: u64 = 4_500_000;
 
 #[ephemeral]
 #[program]
@@ -65,13 +67,7 @@ pub mod wickwar {
         funds::payout(ctx.accounts, week, [ctx.bumps.pool_lo, ctx.bumps.pool_hi])
     }
     pub fn expire(ctx: Context<Expire>) -> Result<()> {
-        let r = &mut ctx.accounts.room;
-        require!(
-            r.phase == JOINED && Clock::get()?.unix_timestamp >= r.created_at + 120,
-            MeasurementError::BadPhase
-        );
-        r.invalidate(engine::TIMEOUT);
-        Ok(())
+        ctx.accounts.room.expire(Clock::get()?.unix_timestamp)
     }
     pub fn start_match(ctx: Context<StartMatch>) -> Result<()> {
         let c = ctx.accounts;

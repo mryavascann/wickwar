@@ -19,6 +19,8 @@ Mainnet rooms accept only the official BONK and PENGU mints in either order so t
 
 ## Client contract
 
+Each player pays about 0.0045 SOL per live match in MagicBlock fees. Match account rent is returned.
+
 - Room seeds are `["room", A, sessionA]`. Generate a fresh session per room. The two stake values are exact SPL base units in seat order. The devnet client uses dBONK, dPENGU. Use distinct legacy SPL mints without a freeze authority.
 - The two vaults and choices use `["vault" or "choice", room, seat]` with one-byte seats 0 and 1. Only the room and choices are delegated. The program sets up private access for each wallet and its session before opening selection.
 - Room phases are 10 waiting, 11 joined, 12 delegated, 1 selecting, 4 locked and waiting for a fresh pair, 2 sampling and 3 finished. Round indices start at zero. Read only the first `count[i]` values in `game.samples[i]`. Opening prices are in units of 10^-12. Each candle starts at 0 ppm. An unrevealed line is 9.

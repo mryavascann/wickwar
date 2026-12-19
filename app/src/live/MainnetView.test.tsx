@@ -5,11 +5,33 @@ import {expect,test,vi} from 'vitest'
 
 vi.mock('./network',()=>({
   verifiedRpc:vi.fn(async()=>{throw Error('Unexpected network')}),
-  phantom:vi.fn()
+  phantom:vi.fn(async()=>({publicKey:{toBase58:()=>'wallet'}})),
+  validateMints:vi.fn(),login:vi.fn(),quote:vi.fn()
 }))
 vi.mock('./Battle',()=>({Battle:()=>null}))
-vi.mock('./duel',()=>({Duel:class {}}))
 vi.mock('./transactions',()=>({MINTS:[],PERIOD:{title:'Weekly pool'}}))
+
+test('entry distinguishes session funds from the non-refundable MagicBlock fee',async()=>{
+  vi.resetModules()
+  history.replaceState(null,'','?live&net=mainnet')
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+  const root=createRoot(document.body)
+  try{
+    const {default:Live}=await import('./Live')
+    const {verifiedRpc}=await import('./network')
+    vi.mocked(verifiedRpc).mockResolvedValueOnce({
+      getMultipleAccountsInfo:async()=>[],getMinimumBalanceForRentExemption:async()=>700000
+    } as never)
+    await act(async()=>root.render(<Live/>))
+    await act(async()=>document.querySelector('button')!.click())
+    expect(document.body.textContent).toContain('Includes 0.008 mainnet SOL for session costs. Unused SOL returns after settlement.')
+    expect(document.body.textContent).toContain('MagicBlock fee: about 0.0045 SOL per player, not refunded.')
+  }finally{
+    act(()=>root.unmount())
+    vi.clearAllMocks()
+    vi.unstubAllGlobals()
+  }
+})
 
 test.each(['setup','pool'])('mainnet %s warns before connection and preserves network',async page=>{
   vi.resetModules()

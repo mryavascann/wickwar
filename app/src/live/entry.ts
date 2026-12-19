@@ -7,6 +7,8 @@ export class EntryError extends Error {}
 // Match funds.rs and per.rs. The SDK charges (bytes + 60) * 32 for ephemeral
 // storage. L1 rent varies by cluster and is queried for each distinct size.
 const ephemeralRent=(bytes:number)=>(bytes+60)*32
+const DELEGATION_FEE=3*3_000_000
+const HOST_SHARE=DELEGATION_FEE/2
 
 export async function checkEntry(rpc:Connection,wallet:PublicKey,side:0|1,stake:bigint,
   reserve:number,items:TransactionInstruction[]){
@@ -33,7 +35,10 @@ export async function checkEntry(rpc:Connection,wallet:PublicKey,side:0|1,stake:
     }))
   ])
   if(fee===null) throw Error('Fee unavailable')
-  const extra=side===0?1_000_000+ephemeralRent(560):2*ephemeralRent(134)
+  // The room reimburses the guest before MagicBlock charges for all three accounts.
+  const extra=side===0
+    ? 1_000_000+ephemeralRent(560)+HOST_SHARE
+    : DELEGATION_FEE-HOST_SHARE+2*ephemeralRent(134)
   const total=reserve+fee+extra+rents.reduce((a,b)=>a+b,0)
   if(balance<total) throw new EntryError('You need '+(total/1e9).toFixed(9)+' SOL for entry, rent and fees.')
   return block

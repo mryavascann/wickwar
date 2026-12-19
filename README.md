@@ -12,6 +12,8 @@ Turn your memecoin rivalry into a duel for your friend's real coins: secretly pi
 
 ## Stakes
 
+Each player pays about 0.0045 SOL per live match in MagicBlock fees. Match account rent is returned.
+
 | Outcome | Where the coins go |
 |---|---|
 | Entry | Each player stakes about $1 in their own memecoin. |

@@ -143,6 +143,10 @@ pub(super) fn valid_pair(a: Pubkey, b: Pubkey) -> bool {
     }
 }
 
+pub(super) fn room_top_up(crank_rent: u64) -> u64 {
+    crank_rent + 1_000_000 + HOST_SHARE
+}
+
 pub fn create(c: &mut CreateRoom, stake: [u64; 2], session: Pubkey) -> Result<()> {
     if !valid_pair(c.mint_a.key(), c.mint_b.key()) {
         #[cfg(feature = "mainnet")]
@@ -179,7 +183,7 @@ pub fn create(c: &mut CreateRoom, stake: [u64; 2], session: Pubkey) -> Result<()
                 to: r.to_account_info(),
             },
         ),
-        rent + 1_000_000,
+        room_top_up(rent),
     )?;
     send(
         &c.token_program,

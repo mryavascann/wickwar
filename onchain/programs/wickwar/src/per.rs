@@ -65,6 +65,19 @@ pub struct DelegateMatch<'info> {
     pub system_program: Program<'info, System>,
 }
 
+pub(super) fn reimburse(room: &AccountInfo, payer: &AccountInfo, rent: &Rent) -> Result<()> {
+    let remaining = room
+        .lamports()
+        .checked_sub(HOST_SHARE)
+        .ok_or(ProgramError::InsufficientFunds)?;
+    if !rent.is_exempt(remaining, room.data_len()) {
+        return Err(ProgramError::AccountNotRentExempt.into());
+    }
+    room.sub_lamports(HOST_SHARE)?;
+    payer.add_lamports(HOST_SHARE)?;
+    Ok(())
+}
+
 pub fn delegate(ctx: Context<DelegateMatch>) -> Result<()> {
     let a = ctx.accounts;
     let mut room = Box::new(Room::try_deserialize(&mut &a.room.try_borrow_data()?[..])?);
@@ -82,6 +95,7 @@ pub fn delegate(ctx: Context<DelegateMatch>) -> Result<()> {
     room.phase = DELEGATED;
     room.try_serialize(&mut &mut a.room.try_borrow_mut_data()?[..])?;
 
+    reimburse(&a.room, &a.payer, &Rent::get()?)?;
     for choice in [&a.choice_a, &a.choice_b] {
         transfer(
             CpiContext::new(

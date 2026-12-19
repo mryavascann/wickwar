@@ -1,6 +1,76 @@
 use super::*;
 
 #[test]
+fn host_funds_half_of_three_sessions_in_addition_to_crank_costs() {
+    assert_eq!(HOST_SHARE * 2, 3 * 3_000_000);
+    assert_eq!(funds::room_top_up(123), 1_000_123 + HOST_SHARE);
+}
+
+#[test]
+fn delegation_reimburses_payer_only_above_room_rent() {
+    let rent = Rent::default();
+    let mut data = vec![0; 8 + Room::INIT_SPACE];
+    let minimum = rent.minimum_balance(data.len());
+    let mut balance = minimum + HOST_SHARE - 1;
+    let mut wallet = 50;
+    let room_key = Pubkey::new_unique();
+    let payer_key = Pubkey::new_unique();
+    let room = AccountInfo::new(&room_key, false, true, &mut balance, &mut data, &ID, false);
+    let system = System::id();
+    let payer = AccountInfo::new(&payer_key, true, true, &mut wallet, &mut [], &system, false);
+    assert!(per::reimburse(&room, &payer, &rent).is_err());
+    assert_eq!(
+        (room.lamports(), payer.lamports()),
+        (minimum + HOST_SHARE - 1, 50)
+    );
+    room.add_lamports(1).unwrap();
+    per::reimburse(&room, &payer, &rent).unwrap();
+    assert_eq!(
+        (room.lamports(), payer.lamports()),
+        (minimum, 50 + HOST_SHARE)
+    );
+}
+
+#[test]
+fn joined_timeout_returns_unused_host_share_when_room_closes() {
+    let a = Pubkey::new_unique();
+    let key = Pubkey::new_unique();
+    let mut data = Vec::new();
+    Room {
+        a,
+        phase: JOINED,
+        ..Room::default()
+    }
+    .try_serialize(&mut data)
+    .unwrap();
+    let rent = Rent::default().minimum_balance(data.len());
+    let mut balance = rent + funds::room_top_up(123);
+    let mut wallet = 0;
+    let mut owner = ID;
+    let system = System::id();
+    let info = AccountInfo::new(
+        &key,
+        false,
+        true,
+        &mut balance,
+        &mut data,
+        &mut owner,
+        false,
+    );
+    let host = AccountInfo::new(&a, true, true, &mut wallet, &mut [], &system, false);
+    let mut room = Account::<Room>::try_from(&info).unwrap();
+    assert!(room.expire(119).is_err());
+    room.expire(120).unwrap();
+    assert_eq!(room.game.result, engine::INVALID);
+    assert_eq!(room.a, host.key());
+    // Native fixtures lack the runtime length prefix required by AccountInfo::resize.
+    *info.try_borrow_mut_data().unwrap() = &mut [];
+    room.close(host.clone()).unwrap();
+    assert_eq!(host.lamports(), rent + 1_000_123 + HOST_SHARE);
+    assert_eq!(info.lamports(), 0);
+}
+
+#[test]
 fn only_bound_sessions_and_wallets_can_start_a_delegated_match() {
     let room = Room {
         a: Pubkey::new_unique(),

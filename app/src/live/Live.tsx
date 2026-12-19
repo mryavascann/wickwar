@@ -112,6 +112,7 @@ function Match(){
         {duel && !missing && setup && <a href={net.live}>Mints ready · Open lobby</a>}
         {canEnter && <>
           <p>{!net.mainnet && 'About $1 per side in test tokens. '} Prices are checked before signing. Includes {duel.reserve/1e9} {net.name} SOL for session costs. Unused SOL returns after settlement.</p>
+          <p>MagicBlock fee: about 0.0045 SOL per player, not refunded.</p>
           <button className="primary" disabled={!!busy} onClick={()=>run('Confirm in Phantom…',()=>duel.enter(),'Entry failed. Check '+net.name+' SOL and transaction status. Both stakes must be within 10% of $1.')}>{address?'Join':'Create duel'}</button>
         </>}
         {room && !room.settled && room.phase>=10 && <h2>{stages[room.phase]}</h2>}

@@ -20,6 +20,15 @@ pub struct Room {
     pub game: Board,
 }
 impl Room {
+    pub fn expire(&mut self, now: i64) -> Result<()> {
+        require!(
+            self.phase == JOINED && now >= self.created_at + 120,
+            MeasurementError::BadPhase
+        );
+        self.invalidate(engine::TIMEOUT);
+        Ok(())
+    }
+
     pub fn can_start(&self, signer: Pubkey, now: i64) -> bool {
         self.phase == DELEGATED
             && now < self.created_at + 120
@@ -189,7 +198,11 @@ const PERIOD: i64 = if cfg!(feature = "mainnet") {
 const DELAY: i64 = if cfg!(feature = "mainnet") { 3600 } else { 60 };
 // A wallet pair counts once per day. On devnet a day equals one short period,
 // so repeated test duels between the same two wallets still earn shares.
-const DAY: i64 = if cfg!(feature = "mainnet") { 86400 } else { PERIOD };
+const DAY: i64 = if cfg!(feature = "mainnet") {
+    86400
+} else {
+    PERIOD
+};
 
 pub fn claimable(week: i64, now: i64) -> bool {
     week >= 0
