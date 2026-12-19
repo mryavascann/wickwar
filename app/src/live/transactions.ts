@@ -1,6 +1,6 @@
 import { Buffer } from 'buffer'
 import {
-  ComputeBudgetProgram, PublicKey, SystemProgram, TransactionInstruction, type AccountMeta,
+  ComputeBudgetProgram, PublicKey, SystemProgram, TransactionInstruction, type AccountMeta, type AccountInfo,
 } from '@solana/web3.js'
 
 export const PROGRAM = new PublicKey('B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ')
@@ -16,8 +16,13 @@ const VAULT = new PublicKey('MagicVau1t999999999999999999999999999999999')
 const HYDRA = new PublicKey('eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf')
 const ACL = new PublicKey('ACLseoPoyC3cBqoUtkbjZ4aDrkurZW86v19pXz2XQnp1')
 const ASSOCIATED = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
-const TOKEN = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
+export const TOKEN = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
 const SYSTEM = SystemProgram.programId
+
+// Sending SOL to a closed PDA can leave a zero-data system account there.
+export function emptyPda(info:AccountInfo<Buffer>|null){
+  return !info || (info.owner.equals(SYSTEM) && !info.data.length)
+}
 
 type Seat = 0 | 1
 function pda(program: PublicKey, ...seeds: (string | PublicKey | Uint8Array)[]) {
@@ -45,6 +50,7 @@ const discriminators = {
   expire: [243,83,205,58,57,201,247,146],
   finish: [67,74,170,132,125,233,182,37],
   settle: [175,42,185,87,144,131,102,212],
+  claim: [62,198,214,193,213,159,108,210],
 }
 
 function instruction(name: keyof typeof discriminators, keys: AccountMeta[], ...args: Uint8Array[]) {
@@ -147,20 +153,48 @@ export function expire(room: PublicKey) {
 
 export function cancel(wallet: PublicKey, room: PublicKey) {
   return [ensureAta(wallet,wallet,MINTS[0]),instruction('cancel_room',[
-    signer(wallet),write(room),write(vault(room,0)),write(ata(wallet,MINTS[0])),read(TOKEN),
+    signer(wallet),write(room),write(vault(room,0)),write(ata(wallet,MINTS[0])),write(choiceAddress(room,0)),read(TOKEN),
   ])]
 }
 
-export function settle(payer: PublicKey, room: PublicKey, a: PublicKey, b: PublicKey, createdAt: number) {
-  const day = Math.floor(createdAt / 86400)
+export function poolRules(mainnet:boolean){
+  // A wallet pair counts once per day. A devnet day equals one short period.
+  return mainnet ? {title:'Weekly pool',seconds:604800,delay:3600,day:86400}
+    : {title:'Pool · 15-minute periods on devnet',seconds:900,delay:60,day:900}
+}
+// The live client connects exclusively to devnet.
+export const PERIOD = poolRules(false)
+export function periodAccounts(week:number,owner:PublicKey,mints:readonly [PublicKey,PublicKey]=MINTS){
+  const bytes=u64(BigInt(week))
+  const ordered=[...mints].sort((a,b)=>Buffer.compare(a.toBuffer(),b.toBuffer()))
+  return {
+    ordered,
+    league:pda(PROGRAM,'league',bytes,...ordered),
+    record:pda(PROGRAM,'player',bytes,...ordered,owner),
+    pools:ordered.map(mint=>pda(PROGRAM,'pool',bytes,mint)),
+  }
+}
+
+export function claim(wallet:PublicKey,week:number){
+  const {ordered,league,record,pools}=periodAccounts(week,wallet)
+  return [budget(),instruction('claim',[
+    signer(wallet),...ordered.map(read),write(league),write(record),...pools.map(write),
+    ...ordered.map(mint=>write(ata(wallet,mint))),read(TOKEN),read(ASSOCIATED),read(SYSTEM),
+  ],u64(BigInt(week)))]
+}
+
+export function settle(payer: PublicKey, room: PublicKey, a: PublicKey, b: PublicKey, createdAt: number, result:number) {
+  const day = Math.floor(createdAt / PERIOD.day)
+  const period = periodAccounts(Math.floor(createdAt / PERIOD.seconds),result===2?b:a)
   const ordered = [a.toBuffer(),b.toBuffer()].sort(Buffer.compare)
   const recipients = [a,b].flatMap(owner => MINTS.map(mint => ({owner,mint})))
   // A player can close an empty ATA during the duel. Recreate it before paying out.
   return [budget(), ...recipients.map(({owner,mint}) => ensureAta(payer,owner,mint)),instruction('settle',[
     signer(payer),write(room),write(vault(room,0)),write(vault(room,1)),...MINTS.map(read),
     ...recipients.map(({owner,mint}) => write(ata(owner,mint))),
-    ...MINTS.map(mint => write(pda(PROGRAM,'community',mint))),
-    write(pda(PROGRAM,'league',u64(BigInt(Math.floor(day / 7))))),
-    write(pda(PROGRAM,'pair',...ordered,u64(BigInt(day)))),read(TOKEN),read(SYSTEM),
+    ...MINTS.map(mint => write(period.pools[period.ordered.findIndex(m=>m.equals(mint))])),
+    write(period.league),write(pda(PROGRAM,'pair',...ordered,u64(BigInt(day)))),
+    write(a),write(b),write(choiceAddress(room,0)),write(choiceAddress(room,1)),write(period.record),
+    read(TOKEN),read(SYSTEM),
   ])]
 }

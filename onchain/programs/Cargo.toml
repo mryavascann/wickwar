@@ -5,6 +5,8 @@ members = [
 resolver = "2"
 
 [profile.release]
+# Smallest code keeps the mainnet rent near 1.2 SOL.
+opt-level = "z"
 overflow-checks = true
 lto = "fat"
 codegen-units = 1

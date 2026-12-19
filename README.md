@@ -16,8 +16,20 @@ Turn your memecoin rivalry into a duel for your friend's real coins: secretly pi
 |---|---|
 | Entry | Each player stakes about $1 in their own memecoin. |
 | Winner | All of their own stake plus 97% of the loser’s stake. |
-| Weekly community pool | The remaining 3% of the loser’s stake. |
+| Weekly pool | 3% of the loser’s stake, rounded down in the loser’s token. |
 | Draw or invalid match | Both players get a full refund. |
+
+## Weekly pool
+
+Each decisive match adds its fee to the pool for the period when the second player joined. Matches between the same two wallets that started on the same UTC day earn at most one win for the league. The first decisive result to settle earns that win for the winner’s coin. Swapping seats or switching coins does not reset the limit. Rematches still pay out and contribute fees.
+
+The coin with the most counted wins leads the league. If both coins tie, both lead. Your share of **each token** is your counted wins for the leaders divided by all counted wins for the leaders. For example, if BONK leads with 10 wins and you earned 2 of them, you receive 20% of both token balances, rounded down to whole base units.
+
+Mainnet periods last seven days from the Unix epoch. Claims open one hour after each period ends. Devnet uses 15-minute periods and a one-minute wait. The first claim fixes both balances and the standings. Later fees stay in the pool.
+
+Open **Pool** in a live duel to see both coin totals, both token balances and your counted wins. **Claim** signs one transaction per eligible period from the last four completed periods. It pays both tokens and closes your win record, returning its SOL rent even if your share is zero. The program also accepts older claims.
+
+Settlement returns each player's vault and choice rent and the creator's room rent. Cancelling before anyone joins returns the stake and all three account balances to the creator.
 
 ## Why MagicBlock
 
@@ -28,7 +40,7 @@ A brief wick can decide a round. Reading prices every 2 seconds missed short spi
 ## Status
 
 - Timer + price feed proof on MagicBlock devnet TEE → [experiments/timer-proof](experiments/timer-proof/)
-- Full match on devnet, end to end: both picks stay private inside the TEE (the opponent's read is denied), Hydra samples BONK/PENGU 40 times per candle, three rounds are scored on-chain, and settlement pays the winner 97% of the loser's stake with 3% to the community pool → [onchain/proof](onchain/proof/devnet-match-2026-12-19.md) (every transaction is linked to the explorer)
+- [Recorded devnet match](onchain/proof/devnet-match-2026-12-19.md) with private picks, 40 BONK/PENGU samples per candle, three rounds scored on-chain and a 97/3 settlement. The linked transactions cover the original settlement before weekly claims.
 - Match program, shared Rust rules engine and golden matches → [onchain](onchain/)
 - Free match against a bot in the browser, replaying recorded TEE prices → [app](app/)
 

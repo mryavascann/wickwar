@@ -2,7 +2,8 @@ import './buffer'
 import {useEffect,useReducer,useState} from 'react'
 import {Keypair,PublicKey} from '@solana/web3.js'
 import {Battle} from './Battle'
-import {Duel,RESERVE} from './duel'
+import {Duel,sessionReserve} from './duel'
+import {Pool} from './Pool'
 import {devnet,login,phantom,quote} from './network'
 import {MINTS} from './transactions'
 import {format,winnings} from './policy'
@@ -15,6 +16,10 @@ const explorer='https://explorer.solana.com/address/'
 const stages:Record<number,string>={10:'Waiting for a rival',11:'Waiting for delegation',12:'Opening the private room'}
 
 export default function Live(){
+  return params.has('pool')?<Pool/>:<Match/>
+}
+
+function Match(){
   const [duel,setDuel]=useState<Duel>()
   const [missing,setMissing]=useState(false)
   const [busy,setBusy]=useState('')
@@ -27,7 +32,7 @@ export default function Live(){
   const address=duel?.address?.toBase58()
   const link=location.origin+location.pathname+'?room='+address
   const wallet=duel?.wallet.publicKey.toBase58()
-  const battle=room && room.phase<10 && duel.seat!==undefined && !room.b.equals(PublicKey.default)
+  const battle=room && room.phase<10 && (!room.settled || room.phase===3) && duel.seat!==undefined && !room.b.equals(PublicKey.default)
 
   useEffect(()=>{
     document.title='WickWar · Live duel'
@@ -70,7 +75,8 @@ export default function Live(){
     const session=Keypair.generate()
     const l1=await devnet()
     const tee=await login(session)
-    const d=new Duel(owner,session,l1,tee,invite===null?undefined:new PublicKey(invite))
+    const reserve=sessionReserve(await l1.getMinimumBalanceForRentExemption(165))
+    const d=new Duel(owner,session,l1,tee,invite===null?undefined:new PublicKey(invite),reserve)
     const mints=await l1.getMultipleAccountsInfo([...MINTS])
     setMissing(mints.some(m=>!m))
     if(!d.address && !setup) d.stakes=await quote(tee)
@@ -82,6 +88,7 @@ export default function Live(){
     <main className="duel">
       <nav><strong>WICK<em>WAR</em></strong>
         {wallet && <small>{wallet.slice(0,4)}…{wallet.slice(-4)}</small>}
+        {!playing && <a href="?live&pool">Pool</a>}
         <a href={location.pathname}>Free trial</a>
       </nav>
       {!battle && <section className="intro">
@@ -98,11 +105,12 @@ export default function Live(){
           :<p>Test mints are not initialized yet.</p>)}
         {duel && !missing && setup && <a href="?live">Mints ready · Open lobby</a>}
         {canEnter && <>
-          <p>About $1 per side in test tokens. Prices are checked before signing. Includes {RESERVE/1e9} devnet SOL for session costs. Unused SOL returns after settlement.</p>
+          <p>About $1 per side in test tokens. Prices are checked before signing. Includes {duel.reserve/1e9} devnet SOL for session costs. Unused SOL returns after settlement.</p>
           <button className="primary" disabled={!!busy} onClick={()=>run('Confirm in Phantom…',()=>duel.enter(),'Entry failed. Check devnet SOL and transaction status. Both stakes must be within 10% of $1.')}>{address?'Join':'Create duel'}</button>
         </>}
-        {room && room.phase>=10 && <h2>{stages[room.phase]}</h2>}
-        {duel?.seat===0 && room?.phase===10 && <>
+        {room && !room.settled && room.phase>=10 && <h2>{stages[room.phase]}</h2>}
+        {room?.settled && room.phase!==3 && <><h2>Room closed</h2>{duel?.complete && <a href="?live">New duel</a>}</>}
+        {duel?.seat===0 && room?.phase===10 && !room.settled && <>
           <label>Invite your rival<input readOnly value={link} onFocus={e=>e.target.select()}/></label>
           <button className="primary" onClick={()=>navigator.clipboard.writeText(link).then(()=>setCopied(true),()=>setError('Select and copy the link above.'))}>{copied?'Copied':'Copy invite'}</button>
           <button className="secondary" disabled={!!busy} onClick={()=>run('Canceling…',()=>duel.cancel(),'Cancellation failed. Check the room status.')}>Cancel room</button>
@@ -121,7 +129,7 @@ export default function Live(){
         {address && <a href={explorer+address+'?cluster=devnet'} target="_blank" rel="noreferrer">Room ↗</a>}
         {duel?.links.map(({label,url})=><a key={url} href={url} target="_blank" rel="noreferrer">{label} ↗</a>)}
       </div>
-      <footer>Winner keeps their stake and receives 97% of the rival’s stake. The weekly community pot gets 3%.
+      <footer>Winner keeps their stake and receives 97% of the rival’s stake. The 15-minute pool gets 3%.
         <p><a href="https://faucet.solana.com" target="_blank" rel="noreferrer">Get devnet SOL ↗</a></p>
       </footer>
     </main>

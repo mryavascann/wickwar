@@ -6,6 +6,8 @@ The Rust engine and the Anchor program share the same state transitions. Use Nod
 cd wickwar/onchain
 npm.cmd ci
 cargo test
+cargo test --manifest-path programs/Cargo.toml
+cargo test --manifest-path programs/Cargo.toml --features mainnet
 npm.cmd test
 node scripts/e2e.mjs --kuru
 ```
@@ -17,15 +19,42 @@ Mainnet rooms accept only the official BONK and PENGU mints in either order so t
 
 ## Client contract
 
-- Room seeds are `["room", A, sessionA]`. Generate a fresh session per room. The two stake values are exact SPL base units. The mint order is dBONK, dPENGU. Use distinct legacy SPL mints without a freeze authority.
+- Room seeds are `["room", A, sessionA]`. Generate a fresh session per room. The two stake values are exact SPL base units in seat order. The devnet client uses dBONK, dPENGU. Use distinct legacy SPL mints without a freeze authority.
 - The two vaults and choices use `["vault" or "choice", room, seat]` with one-byte seats 0 and 1. Only the room and choices are delegated. The program sets up private access for each wallet and its session before opening selection.
 - Room phases are 10 waiting, 11 joined, 12 delegated, 1 selecting, 4 locked and waiting for a fresh pair, 2 sampling and 3 finished. Round indices start at zero. Read only the first `count[i]` values in `game.samples[i]`. Opening prices are in units of 10^-12. Each candle starts at 0 ppm. An unrevealed line is 9.
 - Each round locks once. A fresh pair at the selection deadline or up to three seconds later starts the candle. The opening tick is separate from the 40 samples.
 - Board fields appended in this version require new rooms. The first `tick_count` bits of `fresh_bits` record accepted ticks from match start, least significant bit first. A set bit means both prices passed validation and freshness checks.
 - `invalid_reason` is 0 for no error, 1 for missing opening prices, 2 for lock failure, 3 for a gap over six seconds, 4 for more than 25% stale samples, 5 for invalid ppm arithmetic, 6 for a round or sample limit and 7 for cancellation or timeout.
-- Results are 0 pending, 1 A, 2 B, 3 draw and 4 invalid. Settlement requires the four player associated token accounts. The community PDA for each mint is `["community", mint]`. The fee rounds down in base units.
-- The day is the Unix day at join. League weeks are consecutive seven-day periods from the Unix epoch. Pair markers sort the two wallet byte strings and use a signed little-endian 64-bit day. Each pair contributes at most one decisive result per day.
+- Results are 0 pending, 1 A, 2 B, 3 draw and 4 invalid. Wait for the room and both choices to return to program ownership on L1. Supply both writable player wallets, both choices and all four player associated token accounts (ATAs) at settlement.
 - `cancel_room` refunds an unmatched creator. `expire` invalidates a joined room after 120 seconds without delegation. `finish` retries a finished return or invalidates a stalled rollup after 180 seconds from join before start, or more than 15 seconds without ticks during play. Call `settle` after return.
+
+## Settlement and league
+
+The winner keeps their stake and receives the loser's stake less a 3% fee rounded down in base units. Every decisive settlement sends that fee to the losing mint's pool. Draws and invalid matches refund both stakes. After transfers, the program closes each vault and choice to its player and the room to A. `cancel_room` closes A's vault, choice and room to A. Index the Anchor event `MatchSettled { room, a, b, mint_a, mint_b, result, score, stake, fees, week }` for match history.
+
+Use the join timestamp for both `day = floor(timestamp / day_length)` and `week = floor(timestamp / period)`. The day length is 86,400 seconds on mainnet and equals the 900-second period on devnet. Encode both indices as signed little-endian i64 values. Sort raw public key bytes independently for the wallets and mints. Index 0 is the smaller mint and index 1 the larger, regardless of seat.
+
+| Account | PDA seeds | Contents |
+|---|---|---|
+| Pair | `["pair", wallet_lo, wallet_hi, day]` | One counted flag per wallet pair per UTC day |
+| League | `["league", week, mint_lo, mint_hi]` | `wins: [u64; 2]`, `pot: [u64; 2]`, `snapshot: bool` |
+| Pool | `["pool", week, mint]` | SPL token account with its own PDA as authority |
+| Player | `["player", week, mint_lo, mint_hi, wallet]` | `wins: [u32; 2]` for both coins |
+
+Only the first decisive settlement for a pair that day counts. It adds one win to the winning mint in the league and the winner's record. The settlement payer funds newly created accounts. The live client gives the winner's session the first opportunity to settle and delays the loser's fallback. The daily limit spans devnet periods. The two live test mints can only be paired with each other. Use disjoint mint pairs for separate custom devnet tests because pools are per mint and leagues are per mint pair.
+
+## Claiming both tokens
+
+| Build | Period from Unix epoch | Delay after period end |
+|---|---:|---:|
+| Default (devnet) | 900 seconds | 60 seconds |
+| `mainnet` | 604800 seconds | 3600 seconds |
+
+The wallet signs `claim(week)` once when `now >= (week + 1) * period + delay`. A league with no wins cannot pay claims. The first successful claim freezes the standings and records both pool balances in `pot`. Later fees and rounding remainders stay in the pools.
+
+The mint with more wins leads. Both lead in a tie. For each mint `m`, the program uses u128 arithmetic to pay `floor(pot[m] * player_wins_for_leaders / total_wins_for_leaders)`. For a 3–3 tie, a player with one win on each side receives 2/6 of each balance. Pots of 100 and 50 base units pay 33 and 16.
+
+The player funds missing ATAs. The same transaction closes the player's record and sends its rent to the player, including when their share is zero. A closed record cannot claim again.
 
 ## Devnet run
 
@@ -35,5 +64,7 @@ Use the deployed program matching the IDL. Keep the devnet payer outside the rep
 cd wickwar/onchain
 node scripts/e2e.mjs --payer "<path-to-keypair.json>" --program B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ
 ```
+
+Append `--claim` to wait until the join period ends plus 60 seconds (up to 16 minutes), submit the winner's claim after a decisive match and check token balances. Keep the process running while it holds the temporary wallets.
 
 The JSON and Markdown reports in `results/` contain transaction links, access checks, balances, the match result and any recovery attempts. The shared engine fixtures are in `../spec/golden-matches.json` with a build-time fallback in `spec/`.

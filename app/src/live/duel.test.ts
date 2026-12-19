@@ -1,6 +1,6 @@
 import {expect,test,vi} from 'vitest'
-import {Keypair,type Connection,SYSVAR_CLOCK_PUBKEY} from '@solana/web3.js'
-import {Duel} from './duel'
+import {Keypair,type Connection,SYSVAR_CLOCK_PUBKEY,SystemProgram} from '@solana/web3.js'
+import {Duel,sessionReserve} from './duel'
 import * as ix from './transactions'
 import * as net from './network'
 
@@ -94,4 +94,54 @@ test('a stalled candle is finished by the session without another wallet signatu
   delegate()
   await duel.tick()
   expect(net.send).toHaveBeenCalledWith(tee,session,ix.finish(session.publicKey,addr),true,expect.any(Function))
+})
+
+test('reserve covers the first settlement, four missing ATAs and a rent-exempt session',()=>{
+  expect(sessionReserve(700000)).toBe(8000000)
+  expect(sessionReserve(2039280)).toBeGreaterThan((6*293+137+144+169+128)*6960+100000)
+})
+
+test('guest winner settles immediately and the host waits before falling back',async()=>{
+  vi.clearAllMocks()
+  const {duel,bytes,l1,tee,addr,session,wallet}=setup()
+  const b=Keypair.generate().publicKey, sb=Keypair.generate()
+  const guest=new Duel({...wallet,publicKey:b},sb,l1,tee,addr)
+  bytes.set(b.toBytes(),40)
+  bytes.set(sb.publicKey.toBytes(),104)
+  bytes[224]=3
+  bytes[260]=2
+  const clock=vi.spyOn(Date,'now').mockReturnValue(100000)
+  try {
+    await duel.tick()
+    expect(net.send).not.toHaveBeenCalled()
+    await guest.tick()
+    expect(net.send).toHaveBeenCalledWith(l1,sb,ix.settle(sb.publicKey,addr,wallet.publicKey,b,100,2),false,expect.any(Function))
+    clock.mockReturnValue(110000)
+    await duel.tick()
+    expect(net.send).toHaveBeenCalledWith(l1,session,ix.settle(session.publicKey,addr,wallet.publicKey,b,100,2),false,expect.any(Function))
+  } finally {clock.mockRestore()}
+})
+
+test.each([10,3])('a closed room after phase %i releases the session balance once',async phase=>{
+  vi.clearAllMocks()
+  const {duel,bytes,l1}=setup()
+  bytes[224]=phase
+  await duel.tick()
+  vi.spyOn(l1,'getMultipleAccountsInfo').mockResolvedValue([null,null,null,null])
+  await duel.tick()
+  await duel.tick()
+  expect(duel.complete).toBe(true)
+  expect(duel.room?.settled).toBe(true)
+  expect(net.sweep).toHaveBeenCalledTimes(1)
+})
+
+test('a prefunded closed PDA cannot block sweeping after a missed final round',async()=>{
+  const {duel,bytes,l1}=setup()
+  bytes[224]=1
+  await duel.tick()
+  const empty={owner:SystemProgram.programId,data:Buffer.alloc(0),lamports:1000000,executable:false}
+  vi.spyOn(l1,'getMultipleAccountsInfo').mockResolvedValue([empty,null,null,empty])
+  await duel.tick()
+  expect(duel.complete).toBe(true)
+  await expect(duel.choose(1,0)).rejects.toThrow()
 })

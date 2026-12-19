@@ -9,3 +9,6 @@
 .stakes small,.duel [role=status]{color:var(--muted)}
 .duel [role=alert]{color:#ffab90}
 .duel .results h2{font-size:clamp(20px,5vw,32px)}
+.duel nav{flex-wrap:wrap;gap:8px}
+.duel .claim{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:16px auto;border-top:1px solid var(--edge);text-align:left;overflow-wrap:anywhere}
+.duel .claim button{width:auto;margin:12px 0}

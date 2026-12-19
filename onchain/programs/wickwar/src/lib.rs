@@ -14,11 +14,14 @@ use hydra_api::{
     state::{crank_account_size, region_len_for},
 };
 use wickwar_engine as engine;
+// The devnet faucet is compiled out of the mainnet program.
+#[cfg(not(feature = "mainnet"))]
 mod drip;
 mod funds;
 mod oracle;
 mod per;
 mod state;
+#[cfg(not(feature = "mainnet"))]
 use drip::*;
 use funds::*;
 use oracle::{BONK_FEED, PENGU_FEED};
@@ -35,9 +38,11 @@ const SEED: [u8; 32] = [0; 32];
 #[program]
 pub mod wickwar {
     use super::*;
+    #[cfg(not(feature = "mainnet"))]
     pub fn init_test_mints(ctx: Context<InitTestMints>) -> Result<()> {
         drip::initialize(ctx.accounts)
     }
+    #[cfg(not(feature = "mainnet"))]
     pub fn faucet(ctx: Context<Faucet>, index: u8) -> Result<()> {
         drip::issue(ctx.accounts, index, ctx.bumps.mint)
     }
@@ -54,7 +59,10 @@ pub mod wickwar {
         per::delegate(ctx)
     }
     pub fn settle(ctx: Context<Settle>) -> Result<()> {
-        funds::settle_once(ctx.accounts, ctx.bumps.room)
+        funds::settle_once(ctx.accounts, ctx.bumps.room, ctx.bumps.player)
+    }
+    pub fn claim(ctx: Context<Claim>, week: i64) -> Result<()> {
+        funds::payout(ctx.accounts, week, [ctx.bumps.pool_lo, ctx.bumps.pool_hi])
     }
     pub fn expire(ctx: Context<Expire>) -> Result<()> {
         let r = &mut ctx.accounts.room;

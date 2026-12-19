@@ -23,21 +23,34 @@ fn only_bound_sessions_and_wallets_can_start_a_delegated_match() {
     assert!(!joined.can_start(joined.session_a, 110));
 }
 
+const FAUCET: [u8; 8] = [0, 98, 59, 30, 144, 142, 113, 12];
+const INIT_TEST_MINTS: [u8; 8] = [98, 134, 132, 253, 65, 197, 247, 16];
+
+#[cfg(not(feature = "mainnet"))]
 #[test]
 fn test_mints_and_faucet_are_devnet_only() {
+    use anchor_lang::Discriminator;
+    assert_eq!(instruction::Faucet::DISCRIMINATOR, FAUCET);
+    assert_eq!(instruction::InitTestMints::DISCRIMINATOR, INIT_TEST_MINTS);
     assert!(drip::amount(2).is_err());
     assert!(drip::amount(255).is_err());
-    if cfg!(feature = "mainnet") {
-        assert!(drip::enabled().is_err());
-        assert!(drip::amount(0).is_err());
-        assert!(drip::amount(1).is_err());
-    } else {
-        drip::enabled().unwrap();
-        assert_eq!(drip::amount(0).unwrap(), 10_000_000 * 100_000);
-        assert_eq!(drip::amount(1).unwrap(), 10_000 * 1_000_000);
+    drip::enabled().unwrap();
+    assert_eq!(drip::amount(0).unwrap(), 10_000_000 * 100_000);
+    assert_eq!(drip::amount(1).unwrap(), 10_000 * 1_000_000);
+}
+
+#[cfg(feature = "mainnet")]
+#[test]
+fn mainnet_program_has_no_faucet_instructions() {
+    let missing = anchor_lang::error::ErrorCode::InstructionFallbackNotFound as u32;
+    for discriminator in [FAUCET, INIT_TEST_MINTS] {
+        let data = [&discriminator[..], &[0]].concat();
+        let error = entry(&crate::ID, &[], &data).unwrap_err();
+        assert_eq!(error, ProgramError::Custom(missing));
     }
 }
 
+#[cfg(not(feature = "mainnet"))]
 #[test]
 fn faucet_requires_the_callers_ata() {
     let caller = Pubkey::new_unique();
@@ -124,13 +137,105 @@ fn tick_layout() {
 }
 #[test]
 fn league_counts_one_decisive_result_per_pair() {
-    let mut league = League { net: [0, 0] };
-    let mut pair = Pair { counted: false };
-    for result in [engine::DRAW, engine::INVALID, engine::B, engine::A] {
-        league.record(&mut pair, result);
+    let [lo, hi] = ordered(Pubkey::new_unique(), Pubkey::new_unique());
+    let mut l = League::default();
+    let mut p = Pair { counted: false };
+    let mut r = Room {
+        mint_a: hi,
+        mint_b: lo,
+        ..Default::default()
+    };
+    for result in [engine::DRAW, engine::INVALID] {
+        r.game.result = result;
+        assert_eq!(l.record(&mut p, &r).unwrap(), None);
     }
-    assert_eq!(league.net, [-1, 1]);
-    assert!(pair.counted);
+    r.game.result = engine::A;
+    assert_eq!(l.record(&mut p, &r).unwrap(), Some(1));
+    assert_eq!(l.record(&mut p, &r).unwrap(), None);
+    r.mint_a = lo;
+    r.mint_b = hi;
+    r.game.result = engine::B;
+    assert_eq!(l.record(&mut Pair { counted: false }, &r).unwrap(), Some(1));
+    assert_eq!(l.wins, [0, 2]);
+    assert_eq!(l.share([0, 1], [100, 200]).unwrap(), [50, 100]);
+    assert_eq!(l.record(&mut Pair { counted: false }, &r).unwrap(), None);
+    assert_eq!(l.share([0, 1], [999, 999]).unwrap(), [50, 100]);
+    assert_eq!(l.wins, [0, 2]);
+}
+
+#[test]
+fn claim_boundary_and_sizes() {
+    let (period, delay) = if cfg!(feature = "mainnet") {
+        (604800, 3600)
+    } else {
+        (900, 60)
+    };
+    let mut r = Room {
+        created_at: 2 * period - 1,
+        ..Default::default()
+    };
+    assert_eq!(r.week(), 1);
+    r.created_at += 1;
+    assert_eq!(r.week(), 2);
+    assert!(!claimable(1, 2 * period + delay - 1));
+    assert!(claimable(1, 2 * period + delay));
+    assert!(!claimable(i64::MAX, 0));
+    assert_eq!(
+        [League::INIT_SPACE, Player::INIT_SPACE, Pair::INIT_SPACE],
+        [33, 8, 1]
+    );
+    assert_eq!([Room::INIT_SPACE + 8, Choice::INIT_SPACE + 8], [1109, 44]);
+}
+
+#[test]
+fn payout_orders_and_rounding() {
+    assert!(League::default().share([0, 0], [10, 10]).is_err());
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        for (wins, players, expected) in [
+            ([3, 2], [[2, 1], [1, 0], [0, 1]], [[67, 6], [33, 3], [0, 0]]),
+            (
+                [2, 2],
+                [[1, 1], [1, 0], [0, 1]],
+                [[50, 5], [25, 2], [25, 2]],
+            ),
+            ([2, 3], [[1, 2], [0, 1], [1, 0]], [[67, 6], [33, 3], [0, 0]]),
+        ] {
+            let mut l = League {
+                wins,
+                ..Default::default()
+            };
+            let mut remaining = [101u64, 10];
+            for i in order {
+                let pay = l.share(players[i], remaining).unwrap();
+                assert_eq!(pay, expected[i]);
+                for m in 0..2 {
+                    remaining[m] = remaining[m].checked_sub(pay[m]).unwrap();
+                }
+            }
+        }
+    }
+    let mut l = League {
+        wins: [u32::MAX as u64; 2],
+        ..Default::default()
+    };
+    assert_eq!(
+        l.share([u32::MAX; 2], [u64::MAX; 2]).unwrap(),
+        [u64::MAX; 2]
+    );
+}
+
+#[test]
+fn vault_donations_cannot_block_closure_or_change_the_fee() {
+    assert_eq!(distribution(103, 100, true).unwrap(), (3, 97, 3));
+    assert_eq!(distribution(103, 100, false).unwrap(), (103, 0, 0));
+    assert!(distribution(99, 100, false).is_err());
 }
 
 #[test]
@@ -182,4 +287,54 @@ fn payout_address_matches_spl_client() {
         funds::recipient(Pubkey::default(), mint),
         pubkey!("aqxoAhCwpy3oB1BpNw9hL1HdLYLgPpbPjzxDrrQj3Fs")
     );
+}
+
+#[test]
+fn player_keeps_both_coins_and_only_the_decisive_winner_gets_credit() {
+    let [lo, hi] = ordered(Pubkey::new_unique(), Pubkey::new_unique());
+    let mut r = Room {
+        a: Pubkey::new_unique(),
+        b: Pubkey::new_unique(),
+        mint_a: lo,
+        mint_b: hi,
+        ..Default::default()
+    };
+    let mut league = League::default();
+    let mut player = Player::default();
+    let winner = r.a;
+    for outcome in [engine::A, engine::B] {
+        r.game.result = outcome;
+        assert_eq!(r.winner(), winner);
+        let mut pair = Pair { counted: false };
+        let i = league.record(&mut pair, &r).unwrap().unwrap();
+        player.credit(i).unwrap();
+        assert!(league.record(&mut pair, &r).unwrap().is_none());
+        r.a = Pubkey::new_unique();
+        r.b = winner;
+    }
+    assert_eq!(player.wins, [1, 1]);
+    assert_eq!(league.share(player.wins, [301, 99]).unwrap(), [301, 99]);
+    player.wins[0] = u32::MAX;
+    assert!(player.credit(0).is_err());
+    let mut data = vec![];
+    player.try_serialize(&mut data).unwrap();
+    assert_eq!(data.len(), 16);
+    assert_eq!(
+        Player::try_deserialize(&mut &data[..]).unwrap().wins,
+        [u32::MAX, 1]
+    );
+}
+
+#[cfg(not(feature = "mainnet"))]
+#[test]
+fn live_test_pools_cannot_be_claimed_by_an_unrelated_league() {
+    let [a, b] =
+        [0u8, 1].map(|i| Pubkey::find_program_address(&[b"test_mint", &[i]], &crate::ID).0);
+    let third = Pubkey::new_unique();
+    assert!(valid_pair(a, b) && valid_pair(b, a));
+    for mint in [a, b] {
+        assert!(!valid_pair(mint, third));
+        assert!(!valid_pair(third, mint));
+    }
+    assert!(valid_pair(third, Pubkey::new_unique()));
 }

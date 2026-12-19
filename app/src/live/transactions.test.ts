@@ -3,7 +3,7 @@ import { PublicKey, SystemInstruction, Transaction, type TransactionInstruction 
 import { expect, test } from 'vitest'
 import {
   PROGRAM, MINTS, roomAddress, choiceAddress, ata, setupMints, create, join, delegate,
-  start, choose, cancel, finish, expire, settle,
+  start, choose, cancel, finish, expire, settle, claim, periodAccounts,
 } from './transactions'
 
 // Public fixture addresses from scripts/e2e.mjs and the MagicBlock SDK.
@@ -51,7 +51,7 @@ test('join atomically delegates all three PDAs and fits one wallet signature', (
   const keys = check(joinTx.at(-1)!,'delegate_match','Swwwwwwwwwwwwrrr')
   expect(keys.slice(4,7)).toEqual(['AmNy7ghxx6v1d817h71LtKzi8ZNtGdDh3KctdKccNA32',
     '2F93HPqvefQjDhSoB8TNTnHt7VUnX1JZooewjgJx3P7o','71Z1kTrEtE9dMmUsmYptG9eCh2iC5zniQMwDsSKEFWPk'])
-  for (const [payer,ixs] of [[a,create(a,sa,stake,funds)],[b,joinTx],[sa,settle(sa,room,a,b,created)]] as const) {
+  for (const [payer,ixs] of [[a,create(a,sa,stake,funds)],[b,joinTx],[sa,settle(sa,room,a,b,created,1)],[a,claim(a,10)]] as const) {
     const tx = new Transaction({feePayer:payer,recentBlockhash:String(PROGRAM)}).add(...ixs)
     expect(tx.compileMessage().header.numRequiredSignatures).toBe(1)
     expect(tx.serialize({requireAllSignatures:false,verifySignatures:false}).length).toBeLessThanOrEqual(1232)
@@ -69,12 +69,35 @@ test('TEE requests include both permission PDAs and only the chosen seat for a m
 })
 
 test('recovery and settlement pin destinations and use the original chain day', () => {
-  expect(check(cancel(a,room).at(-1)!,'cancel_room','Swwwr')[3]).toBe('EheChdpV8mhdSxeHGD1omuxatJ2nPN8WsQvdB1iw7g6v')
+  expect(check(cancel(a,room).at(-1)!,'cancel_room','Swwwwr').slice(3,5)).toEqual(['EheChdpV8mhdSxeHGD1omuxatJ2nPN8WsQvdB1iw7g6v',String(choiceAddress(room,0))])
   check(expire(room)[0],'expire','w')
   check(finish(sb,room)[0],'finish','Swwwwwrrw')
-  const keys = check(settle(sa,room,a,b,created).at(-1)!,'settle','Swwwrrwwwwwwwwrr')
+  const keys = check(settle(sa,room,a,b,created,2).at(-1)!,'settle','Swwwrrwwwwwwwwwwwwwrr')
   expect(keys.slice(6,10)).toEqual(['EheChdpV8mhdSxeHGD1omuxatJ2nPN8WsQvdB1iw7g6v','5d9EfCjpVw9xREWQjXF9786v7r8h2xVN49axhv5aXtry',
     '5D7uK9vT1PJSuZCYNY4G5A38c2Ah8xy4C1Kwet1Dgjm5','63jrCP3Bq5p49smaNcRBbQ8HvpXHevHewd2w1gFfcogC'])
-  expect(keys.slice(12,14)).toEqual(['9qnL3EzqU4hyY5vZcYRQhSBke7HLPD7mM8JBRiL8tYqD','6UWiL5pohs7UwQLakei5i4qD6xnyeg3qPSJy7JcokBP8'])
-  expect(String(settle(sb,room,b,a,created).at(-1)!.keys[13].pubkey)).toBe(keys[13])
+  // Devnet counts a wallet pair once per 900-second period.
+  const day = Buffer.alloc(8); day.writeBigInt64LE(BigInt(Math.floor(created/900)))
+  const wallets = [a,b].map(k=>k.toBuffer()).sort(Buffer.compare)
+  expect(keys[13]).toBe(String(PublicKey.findProgramAddressSync([Buffer.from('pair'),...wallets,day],PROGRAM)[0]))
+  expect(keys[13]).toBe('AjZGL7tcbU2KhX7tVFnE3d1LqWdGccjToM6on4MRwERN')
+  expect(String(settle(sb,room,b,a,created,1).at(-1)!.keys[13].pubkey)).toBe(keys[13])
+  const {league,record,pools}=periodAccounts(Math.floor(created/900),b)
+  expect(keys.slice(10,13)).toEqual([...pools,league].map(String))
+  expect(keys.slice(14,19)).toEqual([a,b,choiceAddress(room,0),choiceAddress(room,1),record].map(String))
+  expect(settle(sa,room,a,b,created,3).at(-1)!.keys[18].pubkey).toEqual(periodAccounts(Math.floor(created/900),a).record)
+})
+
+test('claim uses canonical mint bytes, little-endian period and signer-owned destinations',()=>{
+  const week=123456
+  const bytes=Buffer.alloc(8)
+  bytes.writeBigInt64LE(BigInt(week))
+  const [lo,hi]=MINTS
+  const derive=(name:string,...keys:PublicKey[])=>PublicKey.findProgramAddressSync(
+    [Buffer.from(name),bytes,...keys.map(k=>k.toBuffer())],PROGRAM)[0]
+  const league=derive('league',lo,hi), record=derive('player',lo,hi,b)
+  const pools=[derive('pool',lo),derive('pool',hi)]
+  expect(periodAccounts(week,b,[hi,lo])).toMatchObject({league,record,pools})
+  const tx=claim(b,week).at(-1)!
+  expect(check(tx,'claim','Srrwwwwwwrrr').slice(0,9)).toEqual([b,lo,hi,league,record,...pools,ata(b,lo),ata(b,hi)].map(String))
+  expect(tx.data.subarray(8)).toEqual(bytes)
 })

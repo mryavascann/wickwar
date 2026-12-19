@@ -8,7 +8,7 @@ import {
   SYSVAR_INSTRUCTIONS_PUBKEY, SYSVAR_CLOCK_PUBKEY,
 } from "@solana/web3.js";
 import {
-  TOKEN_PROGRAM_ID, MINT_SIZE, getAssociatedTokenAddressSync, createInitializeMint2Instruction,
+  TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID, MINT_SIZE, getAssociatedTokenAddressSync, createInitializeMint2Instruction,
   createAssociatedTokenAccountInstruction, createMintToInstruction, unpackAccount,
 } from "@solana/spl-token";
 import bs58 from "bs58";
@@ -104,7 +104,7 @@ export async function send(report, chain, rpc, label, payer, instructions, ...si
   tx.sign(payer, ...signers);
   const raw = tx.serialize();
   const signature = bs58.encode(tx.signature);
-  const record = { chain, label, signature, link: transactionLink(chain, signature), status: "signed" };
+  const record = { chain, label, bytes: raw.length, signature, link: transactionLink(chain, signature), status: "signed" };
   report.signatures.push(record);
   const received = await rpc.sendRawTransaction(raw, { preflightCommitment: "confirmed" });
   requireOk(received === signature, "RPC returned a different signature");
@@ -123,17 +123,30 @@ export async function send(report, chain, rpc, label, payer, instructions, ...si
 function pda(owner, ...seeds) {
   return PublicKey.findProgramAddressSync(seeds.map(s => s instanceof PublicKey ? s.toBuffer() : Buffer.from(s)), owner)[0];
 }
-function leagueAddresses({ a, b }, createdAt) {
-  const day = Math.floor(Number(createdAt) / 86400);
+const PERIOD = 900;
+export const claimTime = week => (week + 1) * PERIOD + 60;
+
+export function periodAccounts({ a, b, mintA, mintB }, createdAt, result) {
+  // Devnet counts a wallet pair once per period, mainnet once per UTC day.
+  const day = Math.floor(Number(createdAt) / PERIOD);
+  const program = new PublicKey(PROGRAM);
+  const winner = result === 2 ? b : a;
+  const [mintLo, mintHi] = [mintA, mintB].sort((x, y) => x.toBuffer().compare(y.toBuffer()));
   const wallets = [a, b].map(k => k.toBuffer()).sort(Buffer.compare);
   const le = n => {
     const bytes = Buffer.alloc(8);
     bytes.writeBigInt64LE(BigInt(n));
     return bytes;
   };
+  const week = le(Math.floor(Number(createdAt) / PERIOD));
+  const pool = mint => pda(program, "pool", week, mint);
+  const player = pda(program, "player", week, mintLo, mintHi, winner);
   return {
-    league: pda(new PublicKey(PROGRAM), "league", le(Math.floor(day / 7))),
-    pair: pda(new PublicKey(PROGRAM), "pair", ...wallets, le(day)),
+    mintLo, mintHi, player, record: player,
+    poolA: pool(mintA), poolB: pool(mintB), poolLo: pool(mintLo), poolHi: pool(mintHi),
+    ataLo: getAssociatedTokenAddressSync(mintLo, winner), ataHi: getAssociatedTokenAddressSync(mintHi, winner),
+    league: pda(program, "league", week, mintLo, mintHi),
+    pair: pda(program, "pair", ...wallets, le(day)),
   };
 }
 export function addresses(keys) {
@@ -149,8 +162,8 @@ export function addresses(keys) {
     ab: getAssociatedTokenAddressSync(mintB, a), ba: getAssociatedTokenAddressSync(mintA, b),
     sourceA: aa, sourceB: bb,
     vaultA: pda(ownerProgram, "vault", room, [0]), vaultB: pda(ownerProgram, "vault", room, [1]),
-    communityA: pda(ownerProgram, "community", mintA), communityB: pda(ownerProgram, "community", mintB),
-    ...leagueAddresses({ a, b }, Date.now() / 1000),
+    associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+    ...periodAccounts({ a, b, mintA, mintB }, Date.now() / 1000),
     ownerProgram, tokenProgram: TOKEN_PROGRAM_ID, systemProgram: SystemProgram.programId,
     crank: pda(HYDRA, "crank", room, Buffer.alloc(32)), hydraProgram: HYDRA,
     magicProgram: sdk.MAGIC_PROGRAM_ID, magicContext: sdk.MAGIC_CONTEXT_ID,
@@ -174,14 +187,15 @@ export function addresses(keys) {
 const instructions = Object.fromEntries(Object.entries({
   create_room: "a room mintA mintB sourceA vaultA choiceA tokenProgram systemProgram",
   join_room: "b room mintB sourceB vaultB choiceB tokenProgram systemProgram",
-  cancel_room: "a room vaultA sourceA tokenProgram",
+  cancel_room: "a room vaultA sourceA choiceA tokenProgram",
   delegate_match: "payer room choiceA choiceB bufferRoom delegationRecordRoom delegationMetadataRoom bufferChoiceA delegationRecordChoiceA delegationMetadataChoiceA bufferChoiceB delegationRecordChoiceB delegationMetadataChoiceB ownerProgram delegationProgram systemProgram",
   start_match: "payer room choiceA choiceB crank vault magicProgram hydraProgram permissionA permissionB permissionProgram",
   choose: "signer room choice",
   tick: "room choiceA choiceB instructionsSysvar bonk pengu crank vault magicProgram hydraProgram magicContext magicFeeVault",
   expire: "room",
   finish: "payer room choiceA choiceB crank vault magicProgram hydraProgram magicContext",
-  settle: "payer room vaultA vaultB mintA mintB aa ab ba bb communityA communityB league pair tokenProgram systemProgram",
+  settle: "payer room vaultA vaultB mintA mintB aa ab ba bb poolA poolB league pair a b choiceA choiceB player tokenProgram systemProgram",
+  claim: "player mintLo mintHi league record poolLo poolHi ataLo ataHi tokenProgram associatedTokenProgram systemProgram",
 }).map(([name, fields]) => [name, fields.split(" ")]));
 
 function builder(program, accounts) {
@@ -203,14 +217,15 @@ export async function validatePlan(plan, idl) {
   const ix = builder(program, acc);
   const args = {
     create_room: [STAKE.map(n => new anchor.BN(n)), acc.sessionA],
-    join_room: [acc.sessionB], choose: [-1],
+    join_room: [acc.sessionB], choose: [-1], claim: [new anchor.BN(0)],
   };
   plan.transactionBytes = {};
   for (const name of Object.keys(instructions)) {
     const tee = ["start_match", "choose", "finish"].includes(name);
-    const feePayer = tee || name === "cancel_room" ? acc.a : acc.payer;
+    const feePayer = tee || name === "cancel_room" || name === "claim" ? acc.a : acc.payer;
     const instruction = await ix(name, args[name], {
       payer: feePayer, signer: acc.sessionA, choice: acc.choiceA,
+      ...(name === "claim" ? { player: acc.a } : {}),
     });
     // Model a budget instruction and all signature slots, with a dummy blockhash.
     // The Hydra Trigger itself is appended by the network, outside this estimate.
@@ -243,14 +258,14 @@ export async function fund(rpc, report, payer, mints) {
 }
 
 async function balances(rpc, acc) {
-  const names = ["aa", "ab", "ba", "bb", "vaultA", "vaultB", "communityA", "communityB", "a", "b", "payer"];
+  const names = ["aa", "ab", "ba", "bb", "vaultA", "vaultB", "poolA", "poolB", "a", "b", "payer"];
   const data = await rpc.getMultipleAccountsInfo(names.map(k => acc[k]));
   const values = data.slice(0, 8).map((entry, i) => {
     requireOk(entry || i >= 4, "Player token account missing");
     return entry ? unpackAccount(acc[names[i]], entry).amount.toString() : "0";
   });
   return { a: values.slice(0, 2), b: values.slice(2, 4), vaults: values.slice(4, 6),
-    community: values.slice(6), lamports: data.slice(8).map(x => x?.lamports ?? 0) };
+    pools: values.slice(6), lamports: data.slice(8).map(x => x?.lamports ?? 0) };
 }
 
 export function checkPayout(before, after, winner) {
@@ -261,8 +276,29 @@ export function checkPayout(before, after, winner) {
     B: [0n, 0n, a - fee(a), b, fee(a), 0n],
     refund: [a, 0n, 0n, b, 0n, 0n],
   }[winner];
-  const actual = [...after.a, ...after.b, ...after.community, ...after.vaults];
+  const actual = [...after.a, ...after.b, ...after.pools, ...after.vaults];
   requireOk(expected && isDeepStrictEqual(actual, [...expected, 0n, 0n].map(String)), "Unexpected payout");
+}
+
+export function checkClosed(accounts) {
+  requireOk(accounts.every(info => info === null), "Account still open");
+}
+
+export function checkReplay({ err, logs }) {
+  requireOk(err?.InstructionError?.[1]?.Custom === 3012 &&
+    logs?.some(line => line.includes("account: record. Error Code: AccountNotInitialized.")),
+  "Replay did not fail on the closed record");
+}
+
+// This run uses new mints and wallets, so one decisive win owns the entire pot.
+export function checkClaim(before, after, winner) {
+  requireOk(["A", "B"].includes(winner), "Claim requires a decisive match");
+  for (const side of ["a", "b"]) {
+    const expected = before[side].map((amount, i) =>
+      String(BigInt(amount) + (side === winner.toLowerCase() ? BigInt(before.pools[i]) : 0n)));
+    requireOk(isDeepStrictEqual(after[side], expected), "Unexpected claim payout");
+  }
+  requireOk(isDeepStrictEqual(after.pools, ["0", "0"]), "Pool was not drained");
 }
 
 function decode(program, type, account) {
@@ -380,17 +416,45 @@ async function run(keys, plan, program, l1) {
     return infos.every(x => x?.owner.equals(program.programId));
   };
   const settle = async () => {
-    const state = await room();
-    Object.assign(acc, leagueAddresses(acc, state.createdAt));
-    if (!state.settled) await send(report, "L1", l1, "settle", payer, [budget, await ix("settle")]);
+    // Settlement closes the room. Preserve the final L1 game before submitting.
     const result = await room();
+    report.week = Math.floor(Number(result.createdAt) / PERIOD);
+    Object.assign(acc, periodAccounts(acc, result.createdAt, result.game.result));
     report.invalid_reason = result.game.invalidReason ?? null;
     report.tickFreshness = tickFreshness(result.game);
-    report.room = { phase: result.phase, settled: result.settled, game: result.game };
-    requireOk(result.settled, "Room was not settled");
-    report.after = await balances(l1, acc);
+    report.room = { phase: result.phase, game: result.game };
     report.outcome = [null, "A", "B", "refund", "refund"][result.game.result];
+    await send(report, "L1", l1, "settle", payer, [budget, await ix("settle")]);
+    checkClosed(await l1.getMultipleAccountsInfo([acc.room, acc.choiceA, acc.choiceB, acc.vaultA, acc.vaultB]));
+    report.room.settled = true;
+    report.after = await balances(l1, acc);
     checkPayout(report.before, report.after, report.outcome);
+  };
+
+  const claim = async () => {
+    report.stage = "claim eligibility";
+    requireOk(["A", "B"].includes(report.outcome), "Claim requires a decisive match");
+    const winner = report.outcome === "A" ? a : b;
+    report.claimAt = claimTime(report.week);
+    await waitFor(async () => {
+      const clock = await l1.getAccountInfo(SYSVAR_CLOCK_PUBKEY);
+      const remaining = report.claimAt - Number(clock.data.readBigInt64LE(32));
+      if (remaining <= 0) return true;
+      await sleep(Math.min(remaining, 60) * 1000);
+      return false;
+    }, (PERIOD + 120) * 1000, "claim eligibility");
+    report.stage = "claim";
+    const instruction = await ix("claim", [new anchor.BN(report.week)], { player: key(winner) });
+    await send(report, "L1", l1, "claim", winner, [budget, instruction]);
+    checkClosed([await l1.getAccountInfo(acc.record)]);
+    report.afterClaim = await balances(l1, acc);
+    checkClaim(report.after, report.afterClaim, report.outcome);
+    // Different budget avoids duplicate-signature rejection. Never broadcast a second claim.
+    report.stage = "simulate claim replay";
+    const replay = new Transaction({ feePayer: key(winner) }).add(
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 799_999 }), instruction);
+    checkReplay((await l1.simulateTransaction(replay)).value);
+    report.replayRejected = true;
   };
 
   let opened = false;
@@ -421,6 +485,7 @@ async function run(keys, plan, program, l1) {
     if (state.phase === 10) {
       report.recovery.push("cancel_room");
       await send(report, "L1", l1, "cancel_room", a, [await ix("cancel_room")]);
+      checkClosed(await l1.getMultipleAccountsInfo([acc.room, acc.choiceA, acc.vaultA]));
       report.after = await balances(l1, acc);
       checkPayout(report.before, report.after, "refund");
       return "Cancelled and refunded";
@@ -459,12 +524,14 @@ async function run(keys, plan, program, l1) {
     await waitFor(restored, 90_000, "return of all accounts", 1500);
     report.stage = "settle";
     await settle();
+    opened = false;
     const { game } = report.room;
     requireOk(report.roundsSubmitted >= 3 && game.result !== 4 &&
       report.roundsSubmitted === game.round + 1, "Incomplete or invalid match");
     for (let i = 0; i < report.roundsSubmitted; i++) {
       requireOk(STRATEGIES.every((lines, side) => game.lines[i][side] === lines[i]), "Revealed line mismatch");
     }
+    if (plan.claim) await claim();
     report.passed = true;
     report.stage = "done";
   } catch (error) {
@@ -473,7 +540,7 @@ async function run(keys, plan, program, l1) {
     if (opened) {
       try { report.recovery.push(await recover()); }
       catch (e) { report.recovery.push("Recovery failed: " + errorLabel(e)); }
-    } else report.recovery.push("No stake submitted");
+    } else report.recovery.push(report.room?.settled ? "Room already settled" : "No stake submitted");
     throw new RunError(report.stage + " / " + report.error);
   } finally {
     await writeReport(report);
@@ -483,6 +550,7 @@ async function run(keys, plan, program, l1) {
 export async function main(args) {
   const { values } = parseArgs({ args, options: {
     payer: { type: "string" }, program: { type: "string" }, kuru: { type: "boolean" },
+    claim: { type: "boolean" },
   } });
   requireOk((values.program ?? (values.kuru && PROGRAM)) === PROGRAM, "Expected WickWar devnet --program");
   const keys = Array.from({ length: 7 }, () => Keypair.generate());
@@ -496,16 +564,21 @@ export async function main(args) {
     } catch { throw new RunError("Cannot load --payer"); }
   }
   const plan = {
-    instructions, accounts: addresses(keys), stake: STAKE, lamportsPerPlayer: FUND,
+    instructions, accounts: addresses(keys), stake: STAKE, lamportsPerPlayer: FUND, claim: Boolean(values.claim),
     flow: ["fund", "dBONK (5)", "dPENGU (6)", "create_room", "join_room", "delegate_match",
       "TEE start_match", "TEE privacy probe", "TEE choose x2 per round", "Hydra tick", "undelegate", "settle"],
     recovery: ["cancel_room", "expire or TEE finish", "settle"],
   };
+  if (plan.claim) plan.flow.push("wait for period end + 60 seconds", "claim");
   const raw = await readFile(IDL, "utf8").catch(error => {
     if (values.kuru && error.code === "ENOENT") return null;
     throw new RunError("Cannot read target-out/wickwar.json");
   });
-  const program = raw === null ? null : await validatePlan(plan, JSON.parse(raw));
+  const idl = raw && JSON.parse(raw);
+  if (values.kuru && idl && !idl.instructions.some(i => i.name === "claim")) {
+    return { ...plan, idlChecked: false, warning: "Pre-pool IDL. Rebuild before validating or running live." };
+  }
+  const program = raw === null ? null : await validatePlan(plan, idl);
   if (values.kuru) return { ...plan, idlChecked: Boolean(program) };
   await checkDevnet(program.provider.connection);
   await run(keys, plan, program, program.provider.connection);

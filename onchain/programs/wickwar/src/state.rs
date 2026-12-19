@@ -34,10 +34,10 @@ impl Room {
         }
     }
     pub fn day(&self) -> i64 {
-        self.created_at.div_euclid(86400)
+        self.created_at.div_euclid(DAY)
     }
     pub fn week(&self) -> i64 {
-        self.day().div_euclid(7)
+        self.created_at.div_euclid(PERIOD)
     }
     pub fn invalidate(&mut self, reason: u8) {
         self.game.invalid_reason = reason;
@@ -163,12 +163,116 @@ impl Choice {
     }
 }
 #[account]
-#[derive(InitSpace)]
+#[derive(Default, InitSpace)]
 pub struct League {
-    pub net: [i64; 2],
+    pub wins: [u64; 2],
+    pub pot: [u64; 2],
+    pub snapshot: bool,
+}
+
+#[account]
+#[derive(Default, InitSpace)]
+pub struct Player {
+    pub wins: [u32; 2],
 }
 #[account]
 #[derive(InitSpace)]
 pub struct Pair {
     pub counted: bool,
+}
+
+const PERIOD: i64 = if cfg!(feature = "mainnet") {
+    604800
+} else {
+    900
+};
+const DELAY: i64 = if cfg!(feature = "mainnet") { 3600 } else { 60 };
+// A wallet pair counts once per day. On devnet a day equals one short period,
+// so repeated test duels between the same two wallets still earn shares.
+const DAY: i64 = if cfg!(feature = "mainnet") { 86400 } else { PERIOD };
+
+pub fn claimable(week: i64, now: i64) -> bool {
+    week >= 0
+        && week
+            .checked_add(1)
+            .and_then(|v| v.checked_mul(PERIOD))
+            .and_then(|v| v.checked_add(DELAY))
+            .is_some_and(|start| now >= start)
+}
+
+impl Room {
+    pub fn coins(&self) -> [Pubkey; 2] {
+        ordered(self.mint_a, self.mint_b)
+    }
+    pub fn winner(&self) -> Pubkey {
+        if self.game.result == engine::B {
+            self.b
+        } else {
+            self.a
+        }
+    }
+}
+
+impl Player {
+    pub fn credit(&mut self, index: usize) -> Result<()> {
+        self.wins[index] = self.wins[index]
+            .checked_add(1)
+            .ok_or(MeasurementError::Unavailable)?;
+        Ok(())
+    }
+}
+
+impl League {
+    pub fn record(&mut self, pair: &mut Pair, r: &Room) -> Result<Option<usize>> {
+        if pair.counted || self.snapshot {
+            return Ok(None);
+        }
+        let mint = match r.game.result {
+            engine::A => r.mint_a,
+            engine::B => r.mint_b,
+            _ => return Ok(None),
+        };
+        let i = usize::from(mint == r.coins()[1]);
+        self.wins[i] = self.wins[i]
+            .checked_add(1)
+            .ok_or(MeasurementError::Unavailable)?;
+        pair.counted = true;
+        Ok(Some(i))
+    }
+
+    pub fn share(&mut self, wins: [u32; 2], balances: [u64; 2]) -> Result<[u64; 2]> {
+        let top = self.wins[0].max(self.wins[1]);
+        require!(top > 0, MeasurementError::Unavailable);
+        let mut total = 0u128;
+        let mut weight = 0u128;
+        for (n, w) in self.wins.into_iter().zip(wins) {
+            require!(u64::from(w) <= n, MeasurementError::Unavailable);
+            if n == top {
+                total += u128::from(n);
+                weight += u128::from(w);
+            }
+        }
+        // Freeze standings too: never recreate closed winner records after a claim.
+        if !self.snapshot {
+            self.pot = balances;
+            self.snapshot = true;
+        }
+        Ok(self
+            .pot
+            .map(|amount| (u128::from(amount) * weight / total) as u64))
+    }
+}
+
+#[event]
+pub struct MatchSettled {
+    pub room: Pubkey,
+    pub a: Pubkey,
+    pub b: Pubkey,
+    pub mint_a: Pubkey,
+    pub mint_b: Pubkey,
+    pub result: u8,
+    pub score: [u8; 2],
+    pub stake: [u64; 2],
+    pub fees: [u64; 2],
+    pub week: i64,
 }

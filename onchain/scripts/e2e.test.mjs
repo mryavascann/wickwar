@@ -1,8 +1,9 @@
 import { readFeed, freshPair, summarize } from "./feeds.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Keypair, SystemInstruction, SystemProgram, Transaction } from "@solana/web3.js";
-import { decodeInitializeMint2Instruction, decodeMintToInstruction } from "@solana/spl-token";
+import { Keypair, PublicKey, SystemInstruction, SystemProgram, Transaction } from "@solana/web3.js";
+import { decodeInitializeMint2Instruction, decodeMintToInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { periodAccounts, checkClaim, checkClosed, claimTime, checkReplay } from "./e2e.mjs";
 import bs58 from "bs58";
 import { tickFreshness, checkDevnet, main, privacyProbe, checkPayout, transactionLink, PROGRAM, send, validatePlan, canFinish, fund, addresses } from "./e2e.mjs";
 
@@ -39,15 +40,19 @@ test("mint setup signs real SPL transactions with capped transfers, correct unit
 
 test("offline Anchor encoding catches account schema changes before funding", async () => {
   const plan = await main(["--kuru"]);
-  const types = { create_room: [{ array: ["u64", 2] }, "pubkey"], join_room: ["pubkey"], choose: ["i8"] };
+  const types = { create_room: [{ array: ["u64", 2] }, "pubkey"], join_room: ["pubkey"], choose: ["i8"], claim: ["i64"] };
   const idl = {
     address: PROGRAM,
     instructions: Object.entries(plan.instructions).map(([name, accounts], idx) => ({
-      name, accounts: accounts.map(name => ({ name })), discriminator: [idx],
+      name, accounts: accounts.map(name => ({ name, signer: name === "payer" || name === "player" && accounts.includes("record") })), discriminator: Array(8).fill(idx),
       args: (types[name] ?? []).map((type, i) => ({ name: "arg" + i, type })),
     })),
   };
   await validatePlan(plan, idl);
+  for (const name of ["settle", "claim"]) {
+    assert.ok(plan.transactionBytes[name] <= 1232);
+    console.log(name, plan.transactionBytes[name], "bytes including compute budget");
+  }
   idl.instructions[0].accounts.pop();
   await assert.rejects(validatePlan(plan, idl), /account mismatch/);
 });
@@ -112,13 +117,71 @@ test("privacy requires a valid A read and rejects leaks or inconclusive network 
   assert.equal((await privacyProbe(async () => null, denied, validate)).passed, false);
 });
 
-test("settlement checks each mint, each player, community and both vaults", () => {
+test("period uses the room timestamp and byte-sorted mints, while pools follow the two seats", async () => {
+  const plan = await main(["--kuru", "--claim"]);
+  assert.equal(plan.flow.at(-1), "claim");
+  assert.ok(!(await main(["--kuru"])).flow.includes("claim"));
+  assert.deepEqual(plan.instructions.settle.slice(10), [
+    "poolA", "poolB", "league", "pair", "a", "b", "choiceA", "choiceB", "player", "tokenProgram", "systemProgram",
+  ]);
+  assert.ok(plan.instructions.cancel_room.includes("choiceA"));
+  assert.deepEqual(plan.instructions.claim, [
+    "player", "mintLo", "mintHi", "league", "record", "poolLo", "poolHi", "ataLo", "ataHi",
+    "tokenProgram", "associatedTokenProgram", "systemProgram",
+  ]);
+  const { a, b, mintA, mintB, ownerProgram } = plan.accounts;
+  const [lo, hi] = [mintA, mintB].map(k => k.toBuffer()).sort(Buffer.compare);
+  const week = Buffer.alloc(8);
+  week.writeBigInt64LE(257n);
+  const derive = (name, ...keys) => PublicKey.findProgramAddressSync([Buffer.from(name), week, ...keys], ownerProgram)[0];
+  for (const result of [1, 2, 3, 4]) {
+    const winner = result === 2 ? b : a;
+    const acc = periodAccounts({ a, b, mintA: new PublicKey(hi), mintB: new PublicKey(lo) }, 257 * 900 + 899, result);
+    assert.ok(acc.league.equals(derive("league", lo, hi)));
+    assert.ok(acc.player.equals(derive("player", lo, hi, winner.toBuffer())));
+    assert.ok(acc.poolA.equals(derive("pool", hi)) && acc.poolHi.equals(acc.poolA));
+    assert.ok(acc.poolB.equals(derive("pool", lo)) && acc.poolLo.equals(acc.poolB));
+    assert.ok(acc.ataLo.equals(getAssociatedTokenAddressSync(new PublicKey(lo), winner)));
+    assert.ok(acc.ataHi.equals(getAssociatedTokenAddressSync(new PublicKey(hi), winner)));
+  }
+  assert.equal(claimTime(257), 258 * 900 + 60);
+});
+
+test("a fresh pair's only winner gets both pools", () => {
+  const before = { a: ["0","0"], b: ["97","200"], pools: ["3","0"] };
+  const after = { a: ["0","0"], b: ["100","200"], pools: ["0","0"] };
+  checkClaim(before, after, "B");
+  assert.throws(() => checkClaim(before, after, "refund"));
+  assert.throws(() => checkClaim(before, after, "A"));
+  assert.throws(() => checkClaim(before, { ...after, pools: ["1","0"] }, "B"));
+  assert.throws(() => checkClaim(before, { ...after, b: ["99","200"] }, "B"));
+});
+
+test("cancel, settle and claim require account removal, not just zero token balances", () => {
+  for (const length of [3, 5, 1]) {
+    const accounts = Array(length).fill(null);
+    checkClosed(accounts);
+    for (let i = 0; i < length; i++)
+      assert.throws(() => checkClosed(accounts.with(i, { lamports: 1, amount: 0 })));
+  }
+});
+
+test("claim replay must fail specifically on the closed player record", () => {
+  const err = { InstructionError: [1, { Custom: 3012 }] };
+  const logs = ["Program log: AnchorError caused by account: record. Error Code: AccountNotInitialized. Error Number: 3012."];
+  checkReplay({ err, logs });
+  assert.throws(() => checkReplay({ err: null, logs }));
+  assert.throws(() => checkReplay({ err, logs: [logs[0].replace("record", "league")] }));
+  assert.throws(() => checkReplay({ err: "BlockhashNotFound", logs: null }));
+});
+
+test("settlement checks each mint, each player, pools and both vaults", () => {
   const prior = { a: ["100", "0"], b: ["0", "200"] };
-  const after = { a: ["100", "194"], b: ["0", "0"], community: ["0", "6"], vaults: ["0", "0"] };
+  const after = { a: ["100", "194"], b: ["0", "0"], pools: ["0", "6"], vaults: ["0", "0"] };
   checkPayout(prior, after, "A");
-  checkPayout(prior, { ...prior, community: ["0", "0"], vaults: ["0", "0"] }, "refund");
-  checkPayout(prior, { ...after, a: ["0","0"], b: ["97","200"], community: ["3","0"] }, "B");
-  assert.throws(() => checkPayout(prior, { ...after, community: ["1", "5"] }, "A"));
+  checkPayout(prior, { ...prior, pools: ["0", "0"], vaults: ["0", "0"] }, "refund");
+  checkPayout(prior, { ...after, a: ["0","0"], b: ["97","200"], pools: ["3","0"] }, "B");
+  assert.throws(() => checkPayout(prior, { ...after, pools: ["1", "5"] }, "A"));
   assert.throws(() => checkPayout(prior, { ...after, vaults: ["1", "0"] }, "A"));
 });
 

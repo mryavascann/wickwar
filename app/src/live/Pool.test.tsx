@@ -1,0 +1,44 @@
+// @vitest-environment jsdom
+import {act} from 'react'
+import {createRoot} from 'react-dom/client'
+import {expect,test,vi} from 'vitest'
+import {Pool} from './Pool'
+import {MINTS,PROGRAM,claim} from './transactions'
+import {send} from './network'
+
+vi.mock('./network',()=>({
+  devnet:async()=>({}),phantom:async()=>({publicKey:PROGRAM}),send:vi.fn(async()=>'signature')
+}))
+vi.mock('./transactions',()=>({
+  MINTS:[0,1].map(i=>({equals:(other:{index:number})=>other.index===i,index:i})),
+  PROGRAM:{toBase58:()=> 'fixture'},
+  PERIOD:{title:'Pool · 15-minute periods on devnet',delay:60},
+  claim:(wallet:unknown,week:number)=>[wallet,week]
+}))
+vi.mock('./poolData',()=>({
+  readPool:async()=>({week:10,ordered:MINTS,wins:[7n,6n],mine:[3n,1n],amounts:[500000n,4000000n],
+    claims:[{week:9,pay:[0n,0n]}]})
+}))
+
+test('the pool shows public amounts, then wallet wins and a single rent-only claim',async()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+  const root=createRoot(document.body)
+  try{
+    await act(async()=>root.render(<Pool/>))
+    expect(document.body.textContent).toContain('Pool · 15-minute periods on devnet')
+    expect(document.body.textContent).toContain('5 dBONK')
+    expect(document.body.textContent).toContain('4 dPENGU')
+    const button=()=>document.querySelector('button')!
+    expect(button().textContent).toBe('Connect Phantom')
+    await act(async()=>button().click())
+    expect(document.body.textContent).toContain('3 yours')
+    expect(document.body.textContent).toContain('Rent only')
+    expect(button().textContent).toBe('Claim')
+    await act(async()=>button().click())
+    expect(send).toHaveBeenCalledExactlyOnceWith({},{publicKey:PROGRAM},claim(PROGRAM,9))
+    expect(document.body.textContent).toContain('Claim confirmed')
+  }finally{
+    act(()=>root.unmount())
+    vi.unstubAllGlobals()
+  }
+})

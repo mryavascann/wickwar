@@ -5,7 +5,11 @@ import {login,quote,send,sweep,TEE,type Wallet} from './network'
 import {acceptable,action,type Stakes} from './policy'
 
 // Covers settlement account rent and fees. Delegation is paid in the join transaction.
-export const RESERVE=8_000_000
+export function sessionReserve(tokenRent:number){
+  // Six token accounts (two pools and up to four replacement ATAs), plus
+  // league, pair, winner and session rent together fit in eight token rents.
+  return Math.max(8_000_000,8*tokenRent+100_000)
+}
 type Step=NonNullable<ReturnType<typeof action>>
 export class Duel {
   room?:Room
@@ -15,13 +19,14 @@ export class Duel {
   complete=false
   private doneAt=0
   private fallbackAt=0
+  private fallbackStep?:Step
   private nextBaseRead=0
   private delegated=false
   private pending?:Step
   private submitted=false
   private lastLogin=Date.now()
   constructor(readonly wallet:Wallet,private session:Keypair,readonly l1:Connection,
-    public tee:Connection,public address?:PublicKey){}
+    public tee:Connection,public address?:PublicKey,readonly reserve=sessionReserve(0)){}
 
   get active(){
     return this.seat!==undefined && (this.seat===0?this.room?.sessionA:this.room?.sessionB)?.equals(this.session.publicKey)
@@ -52,13 +57,13 @@ export class Duel {
       await this.read()
       if(this.room?.phase!==10 || this.seat!==undefined || !acceptable(this.room.stake,stakes))
         throw Error('Invalid invitation')
-      await this.submit('Join',ix.join(wallet,key,this.address,RESERVE),false,true)
+      await this.submit('Join',ix.join(wallet,key,this.address,this.reserve),false,true)
     } else {
       if(!this.stakes || !acceptable(this.stakes,stakes)){
         this.stakes=stakes
         throw Error('Review the new quote')
       }
-      await this.submit('Create',ix.create(wallet,key,this.stakes,RESERVE),false,true)
+      await this.submit('Create',ix.create(wallet,key,this.stakes,this.reserve),false,true)
       this.address=ix.roomAddress(wallet,key)
     }
     this.submitted=true
@@ -70,7 +75,7 @@ export class Duel {
   }
 
   async choose(line:number,round:number){
-    if(!this.active || this.room?.phase!==1 || this.room.game.round!==round)
+    if(!this.active || this.room?.settled || this.room?.phase!==1 || this.room.game.round!==round)
       throw Error('Selection closed')
     await this.submit('Round '+(round+1),ix.choose(this.session.publicKey,this.address!,this.seat!,line),true)
   }
@@ -82,7 +87,13 @@ export class Duel {
     let accounts
     if(!this.delegated || Date.now()>=this.nextBaseRead){
       const base=await this.l1.getMultipleAccountsInfo([key,clock,ix.choiceAddress(key,0),ix.choiceAddress(key,1)])
-      if(!base[0]) throw Error('Missing room')
+      if(!base[0] || ix.emptyPda(base[0])){
+        // Only a previously observed participant can finish from a closed PDA.
+        if(!this.room || this.seat===undefined || !base.slice(2).every(ix.emptyPda)) throw Error('Missing room')
+        this.room.settled=true
+        this.pending='sweep'
+        return
+      }
       this.delegated=base[0].owner.equals(ix.DELEGATION)
       if(!this.delegated){
         accounts=base
@@ -113,7 +124,8 @@ export class Duel {
     if(!this.address || this.complete) return
     await this.read()
     const step=this.pending
-    if(!step){this.fallbackAt=0;return}
+    if(this.fallbackStep!==step){this.fallbackStep=step;this.fallbackAt=0}
+    if(!step) return
     if(step==='sweep'){
       if(this.active){
         const sig=await sweep(this.l1,this.session,this.wallet.publicKey)
@@ -123,8 +135,9 @@ export class Duel {
       return
     }
     if(!this.active) return
-    // Give A the first attempt. B continues if A goes offline.
-    if(this.seat===1){
+    // The winner pays for their record. The host leads other actions and refunds.
+    const first=step==='settle' && this.room?.game.result===2 ? 1 : 0
+    if(this.seat!==first){
       this.fallbackAt ||= Date.now()+(step==='start'?1500:4000)
       if(Date.now()<this.fallbackAt) return
     }
@@ -144,7 +157,7 @@ export class Duel {
       case 'start': return this.submit('Start',ix.start(payer,key),true,wallet)
       case 'finish': return this.submit('Finish',ix.finish(payer,key),true,wallet)
       case 'expire': return this.submit('Expire',ix.expire(key),false,wallet)
-      case 'settle': return this.submit('Settle',ix.settle(payer,key,r.a,r.b,r.createdAt),false,wallet)
+      case 'settle': return this.submit('Settle',ix.settle(payer,key,r.a,r.b,r.createdAt,r.game.result),false,wallet)
     }
   }
 }
