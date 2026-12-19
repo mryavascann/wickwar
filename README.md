@@ -3,6 +3,8 @@ Memecoin duels on a live chart.
 
 Turn your memecoin rivalry into a duel for your friend's real coins: secretly pick where to strike on a live price chart.
 
+![PENGU lands a +2 hit on BONK while the candle chart plays in the corner](docs/fight.jpg)
+
 [Free demo at wickwar.xyz](https://wickwar.xyz/) · [Live duel on Devnet](https://wickwar.xyz/?live) · [Weekly pool](https://wickwar.xyz/?live&pool)
 
 Devnet program [`B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ`](https://explorer.solana.com/address/B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ?cluster=devnet)
