@@ -1,4 +1,5 @@
 use crate::*;
+use anchor_lang::solana_program::{instruction::Instruction, program::invoke, system_instruction};
 use anchor_lang::system_program::{transfer, Transfer};
 pub use ephemeral_rollups_sdk::consts::PERMISSION_PROGRAM_ID as ACL_ID;
 use ephemeral_rollups_sdk::{
@@ -65,7 +66,12 @@ pub struct DelegateMatch<'info> {
     pub system_program: Program<'info, System>,
 }
 
-pub(super) fn reimburse(room: &AccountInfo, payer: &AccountInfo, rent: &Rent) -> Result<()> {
+pub(super) fn reimburse<'info>(
+    room: &AccountInfo<'info>,
+    payer: &AccountInfo<'info>,
+    rent: &Rent,
+    sync: impl FnOnce(&Instruction, &[AccountInfo<'info>]) -> std::result::Result<(), ProgramError>,
+) -> Result<()> {
     let remaining = room
         .lamports()
         .checked_sub(HOST_SHARE)
@@ -75,6 +81,12 @@ pub(super) fn reimburse(room: &AccountInfo, payer: &AccountInfo, rent: &Rent) ->
     }
     room.sub_lamports(HOST_SHARE)?;
     payer.add_lamports(HOST_SHARE)?;
+    // Agave syncs only the next CPI's accounts before checking the lamport delta.
+    // Include both sides before the first payer-to-choice transfer.
+    sync(
+        &system_instruction::transfer(payer.key, room.key, 0),
+        &[payer.clone(), room.clone()],
+    )?;
     Ok(())
 }
 
@@ -95,7 +107,10 @@ pub fn delegate(ctx: Context<DelegateMatch>) -> Result<()> {
     room.phase = DELEGATED;
     room.try_serialize(&mut &mut a.room.try_borrow_mut_data()?[..])?;
 
-    reimburse(&a.room, &a.payer, &Rent::get()?)?;
+    let system = a.system_program.to_account_info();
+    reimburse(&a.room, &a.payer, &Rent::get()?, |ix, accounts| {
+        invoke(ix, &[accounts, &[system.clone()]].concat())
+    })?;
     for choice in [&a.choice_a, &a.choice_b] {
         transfer(
             CpiContext::new(

@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Keypair, PublicKey, SystemInstruction, SystemProgram, Transaction } from "@solana/web3.js";
 import { decodeInitializeMint2Instruction, decodeMintToInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { periodAccounts, checkClaim, checkClosed, claimTime, checkReplay } from "./e2e.mjs";
+import { periodAccounts, checkClaim, checkClosed, claimTime, checkReplay, checkRoomFunding, delegationBalances } from "./e2e.mjs";
 import bs58 from "bs58";
 import { tickFreshness, checkDevnet, main, privacyProbe, checkPayout, transactionLink, PROGRAM, send, validatePlan, canFinish, fund, addresses } from "./e2e.mjs";
 
@@ -55,6 +55,27 @@ test("offline Anchor encoding catches account schema changes before funding", as
   }
   idl.instructions[0].accounts.pop();
   await assert.rejects(validatePlan(plan, idl), /account mismatch/);
+});
+
+test("room holds rent, tick budget including Hydra rent, and the host share until delegation", () => {
+  const rent = 3_000_000;
+  const funded = rent + 1_019_840 + 4_500_000;
+  checkRoomFunding(funded, rent);
+  for (const delta of [-4_500_000, -19_840, -1, 1])
+    assert.throws(() => checkRoomFunding(funded + delta, rent), /room funding/);
+});
+
+test("delegation separates the room reimbursement from the payer's net debit including fees", () => {
+  const accounts = addresses(Array.from({ length: 7 }, () => Keypair.generate()));
+  const tx = {
+    transaction: { message: { accountKeys: [accounts.payer, accounts.choiceA, accounts.room] } },
+    meta: { preBalances: [25_000_000, 0, 8_519_840], postBalances: [20_495_000, 9_000_000, 4_019_840] },
+  };
+  assert.deepEqual(delegationBalances(tx, accounts), {
+    payerDeltaLamports: -4_505_000, hostShareLamports: 4_500_000, payerDeltaWithoutShareLamports: -9_005_000,
+  });
+  tx.meta.postBalances[2]++;
+  assert.throws(() => delegationBalances(tx, accounts), /host share/);
 });
 
 test("fallback respects return grace, delegated timeout and last tick", () => {

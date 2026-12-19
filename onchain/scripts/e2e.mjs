@@ -22,6 +22,7 @@ const HYDRA = new PublicKey("eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf");
 const STAKE = [100_000, 1_000_000];
 const STRATEGIES = [[1, 2, 3, 0], [-2, -1, 0, -3]];
 const FUND = 25_000_000; // Per player, in lamports.
+const HOST_SHARE = 4_500_000;
 const RESULTS = new URL("../results/", import.meta.url);
 const IDL = new URL("../target-out/wickwar.json", import.meta.url);
 const key = kp => kp.publicKey;
@@ -118,6 +119,7 @@ export async function send(report, chain, rpc, label, payer, instructions, ...si
     return ["confirmed", "finalized"].includes(status?.confirmationStatus);
   }, 40_000, "confirmation", chain === "L1" ? 750 : 150);
   record.status = "confirmed";
+  return signature;
 }
 
 function pda(owner, ...seeds) {
@@ -266,6 +268,25 @@ async function balances(rpc, acc) {
   });
   return { a: values.slice(0, 2), b: values.slice(2, 4), vaults: values.slice(4, 6),
     pools: values.slice(6), lamports: data.slice(8).map(x => x?.lamports ?? 0) };
+}
+
+export function checkRoomFunding(lamports, rent) {
+  // Hydra 0.2.2 crank header, serialized scheduled_tick and ephemeral account overhead.
+  const crankBytes = 120 + 2 + 33 * instructions.tick.length + 32 + 2 + 8;
+  const tickBudget = 1_000_000 + (crankBytes + 60) * 32;
+  requireOk(lamports === rent + tickBudget + HOST_SHARE, "Unexpected room funding before delegation");
+}
+
+export function delegationBalances({ transaction, meta }, { payer, room }) {
+  const delta = key => {
+    const index = transaction.message.accountKeys.findIndex(k => k.equals(key));
+    requireOk(index >= 0 && meta && !meta.err, "Missing delegation balances");
+    return meta.postBalances[index] - meta.preBalances[index];
+  };
+  const hostShareLamports = -delta(room);
+  requireOk(hostShareLamports === HOST_SHARE, "Unexpected host share at delegation");
+  const payerDeltaLamports = delta(payer);
+  return { payerDeltaLamports, hostShareLamports, payerDeltaWithoutShareLamports: payerDeltaLamports - hostShareLamports };
 }
 
 export function checkPayout(before, after, winner) {
@@ -518,7 +539,13 @@ async function run(keys, plan, program, l1) {
     report.stage = "join_room";
     await send(report, "L1", l1, "join_room", payer, [budget, await ix("join_room", [acc.sessionB])], b);
     report.stage = "delegate_match";
-    await send(report, "L1", l1, "delegate_match", payer, [budget, await ix("delegate_match")]);
+    const joined = await l1.getAccountInfo(acc.room);
+    requireOk(joined, "Missing room before delegation");
+    checkRoomFunding(joined.lamports, await l1.getMinimumBalanceForRentExemption(joined.data.length));
+    const signature = await send(report, "L1", l1, "delegate_match", payer, [budget, await ix("delegate_match")]);
+    const transaction = await waitFor(() => l1.getTransaction(signature, { commitment: "confirmed" }),
+      10_000, "delegation balances", 750);
+    report.delegation = delegationBalances(transaction, acc);
     await match(report, program, ix, keys, l1, tee, finish);
     report.stage = "undelegate";
     await waitFor(restored, 90_000, "return of all accounts", 1500);

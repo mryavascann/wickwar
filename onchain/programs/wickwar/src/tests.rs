@@ -3,7 +3,13 @@ use super::*;
 #[test]
 fn host_funds_half_of_three_sessions_in_addition_to_crank_costs() {
     assert_eq!(HOST_SHARE * 2, 3 * 3_000_000);
-    assert_eq!(funds::room_top_up(123), 1_000_123 + HOST_SHARE);
+    let (metas, data) = scheduled_tick(Pubkey::new_unique(), Pubkey::default());
+    let bytes = crank_account_size(region_len_for(metas.len(), data.len()));
+    // Keep the offline e2e funding check in sync with Hydra and the SDK.
+    assert_eq!(
+        funds::room_top_up(ephemeral_rent(bytes as u32)),
+        1_019_840 + HOST_SHARE
+    );
 }
 
 #[test]
@@ -18,17 +24,46 @@ fn delegation_reimburses_payer_only_above_room_rent() {
     let room = AccountInfo::new(&room_key, false, true, &mut balance, &mut data, &ID, false);
     let system = System::id();
     let payer = AccountInfo::new(&payer_key, true, true, &mut wallet, &mut [], &system, false);
-    assert!(per::reimburse(&room, &payer, &rent).is_err());
+    assert!(per::reimburse(&room, &payer, &rent, |_, _| panic!("unexpected CPI")).is_err());
     assert_eq!(
         (room.lamports(), payer.lamports()),
         (minimum + HOST_SHARE - 1, 50)
     );
     room.add_lamports(1).unwrap();
-    per::reimburse(&room, &payer, &rent).unwrap();
+    per::reimburse(&room, &payer, &rent, |_, _| Ok(())).unwrap();
     assert_eq!(
         (room.lamports(), payer.lamports()),
         (minimum, 50 + HOST_SHARE)
     );
+}
+
+#[test]
+fn first_cpi_syncs_both_reimbursement_balances_and_propagates_failure() {
+    let rent = Rent::default();
+    let reserve = rent.minimum_balance(0) + 1_000_123;
+    let mut balance = reserve + HOST_SHARE;
+    let mut wallet = 50;
+    let room_key = Pubkey::new_unique();
+    let payer_key = Pubkey::new_unique();
+    let system = System::id();
+    let room = AccountInfo::new(&room_key, false, true, &mut balance, &mut [], &ID, false);
+    let payer = AccountInfo::new(&payer_key, true, true, &mut wallet, &mut [], &system, false);
+    let mut called = false;
+    let result = per::reimburse(&room, &payer, &rent, |ix, accounts| {
+        called = true;
+        assert_eq!(
+            ix,
+            &anchor_lang::solana_program::system_instruction::transfer(&payer_key, &room_key, 0)
+        );
+        assert_eq!(accounts.len(), 2);
+        assert_eq!(accounts[0].key(), payer_key);
+        assert_eq!(accounts[1].key(), room_key);
+        assert_eq!(accounts[0].lamports(), 50 + HOST_SHARE);
+        assert_eq!(accounts[1].lamports(), reserve);
+        Err(ProgramError::Custom(123))
+    });
+    assert!(called);
+    assert_eq!(result.unwrap_err(), ProgramError::Custom(123).into());
 }
 
 #[test]
