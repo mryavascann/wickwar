@@ -2,10 +2,10 @@ import {expect,test,vi} from 'vitest'
 import {Keypair, SystemProgram, Transaction, type Connection} from '@solana/web3.js'
 import nacl from 'tweetnacl'
 import bs58 from 'bs58'
-import {devnet, login, send, sweep, phantom} from './network'
+import {verifiedRpc, login, send, sweep, phantom} from './network'
 
 test('checks both networks and signs the challenge only with the session',async()=>{
-  await expect(devnet({getGenesisHash:async()=> 'wrong'} as Connection)).rejects.toThrow()
+  await expect(verifiedRpc({getGenesisHash:async()=> 'wrong'} as Connection)).rejects.toThrow()
   const session=Keypair.generate()
   const request=vi.fn().mockResolvedValueOnce(Response.json({challenge:'test'}))
     .mockResolvedValueOnce(Response.json({token:'secret'}))

@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react'
 import type {Connection} from '@solana/web3.js'
-import {devnet,phantom,send,type Wallet} from './network'
+import {net,explorer} from './config'
+import {verifiedRpc,phantom,send,type Wallet} from './network'
 import {claim,MINTS,PERIOD,PROGRAM} from './transactions'
 import {readPool} from './poolData'
 import {format} from './policy'
@@ -19,7 +20,7 @@ export function Pool(){
     let stopped=false,timer:number
     async function poll(){
       try{
-        const connection=rpc??await devnet()
+        const connection=rpc??await verifiedRpc()
         if(stopped) return
         if(!rpc){setRpc(connection);return}
         const data=await readPool(connection,wallet?.publicKey??PROGRAM)
@@ -41,16 +42,16 @@ export function Pool(){
       else if(rpc && wallet) setSignature(await send(rpc,wallet,claim(wallet.publicKey,week)))
       setPool(undefined)
     }catch{
-      setError(week===undefined?'Check your Phantom connection.':'Claim failed or unconfirmed. Check your wallet and devnet balance.')
+      setError(week===undefined?'Check your Phantom connection.':'Claim failed or unconfirmed. Check your wallet and '+net.name+' balance.')
     }finally{setBusy(false)}
   }
 
   return <>
-    <header>Solana devnet · Test tokens only · No real coins</header>
+    <header>{net.header}</header>
     <main className="duel">
       <nav><strong>WICK<em>WAR</em></strong>
         {address && <small>{address.slice(0,4)}…{address.slice(-4)}</small>}
-        <a href="?live">Live duel</a>
+        <a href={net.live}>Live duel</a>
       </nav>
       <section className="intro">
         <h1>{PERIOD.title}</h1>
@@ -62,9 +63,10 @@ export function Pool(){
               <b>{format(pool.amounts[i],side)}</b>
             </div>
           })}</div>
-        </>:<p role="status">Syncing with devnet…</p>}
-        <p>Each duel adds 3% of the losing stake. Wins for the leading coin split both tokens. Both coins count in a tie. Only one win per wallet pair counts each UTC day.</p>
-        {!wallet?<button disabled={busy} className="primary" onClick={()=>run()}>Connect Phantom</button>:
+        </>:<p role="status">Syncing with {net.name}…</p>}
+        <p>Each duel adds 3% of the losing stake. Wins for the leading coin split both tokens. Both coins count in a tie. Only one win per wallet pair counts {net.mainnet?'each UTC day':'per 15-minute period'}.</p>
+        {!wallet && net.mainnet && <p>Real tokens. About $1 per side.</p>}
+        {!wallet?<button disabled={busy || !rpc} className="primary" onClick={()=>run()}>Connect Phantom</button>:
           pool && <><h2>Last four periods</h2>
             <small>Claims open {PERIOD.delay} seconds after each period. Estimates lock on the first claim.</small>
             {pool.claims.length===0 && <p>No claims available.</p>}
@@ -73,9 +75,9 @@ export function Pool(){
               <button className="primary" disabled={busy} onClick={()=>run(week)}>Claim</button>
             </div>)}
           </>}
-        {busy && <p role="status">Waiting for Phantom and devnet…</p>}
+        {busy && <p role="status">Waiting for Phantom and {net.name}…</p>}
         {error && <p role="alert">{error}</p>}
-        {signature && <a href={'https://explorer.solana.com/tx/'+signature+'?cluster=devnet'} target="_blank" rel="noreferrer">Claim confirmed ↗</a>}
+        {signature && <a href={explorer('tx',signature)} target="_blank" rel="noreferrer">Claim confirmed ↗</a>}
       </section>
     </main>
   </>

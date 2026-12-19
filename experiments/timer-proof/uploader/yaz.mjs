@@ -8,7 +8,17 @@ const { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction,
   TransactionInstruction, LAMPORTS_PER_SOL, SystemProgram,
   SYSVAR_RENT_PUBKEY, SYSVAR_CLOCK_PUBKEY } = require('@solana/web3.js');
 
-const DEVNET = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
+const AGLAR = new Map([
+  ['devnet', {
+    genesis: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',
+    rpc: 'https://api.devnet.solana.com', esz: 3, hiz: 3,
+  }],
+  ['mainnet', {
+    genesis: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
+    rpc: 'https://api.mainnet-beta.solana.com', esz: 1, hiz: 1,
+  }],
+]);
+const WICKWAR = new PublicKey('B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ');
 const LOADER = new PublicKey('BPFLoaderUpgradeab1e11111111111111111111111');
 // İmza dizisi, mesaj başlığı, dört adres, blok özeti, talimat sayısı,
 // fiyat talimatı ve Write (iki hesap, iki baytlık veri boyu, 16 bayt başlık).
@@ -116,39 +126,43 @@ export function yukseltIslem(buffer, yetkili, hash, program) {
   ]);
 }
 
-async function imzalaVeOnayla(rpc, kur, ...imzacilar) {
-  const { blockhash, lastValidBlockHeight } = await tekrar(() => rpc.getLatestBlockhash('confirmed'));
+async function imzalaVeOnayla(rpc, kur, sleep, ...imzacilar) {
+  const { blockhash, lastValidBlockHeight } = await tekrar(() => rpc.getLatestBlockhash('confirmed'), sleep);
   const tx = kur(blockhash);
   tx.sign(...imzacilar);
-  const signature = await rpc.sendRawTransaction(tx.serialize(), {
+  const raw = tx.serialize();
+  const signature = await tekrar(() => rpc.sendRawTransaction(raw, {
     skipPreflight: false, preflightCommitment: 'confirmed',
-  });
-  const { value } = await rpc.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, 'confirmed');
+  }), sleep, false);
+  const { value } = await tekrar(() =>
+    rpc.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, 'confirmed'), sleep, false);
   if (value.err) throw Error(signature + ' başarısız ' + JSON.stringify(value.err));
 }
 
-async function programOku(oku, program, yetkili) {
+async function programOku(oku, program, yetkili, p) {
   const pda = programDataAdresi(program);
-  const p = await oku(program);
-  const d = await oku(pda);
+  p ??= await oku(program);
   if (!p?.owner.equals(LOADER) || !p.executable || p.data.length !== 36 ||
       p.data.readUInt32LE() !== 2 || !p.data.subarray(4).equals(pda.toBuffer()))
     throw Error('Program hesabı doğrulanamadı.');
+  const d = await oku(pda);
   if (!d?.owner.equals(LOADER) || d.data.length < 45 || d.data.readUInt32LE() !== 3)
     throw Error('ProgramData başlığı doğrulanamadı.');
   if (yetkili && (d.data[12] !== 1 || !d.data.subarray(13, 45).equals(yetkili.toBuffer())))
     throw Error('Yükseltme yetkilisi uyuşmuyor.');
-  return { kod: d.data.subarray(45), lamports: d.lamports };
+  return { kod: d.data.subarray(45), lamports: d.lamports, programLamports: p.lamports };
 }
 
-async function dagitimiDogrula(oku, program, so, yetkili) {
-  const { kod } = await programOku(oku, program, yetkili);
+async function dagitimiDogrula(oku, program, so, yetkili, yukselt, mevcutProgram) {
+  const durum = await programOku(oku, program, yetkili, mevcutProgram);
+  const { kod } = durum;
   // Daha kısa bir yükseltmeden sonra kapasitenin kalanı sıfır olmalı.
   if (!kod.subarray(0, so.length).equals(so) ||
-      (yetkili ? kod.subarray(so.length).some(b => b !== 0) : kod.length !== so.length))
+      (yukselt ? kod.subarray(so.length).some(b => b !== 0) : kod.length !== so.length))
     throw Error('ProgramData içeriği doğrulanamadı.');
-  if (yetkili) console.log('YÜKSELTİLDİ', program.toBase58(), 'boy', so.length);
+  if (yukselt) console.log('YÜKSELTİLDİ', program.toBase58(), 'boy', so.length);
   else console.log('DAĞITILDI', program.toBase58(), 'programdata', programDataAdresi(program).toBase58(), 'boy', so.length);
+  return durum;
 }
 
 export function veri(info, yetkili, min) {
@@ -174,11 +188,13 @@ export function eksikler(so, data, boy = PARCA_BOYU) {
     !bytes.equals(data.subarray(offset, offset + bytes.length)));
 }
 
-export async function tekrar(fn, sleep = bekle) {
+export async function tekrar(fn, sleep = bekle, eskiBlokuDene = true) {
   for (let ms = 1000; ; ms = Math.min(ms * 2, 30000)) {
     try { return await fn(); }
     catch (e) {
-      if (!/\b(429|50[0234])\b|fetch failed|network|socket|timeout|timed out|E(CONN|AI_|TIMEDOUT|NOTFOUND|PIPE|HOST|NET)|blockhash not found/i.test(e.message + ' ' + e.code))
+      const hata = e.message + ' ' + e.code;
+      if (!/\b(429|50[0234])\b|fetch failed|network|socket|timeout|timed out|E(CONN|AI_|TIMEDOUT|NOTFOUND|PIPE|HOST|NET)/i.test(hata) &&
+          !(eskiBlokuDene && /blockhash not found/i.test(hata)))
         throw e;
       await sleep(ms);
     }
@@ -233,134 +249,212 @@ export async function gonder(rpc, liste, imzala, {
   }
 }
 
+function agBul(ag) {
+  const ayar = AGLAR.get(ag);
+  if (!ayar) throw Error('--ag devnet veya mainnet olmalı.');
+  return ayar;
+}
+
+async function ucretTahmini(rpc, islemler, sleep) {
+  if (!islemler.length) return { sayi: 0, ucret: 0 };
+  const { blockhash } = await tekrar(() => rpc.getLatestBlockhash('confirmed'), sleep);
+  let sayi = 0;
+  let ucret = 0;
+  for (const [kur, adet] of islemler) {
+    const mesaj = kur(blockhash).compileMessage();
+    const { value } = await tekrar(() => rpc.getFeeForMessage(mesaj, 'confirmed'), sleep);
+    if (!Number.isSafeInteger(value) || value < 0) throw Error('İşlem ücreti RPC üzerinden tahmin edilemedi.');
+    sayi += adet;
+    ucret += value * adet;
+  }
+  return { sayi, ucret };
+}
+
+function kuruPlaniYaz({ araKira, veriKira, programKira, sayi, ucret, gereken, kilitli, bakiye, dagit, yukselt, gecici, artis }) {
+  const tutar = (etiket, miktar) => console.log(etiket, miktar, 'lamport ·', miktar / LAMPORTS_PER_SOL, 'SOL');
+  tutar('Ara hesap kirası', araKira);
+  tutar('ProgramData kirası', veriKira);
+  tutar('Program hesabı kirası', programKira);
+  console.log('Tahmini işlem sayısı', sayi);
+  tutar('Tahmini işlem ücretleri', ucret);
+  if (yukselt) {
+    tutar('Yükseltmede geçici ara hesap kirası', gecici);
+    tutar('ProgramData kira artışı', artis);
+  }
+  tutar('En yüksek gereken bakiye', gereken);
+  tutar(dagit ? 'Dağıtım sonrası kilitli' : yukselt ? 'Yükseltme sonrası kilitli' : 'Yazma sonrası kilitli', kilitli);
+  tutar('Yetkili bakiyesi', bakiye);
+  console.log('Sonuç', bakiye >= gereken ? 'yeter' : 'yetmez');
+  return bakiye >= gereken ? 0 : 1;
+}
+
 export async function calistir(rpc, opts) {
-  if (await tekrar(() => rpc.getGenesisHash()) !== DEVNET) throw Error('Devnet doğrulanamadı.');
-  const { so, buffer, yetkili, kuru, anahtar } = opts;
-  const bakiye = async etiket => {
-    const miktar = await tekrar(() => rpc.getBalance(yetkili, 'confirmed'));
-    console.log(etiket, miktar / LAMPORTS_PER_SOL, 'SOL');
+  const { so, yetkili, kuru, anahtar, dagit, yukselt, ag = 'devnet', sleep = bekle } = opts;
+  const agAyar = agBul(ag);
+  if (await tekrar(() => rpc.getGenesisHash(), sleep) !== agAyar.genesis)
+    throw Error(`${ag} doğrulanamadı. RPC genesis karması uyuşmuyor.`);
+  const bakiye = () => tekrar(() => rpc.getBalance(yetkili, 'confirmed'), sleep);
+  const oku = adres => tekrar(() => rpc.getAccountInfo(adres, 'confirmed'), sleep);
+  const kira = async boy => {
+    const miktar = await tekrar(() => rpc.getMinimumBalanceForRentExemption(boy, 'confirmed'), sleep);
+    if (!Number.isSafeInteger(miktar) || miktar <= 0) throw Error(`RPC ${boy} bayt için geçerli kira döndürmedi.`);
     return miktar;
   };
-  const oku = adres => tekrar(() => rpc.getAccountInfo(adres, 'confirmed'));
-  const kira = boy => tekrar(() => rpc.getMinimumBalanceForRentExemption(boy, 'confirmed'));
-  const program = opts.dagit ? opts.programAnahtar.publicKey : opts.yukselt ? opts.program : null;
+  const program = dagit ? opts.programAnahtar?.publicKey ?? opts.program ?? WICKWAR : opts.program;
   const kontrol = info => {
     const data = veri(info, yetkili, so.length);
     if (program && data.length !== so.length) throw Error('Dağıtım için ara hesap boyu dosyayla eşleşmeli.');
     return data;
   };
-  const baslangic = await bakiye('Başlangıç');
+  const baslangic = await bakiye();
   const toplam = Math.ceil(so.length / PARCA_BOYU);
+  if (!kuru) console.log('Başlangıç', baslangic / LAMPORTS_PER_SOL, 'SOL');
   try {
-    const pay = 0.05 * LAMPORTS_PER_SOL;
+    const pay = !kuru && !program && ag === 'devnet' ? 0.05 * LAMPORTS_PER_SOL : 0;
     if (baslangic < pay) throw Error('Bakiye 0,05 SOL altında.');
-    if (opts.dagit && await oku(program)) {
+    const mevcutProgram = dagit && await oku(program);
+    if (mevcutProgram) {
+      const durum = await dagitimiDogrula(oku, program, so, yetkili, false, mevcutProgram);
       console.log('Program hesabı zaten var, dağıtım atlandı.');
-      await dagitimiDogrula(oku, program, so);
-      return 0;
+      if (!kuru) return 0;
+      const [araKira, veriKira, programKira] = await Promise.all([kira(37 + so.length), kira(45 + so.length), kira(36)]);
+      return kuruPlaniYaz({ araKira, veriKira, programKira, sayi: 0, ucret: 0, gereken: 0,
+        kilitli: durum.lamports + durum.programLamports, bakiye: baslangic, dagit });
     }
-    const onceki = opts.yukselt && await programOku(oku, program, yetkili);
+    const onceki = yukselt && await programOku(oku, program, yetkili);
     // ExtendProgram refuses growth below 10240 bytes, so round small growth up.
     const eksik = onceki ? Math.max(0, so.length - onceki.kod.length) : 0;
     const ek = eksik ? Math.max(eksik, 10240) : 0;
-    const mevcut = await oku(buffer);
-    const ac = !mevcut && (opts.olustur || opts.yukselt);
-    let data = ac ? Buffer.alloc(so.length) : kontrol(mevcut);
-    const araKira = ac ? await kira(37 + so.length) : 0;
-    const veriKira = opts.dagit ? await kira(45 + so.length) :
-      ek ? Math.max(0, await kira(45 + onceki.kod.length + ek) - onceki.lamports) : 0;
-    const gereken = araKira + veriKira + pay;
-    console.log('Gereken', gereken / LAMPORTS_PER_SOL, 'SOL · ara hesap', araKira,
-      '· programdata', veriKira, '· ücret payı', pay, 'lamport');
+    const mevcut = opts.buffer ? await oku(opts.buffer) : null;
+    const ac = !mevcut && (opts.olustur || yukselt || (dagit && (kuru || opts.bufferAnahtar)));
+    const buffer = opts.buffer ?? (kuru && ac ? Keypair.generate().publicKey : null);
+    const data = ac ? Buffer.alloc(so.length) : kontrol(mevcut);
+    const liste = eksikler(so, data);
+    const [araKira, veriKira, programKira] = await Promise.all([
+      kira(37 + data.length),
+      program ? kira(45 + (onceki ? onceki.kod.length + ek : so.length)) : 0,
+      program ? kira(36) : 0,
+    ]);
+    const araBakiye = ac ? araKira : mevcut.lamports;
+    const acma = hash => olusturIslem(buffer, yetkili, hash, so.length, araKira);
+    const yazma = ({ offset, bytes }, hash) => islem(buffer, yetkili, hash, offset, bytes);
+    const uzatma = hash => uzatIslem(yetkili, hash, program, ek);
+    const bitirme = hash => dagit ? dagitIslem(buffer, yetkili, hash, program, so.length, programKira) :
+      yukseltIslem(buffer, yetkili, hash, program);
+    const islemler = [];
+    if (ac) islemler.push([acma, 1]);
+    if (liste.length) islemler.push([hash => yazma(liste[0], hash), liste.length]);
+    if (ek) islemler.push([uzatma, 1]);
+    if (program) islemler.push([bitirme, 1]);
+    const { sayi, ucret } = await ucretTahmini(rpc, islemler, sleep);
+    const artis = yukselt ? Math.max(0, veriKira - onceki.lamports) : 0;
+    const uzatmaKirasi = ek ? artis : 0;
+    if (yukselt && !ek && artis > araBakiye) throw Error('Ara hesap bakiyesi ProgramData kira farkına yetmiyor.');
+    // Deploy creates the Program account before draining the buffer into the payer.
+    const dagitimKirasi = dagit ? programKira + Math.max(0, veriKira - araBakiye) : 0;
+    const gereken = Math.max(pay, ucret) + (ac ? araKira : 0) + dagitimKirasi + uzatmaKirasi;
+    console.log('Toplam', toplam, '· Aynı', toplam - liste.length, '· Eksik', liste.length);
+    if (kuru) {
+      if (program) console.log('Program', program.toBase58());
+      if (ek) console.log('ExtendProgram ek bayt', ek);
+      const kilitli = program ? (onceki ? onceki.programLamports : programKira) + veriKira : araBakiye;
+      const gecici = yukselt ? araBakiye - (ek ? 0 : artis) : 0;
+      return kuruPlaniYaz({ araKira, veriKira, programKira, sayi, ucret, gereken, kilitli,
+        bakiye: baslangic, dagit, yukselt, gecici, artis });
+    }
+    console.log('Gereken', gereken / LAMPORTS_PER_SOL, 'SOL');
     if (baslangic < gereken) throw Error('Bakiye yetersiz.');
     if (ac) {
       console.log('Ara hesap açılacak', buffer.toBase58(), 'boy', 37 + so.length);
-      if (!kuru) {
-        await imzalaVeOnayla(rpc, hash => olusturIslem(buffer, yetkili, hash, so.length, araKira),
-          anahtar, opts.bufferAnahtar);
-        data = kontrol(await oku(buffer));
-      }
+      await imzalaVeOnayla(rpc, acma, sleep, anahtar, opts.bufferAnahtar);
     } else if (opts.olustur) console.log('Ara hesap geçerli, açılış atlandı.');
-    const liste = eksikler(so, data);
-    console.log('Toplam', toplam, '· Aynı', toplam - liste.length, '· Eksik', liste.length);
-    if (kuru) {
-      if (ek) console.log('ExtendProgram ek bayt', ek);
-      if (opts.yukselt) console.log('Bayt doğrulamasından sonra yükseltilecek', program.toBase58());
-      else if (program) console.log('Bayt doğrulamasından sonra dağıtılacak', program.toBase58(),
-        'programdata', programDataAdresi(program).toBase58());
-      return 0;
-    }
-    await gonder(rpc, liste, ({ offset, bytes }, hash) => {
-      const tx = islem(buffer, yetkili, hash, offset, bytes);
+    // Re-read a newly opened buffer so a completed write can still be skipped on resume.
+    const yazilacak = ac ? eksikler(so, kontrol(await oku(buffer))) : liste;
+    await gonder(rpc, yazilacak, (parca, hash) => {
+      const tx = yazma(parca, hash);
       tx.sign(anahtar);
       return tx.serialize();
-    }, opts);
+    }, { esz: opts.esz ?? agAyar.esz, hiz: opts.hiz ?? agAyar.hiz, now: opts.now, sleep });
     const kalan = eksikler(so, kontrol(await oku(buffer))).length;
     console.log(kalan ? 'EKSİK' : 'TAMAM', kalan || toplam);
     if (kalan) return 1;
-    if (opts.yukselt) {
-      if (ek) {
-        await imzalaVeOnayla(rpc, hash => uzatIslem(yetkili, hash, program, ek), anahtar);
-        // The loader refuses an upgrade in the same slot as the extension.
-        await (opts.sleep ?? bekle)(2000);
-      }
-      await imzalaVeOnayla(rpc, hash => yukseltIslem(buffer, yetkili, hash, program), anahtar);
-      await dagitimiDogrula(oku, program, so, yetkili);
-    } else if (opts.dagit) {
-      const programKira = await kira(36);
-      await imzalaVeOnayla(rpc, hash => dagitIslem(buffer, yetkili, hash, program, so.length, programKira),
-        anahtar, opts.programAnahtar);
-      await dagitimiDogrula(oku, program, so);
+    if (ek) {
+      await imzalaVeOnayla(rpc, uzatma, sleep, anahtar);
+      // The loader refuses an upgrade in the same slot as the extension.
+      await sleep(2000);
+    }
+    if (program) {
+      const imzacilar = dagit ? [anahtar, opts.programAnahtar] : [anahtar];
+      await imzalaVeOnayla(rpc, bitirme, sleep, ...imzacilar);
+      await dagitimiDogrula(oku, program, so, yetkili, yukselt);
     }
     return 0;
   } finally {
-    await bakiye('Son');
+    if (!kuru) console.log('Son', await bakiye() / LAMPORTS_PER_SOL, 'SOL');
   }
 }
 
-async function anahtarOku(yol) {
+async function anahtarOku(yol, dosyaOku) {
   try {
-    const d = JSON.parse(await readFile(yol, 'utf8'));
+    const d = JSON.parse(await dosyaOku(yol, 'utf8'));
     if (!Array.isArray(d) || d.length !== 64 || !d.every(n => Number.isInteger(n) && n >= 0 && n <= 255))
       throw Error();
     return Keypair.fromSecretKey(Uint8Array.from(d));
   } catch { throw Error('Anahtar okunamadı veya geçersiz.'); }
 }
 
-async function main() {
+export function komutAyarlari(args) {
   const metin = { type: 'string' };
-  const { values: v } = parseArgs({ options: {
+  const { values: v } = parseArgs({ args, options: {
+    ag: metin, rpc: metin,
     anahtar: metin, buffer: metin, so: metin, yetkili: metin,
     kuru: { type: 'boolean' }, esz: metin, hiz: metin,
     olustur: { type: 'boolean' }, 'buffer-anahtar': metin,
     dagit: { type: 'boolean' }, 'program-anahtar': metin,
     yukselt: { type: 'boolean' }, program: metin,
   } });
-  if (v.yukselt && (v.dagit || v['program-anahtar'] || !v.program || !v['buffer-anahtar']))
-    throw Error('--yukselt için --program ve --buffer-anahtar gerekli, dağıtım seçenekleri kullanılamaz.');
-  if (v.program && !v.yukselt) throw Error('--program yalnız --yukselt ile kullanılabilir.');
-  const program = v.yukselt && new PublicKey(v.program);
-  if (v.olustur && !v['buffer-anahtar']) throw Error('--olustur için --buffer-anahtar gerekli.');
-  if (v.dagit && !v['program-anahtar']) throw Error('--dagit için --program-anahtar gerekli.');
-  if ((!v.buffer && !v['buffer-anahtar']) || !v.so || (!v.anahtar && !(v.kuru && v.yetkili)) ||
-      (v.yetkili && (!v.kuru || v.anahtar)))
-    throw Error('--buffer ve --so ile --anahtar verin. --kuru için anahtar yerine --yetkili kullanılabilir.');
-  const esz = Number(v.esz ?? 3), hiz = Number(v.hiz ?? 3);
+  const ag = v.ag ?? 'devnet';
+  const ayar = agBul(ag);
+  const esz = Number(v.esz ?? ayar.esz), hiz = Number(v.hiz ?? ayar.hiz);
   if (![esz, hiz].every(n => Number.isSafeInteger(n) && n > 0))
     throw Error('--esz ve --hiz pozitif tam sayı olmalı.');
-  const bufferAnahtar = v['buffer-anahtar'] && await anahtarOku(v['buffer-anahtar']);
-  const programAnahtar = v.dagit && await anahtarOku(v['program-anahtar']);
-  const buffer = v.buffer ? new PublicKey(v.buffer) : bufferAnahtar.publicKey;
+  return { v, agAyar: { ag, rpc: v.rpc ?? ayar.rpc, esz, hiz } };
+}
+
+export async function main(args, {
+  dosyaOku = readFile,
+  rpcKur = adres => new Connection(adres, { commitment: 'confirmed', disableRetryOnRateLimit: true }),
+} = {}) {
+  const { v, agAyar } = komutAyarlari(args);
+  const acikAdresleKuru = Boolean(v.kuru && v.yetkili);
+  const dagit = v.dagit || (acikAdresleKuru && !v.yukselt && !v.olustur && !v.buffer && !v['buffer-anahtar']);
+  if (v.yukselt && (dagit || v['program-anahtar'] || !v.program || (!v.kuru && !v['buffer-anahtar'])))
+    throw Error('--yukselt için --program ve gönderimde --buffer-anahtar gerekli.');
+  if (v.program && !v.yukselt && !(dagit && v.kuru))
+    throw Error('--program, --yukselt veya --dagit --kuru ile kullanılabilir.');
+  if (v.olustur && !v.kuru && !v['buffer-anahtar']) throw Error('--olustur için --buffer-anahtar gerekli.');
+  if (dagit && !v.kuru && !v['program-anahtar']) throw Error('--dagit için --program-anahtar gerekli.');
+  if (!v.so || (!v.anahtar && !acikAdresleKuru) || (v.yetkili && (!v.kuru || v.anahtar)))
+    throw Error('--so ve --anahtar verin. --kuru için anahtar yerine --yetkili kullanılabilir.');
+  if (!v.buffer && !v['buffer-anahtar'] && !dagit && !(v.kuru && (v.yukselt || v.olustur)))
+    throw Error('--buffer veya --buffer-anahtar gerekli.');
+  let bufferAnahtar;
+  if (!acikAdresleKuru && v['buffer-anahtar']) bufferAnahtar = await anahtarOku(v['buffer-anahtar'], dosyaOku);
+  else if (dagit && !v.kuru && !v.buffer) bufferAnahtar = Keypair.generate();
+  const programAnahtar = !acikAdresleKuru && dagit && v['program-anahtar']
+    ? await anahtarOku(v['program-anahtar'], dosyaOku) : undefined;
+  const program = v.program ? new PublicKey(v.program) : undefined;
+  const buffer = v.buffer ? new PublicKey(v.buffer) : bufferAnahtar?.publicKey;
   if (bufferAnahtar && !buffer.equals(bufferAnahtar.publicKey)) throw Error('--buffer ile --buffer-anahtar uyuşmuyor.');
-  const so = await readFile(v.so);
+  if (programAnahtar && program && !program.equals(programAnahtar.publicKey))
+    throw Error('--program ile --program-anahtar uyuşmuyor.');
+  const so = await dosyaOku(v.so);
   if (!so.length) throw Error('Boş program dosyası.');
-  const anahtar = v.anahtar && await anahtarOku(v.anahtar);
+  const anahtar = v.anahtar && await anahtarOku(v.anahtar, dosyaOku);
   const yetkili = anahtar?.publicKey ?? new PublicKey(v.yetkili);
-  const rpc = new Connection('https://api.devnet.solana.com', {
-    commitment: 'confirmed', disableRetryOnRateLimit: true,
-  });
-  return calistir(rpc, { so, buffer, yetkili, anahtar, kuru: v.kuru, esz, hiz,
-    olustur: v.olustur, dagit: v.dagit, yukselt: v.yukselt, program, bufferAnahtar, programAnahtar });
+  const rpc = rpcKur(agAyar.rpc);
+  return calistir(rpc, { ...agAyar, so, buffer, yetkili, anahtar, kuru: v.kuru,
+    olustur: v.olustur, dagit, yukselt: v.yukselt, program, bufferAnahtar, programAnahtar });
 }
 
 if (import.meta.main) {

@@ -130,6 +130,6 @@ createRoot(document.getElementById('root')!).render(
   preview && Object.hasOwn(clips,preview)
     ? <div className="preview"><Scene move={preview} miss={params.get('miss')==='1'} idle={false} loop debug={debug}/></div>
     : params.has('live') || params.has('room')
-      ? <Suspense fallback={<main>Loading devnet…</main>}><Live/></Suspense>
+      ? <Suspense fallback={<main>Loading live duel…</main>}><Live/></Suspense>
       : <App/>
 )

@@ -1,0 +1,88 @@
+import {expect,test,vi,afterAll} from 'vitest'
+import {Keypair,Transaction,type Connection} from '@solana/web3.js'
+
+vi.stubGlobal('location',{search:'?live&net=mainnet'})
+afterAll(()=>vi.unstubAllGlobals())
+const {net,selectNetwork,explorer}=await import('./config')
+const {MINTS,create,join,setupMints,PERIOD,TOKEN}=await import('./transactions')
+const {verifiedRpc,phantom,validateMints}=await import('./network')
+const {format}=await import('./policy')
+const {checkEntry}=await import('./entry')
+const wallet=Keypair.generate().publicKey, session=Keypair.generate().publicKey
+const items=create(wallet,session,[100000n,2000000n],8000000)
+
+test('only explicit mainnet selects real tokens and weekly settlement',()=>{
+  expect(selectNetwork('?live').chain).toBe('solana:devnet')
+  expect(selectNetwork('?live&net=other').mainnet).toBe(false)
+  expect(selectNetwork('?live&pool&net=mainnet').mainnet).toBe(true)
+  expect(selectNetwork('?live&net=mainnet','https://rpc.example').rpc).toBe('https://rpc.example')
+  expect(selectNetwork('?live&net=mainnet').rpc).toBe('https://api.mainnet-beta.solana.com')
+  expect(net.tee).toBe('https://mainnet-tee.magicblock.app')
+  expect(net.live).toBe('?live&net=mainnet')
+  expect(explorer('tx','abc')).toBe('https://explorer.solana.com/tx/abc')
+  expect(PERIOD).toMatchObject({seconds:604800,delay:3600,day:86400})
+  expect(MINTS.map(String)).toEqual(['DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263','2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv'])
+  expect(format(123456n,0)).toBe('1.23456 BONK')
+  expect(format(123456n,1)).toBe('0.123456 PENGU')
+})
+test('mainnet rejects wrong genesis and unexpected SPL mint decimals',async()=>{
+  const rpc=(hash:string)=>({getGenesisHash:async()=>hash}) as Connection
+  await expect(verifiedRpc(rpc('EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'))).rejects.toThrow()
+  await expect(verifiedRpc(rpc('5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d'))).resolves.toBeDefined()
+  const mints=[5,6].map(d=>{const data=Buffer.alloc(82);data[44]=d;data[45]=1;return {data,owner:TOKEN}})
+  validateMints(mints)
+  mints[1].data[44]=5
+  expect(()=>validateMints(mints)).toThrow()
+})
+test('mainnet disables setup and faucet for both seats and requests the mainnet chain',async()=>{
+  expect(()=>setupMints(wallet)).toThrow()
+  for(const tx of [items,join(wallet,session,Keypair.generate().publicKey,8000000)])
+    expect(tx.some(i=>i.data.subarray(0,8).equals(Buffer.from([0,98,59,30,144,142,113,12])))).toBe(false)
+  const signTransaction=vi.fn().mockRejectedValue(Error('declined'))
+  const owner=await phantom([{name:'Phantom',features:{
+    'standard:connect':{connect:async()=>({accounts:[{publicKey:wallet.toBytes()}]})},
+    'solana:signTransaction':{signTransaction}
+  }}] as never)
+  await expect(owner.sign(new Transaction({feePayer:wallet,recentBlockhash:String(session)}).add(...items))).rejects.toThrow('declined')
+  expect(signTransaction).toHaveBeenCalledWith(expect.objectContaining({chain:'solana:mainnet'}))
+})
+test('entry checks the staking ATA and total SOL including rent and fee',async()=>{
+  const data=Buffer.alloc(165)
+  data.set(MINTS[0].toBytes());data.set(wallet.toBytes(),32);data[108]=1
+  const rpc={
+    getMultipleAccountsInfo:async()=>[{data,owner:TOKEN},null],
+    getBalance:vi.fn(async()=>8000000),
+    getLatestBlockhash:async()=>({blockhash:String(session),lastValidBlockHeight:100}),
+    getFeeForMessage:async()=>({value:5000}),
+    getMinimumBalanceForRentExemption:async()=>2000000
+  } as unknown as Connection
+  const check=()=>checkEntry(rpc,wallet,0,100000n,8000000,items)
+  await expect(check()).rejects.toThrow('1 BONK')
+  await expect(checkEntry(rpc,wallet,1,2000000n,8000000,items)).rejects.toThrow('2 PENGU')
+  data.writeBigUInt64LE(100000n,64)
+  await expect(check()).rejects.toThrow("need 0.017024840 SOL")
+  vi.mocked(rpc.getBalance).mockResolvedValue(17024840)
+  await expect(check()).resolves.toBeDefined()
+  data.set(MINTS[1].toBytes())
+  data.writeBigUInt64LE(2000000n,64)
+  rpc.getMultipleAccountsInfo=vi.fn(async()=>[null,{data,owner:TOKEN}]) as unknown as Connection['getMultipleAccountsInfo']
+  const guest=()=>checkEntry(rpc,wallet,1,2000000n,8000000,join(wallet,session,Keypair.generate().publicKey,8000000))
+  await expect(guest()).rejects.toThrow('need 0.026017416 SOL')
+  vi.mocked(rpc.getBalance).mockResolvedValue(26017416)
+  await expect(guest()).resolves.toBeDefined()
+})
+
+test('an unfunded host stops before signing or sending',async()=>{
+  const api=await import('./network')
+  const {Duel}=await import('./duel')
+  const quote=vi.spyOn(api,'quote').mockResolvedValue([100000n,2000000n])
+  const owner={publicKey:wallet,sign:vi.fn()}
+  const rpc={getMultipleAccountsInfo:async()=>[null,null],sendRawTransaction:vi.fn()} as unknown as Connection
+  try{
+    const duel=new Duel(owner,Keypair.generate(),rpc,rpc)
+    duel.stakes=[100000n,2000000n]
+    await expect(duel.enter()).rejects.toThrow('1 BONK')
+    expect(owner.sign).not.toHaveBeenCalled()
+    expect(rpc.sendRawTransaction).not.toHaveBeenCalled()
+  }finally{quote.mockRestore()}
+})

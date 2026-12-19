@@ -1,19 +1,25 @@
+import {net,decimals} from './config'
 import { getWallets } from '@wallet-standard/app'
 import { Connection, Keypair, PublicKey, SystemProgram, Transaction, type TransactionInstruction, SYSVAR_CLOCK_PUBKEY } from '@solana/web3.js'
 import bs58 from 'bs58'
 import nacl from 'tweetnacl'
-import { FEEDS, VALIDATOR } from './transactions'
+import { FEEDS, VALIDATOR, TOKEN } from './transactions'
 import { stakeFor, type Stakes } from './policy'
 
-export const TEE='https://devnet-tee.magicblock.app'
+export const TEE=net.tee
 const request:typeof fetch=(url,init)=>fetch(url,{...init,redirect:'error',signal:AbortSignal.timeout(9000)})
 function connect(url:string){
   return new Connection(url,{commitment:'confirmed',fetch:request,disableRetryOnRateLimit:true})
 }
-export async function devnet(rpc=connect('https://api.devnet.solana.com')){
-  if(await rpc.getGenesisHash()!=='EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG')
+export async function verifiedRpc(rpc=connect(net.rpc)){
+  if(await rpc.getGenesisHash()!==net.genesis)
     throw Error('Unexpected network')
   return rpc
+}
+
+export function validateMints(mints:({owner:PublicKey,data:Uint8Array}|null)[]){
+  if(mints.length!==2 || mints.some((m,i)=>!m?.owner.equals(TOKEN) || m.data.length!==82 ||
+    m.data[45]!==1 || m.data[44]!==decimals[i])) throw Error('Unexpected SPL mint')
 }
 
 export async function login(session:Keypair,http=request){
@@ -41,7 +47,7 @@ export async function quote(tee:Connection):Promise<Stakes>{
     Math.abs(Number(a.data.readBigInt64LE(93)-b.data.readBigInt64LE(93)))>2)
     throw Error('Missing price pair')
   const now=Number(clock.data.readBigInt64LE(32))
-  return [stakeFor(a.data,5,now,FEEDS[0].toBytes()),stakeFor(b.data,6,now,FEEDS[1].toBytes())]
+  return [stakeFor(a.data,decimals[0],now,FEEDS[0].toBytes()),stakeFor(b.data,decimals[1],now,FEEDS[1].toBytes())]
 }
 
 type Account={publicKey:Uint8Array}
@@ -58,7 +64,7 @@ export async function phantom(wallets=getWallets().get()){
     async sign(tx:Transaction){
       const original=tx.serializeMessage()
       const [{signedTransaction}]=await features['solana:signTransaction'].signTransaction({
-        account,chain:'solana:devnet',transaction:tx.serialize({requireAllSignatures:false})
+        account,chain:net.chain,transaction:tx.serialize({requireAllSignatures:false})
       })
       const signed=Transaction.from(signedTransaction)
       if(!original.equals(signed.serializeMessage())) throw Error('Transaction changed')

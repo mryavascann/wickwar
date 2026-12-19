@@ -7,7 +7,7 @@ import {MINTS,PROGRAM,claim} from './transactions'
 import {send} from './network'
 
 vi.mock('./network',()=>({
-  devnet:async()=>({}),phantom:async()=>({publicKey:PROGRAM}),send:vi.fn(async()=>'signature')
+  verifiedRpc:async()=>({}),phantom:async()=>({publicKey:PROGRAM}),send:vi.fn(async()=>'signature')
 }))
 vi.mock('./transactions',()=>({
   MINTS:[0,1].map(i=>({equals:(other:{index:number})=>other.index===i,index:i})),

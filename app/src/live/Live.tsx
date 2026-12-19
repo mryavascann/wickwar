@@ -4,15 +4,17 @@ import {Keypair,PublicKey} from '@solana/web3.js'
 import {Battle} from './Battle'
 import {Duel,sessionReserve} from './duel'
 import {Pool} from './Pool'
-import {devnet,login,phantom,quote} from './network'
+import {net,explorer} from './config'
+import {EntryError} from './entry'
+import {verifiedRpc,validateMints,login,phantom,quote} from './network'
 import {MINTS} from './transactions'
 import {format,winnings} from './policy'
 import './live.css'
 
 const params=new URLSearchParams(location.search)
 const invite=params.get('room')
-const setup=params.has('setup')
-const explorer='https://explorer.solana.com/address/'
+const setup=!net.mainnet && params.has('setup')
+
 const stages:Record<number,string>={10:'Waiting for a rival',11:'Waiting for delegation',12:'Opening the private room'}
 
 export default function Live(){
@@ -30,7 +32,7 @@ function Match(){
   const room=duel?.room
   const playing=duel?.playing && !duel.complete
   const address=duel?.address?.toBase58()
-  const link=location.origin+location.pathname+'?room='+address
+  const link=location.origin+location.pathname+net.live+'&room='+address
   const wallet=duel?.wallet.publicKey.toBase58()
   const battle=room && room.phase<10 && (!room.settled || room.phase===3) && duel.seat!==undefined && !room.b.equals(PublicKey.default)
 
@@ -53,7 +55,7 @@ function Match(){
         setSync('')
       }catch{
         delay=1500
-        setSync('Waiting for devnet or the private room. Retrying…')
+        setSync('Waiting for '+net.name+' or the private room. Retrying…')
       }
       if(stopped) return
       refresh()
@@ -66,29 +68,32 @@ function Match(){
   async function run(label:string,fn:()=>Promise<void>,failure:string){
     setBusy(label)
     setError('')
-    try{await fn()}catch{setError(failure)}
+    try{await fn()}catch(e){setError(e instanceof EntryError?e.message:failure)}
     finally{setBusy('');refresh()}
   }
 
   async function connect(){
+    const l1=await verifiedRpc()
+    const mints=await l1.getMultipleAccountsInfo([...MINTS])
+    if(net.mainnet) validateMints(mints)
     const owner=await phantom()
     const session=Keypair.generate()
-    const l1=await devnet()
     const tee=await login(session)
-    const reserve=sessionReserve(await l1.getMinimumBalanceForRentExemption(165))
+    const rent=await l1.getMinimumBalanceForRentExemption(165)
+    if(net.mainnet && !rent) throw Error('Rent unavailable')
+    const reserve=sessionReserve(rent)
     const d=new Duel(owner,session,l1,tee,invite===null?undefined:new PublicKey(invite),reserve)
-    const mints=await l1.getMultipleAccountsInfo([...MINTS])
     setMissing(mints.some(m=>!m))
     if(!d.address && !setup) d.stakes=await quote(tee)
     setDuel(d)
   }
   const canEnter=duel && !missing && !setup && !duel.playing && (!address || room?.phase===10)
   return <>
-    <header>Solana devnet · Test tokens only · No real coins</header>
+    <header>{net.header}</header>
     <main className="duel">
       <nav><strong>WICK<em>WAR</em></strong>
         {wallet && <small>{wallet.slice(0,4)}…{wallet.slice(-4)}</small>}
-        {!playing && <a href="?live&pool">Pool</a>}
+        {!playing && <a href={net.live+'&pool'}>Pool</a>}
         <a href={location.pathname}>Free trial</a>
       </nav>
       {!battle && <section className="intro">
@@ -96,20 +101,21 @@ function Match(){
         <h1>Live <em>duel</em></h1>
         {!duel && <>
           <p>{invite!==null?'You’re invited to play PENGU.':'Create a room as BONK and invite a friend to play PENGU.'} Pick a line the live price will touch in 20 seconds. Each line burns after one use.</p>
-          <button className="primary" disabled={!!busy} onClick={()=>run('Connecting…',connect,'Check Phantom, the invitation and your devnet connection. Try again.')}>Connect Phantom</button>
+          {net.mainnet && <p>Real tokens. About $1 per side.</p>}
+          <button className="primary" disabled={!!busy} onClick={()=>run('Connecting…',connect,'Check Phantom, the invitation and your '+net.name+' connection. Try again.')}>Connect Phantom</button>
         </>}
         {duel?.stakes && <div className="stakes">{duel.stakes.map((n,i)=>
           <div key={i}><small>{i?'PENGU · Guest':'BONK · Host'}</small><b>{format(n,i)}</b></div>)}</div>}
         {duel && missing && (setup?
           <button className="primary" disabled={!!busy} onClick={()=>run('Initializing…',async()=>{await duel.setup();setMissing(false)},'Mint setup failed. Check the deployed program.')}>Initialize test mints</button>
           :<p>Test mints are not initialized yet.</p>)}
-        {duel && !missing && setup && <a href="?live">Mints ready · Open lobby</a>}
+        {duel && !missing && setup && <a href={net.live}>Mints ready · Open lobby</a>}
         {canEnter && <>
-          <p>About $1 per side in test tokens. Prices are checked before signing. Includes {duel.reserve/1e9} devnet SOL for session costs. Unused SOL returns after settlement.</p>
-          <button className="primary" disabled={!!busy} onClick={()=>run('Confirm in Phantom…',()=>duel.enter(),'Entry failed. Check devnet SOL and transaction status. Both stakes must be within 10% of $1.')}>{address?'Join':'Create duel'}</button>
+          <p>{!net.mainnet && 'About $1 per side in test tokens. '} Prices are checked before signing. Includes {duel.reserve/1e9} {net.name} SOL for session costs. Unused SOL returns after settlement.</p>
+          <button className="primary" disabled={!!busy} onClick={()=>run('Confirm in Phantom…',()=>duel.enter(),'Entry failed. Check '+net.name+' SOL and transaction status. Both stakes must be within 10% of $1.')}>{address?'Join':'Create duel'}</button>
         </>}
         {room && !room.settled && room.phase>=10 && <h2>{stages[room.phase]}</h2>}
-        {room?.settled && room.phase!==3 && <><h2>Room closed</h2>{duel?.complete && <a href="?live">New duel</a>}</>}
+        {room?.settled && room.phase!==3 && <><h2>Room closed</h2>{duel?.complete && <a href={net.live}>New duel</a>}</>}
         {duel?.seat===0 && room?.phase===10 && !room.settled && <>
           <label>Invite your rival<input readOnly value={link} onFocus={e=>e.target.select()}/></label>
           <button className="primary" onClick={()=>navigator.clipboard.writeText(link).then(()=>setCopied(true),()=>setError('Select and copy the link above.'))}>{copied?'Copied':'Copy invite'}</button>
@@ -119,18 +125,18 @@ function Match(){
       </section>}
       {battle && <Battle room={room} seat={duel.seat!} onChoose={duel.active?(line,round)=>duel.choose(line,round):undefined}/>}
       {room?.phase===3 && <section className="results"><h2>{winnings(room.stake,room.game.result)}</h2>
-        <p>{room.settled?'Settled on devnet':'Waiting for settlement…'}</p>
-        {duel?.complete && <a href="?live">New duel</a>}</section>}
+        <p>{room.settled?'Settled on '+net.name:'Waiting for settlement…'}</p>
+        {duel?.complete && <a href={net.live}>New duel</a>}</section>}
       {playing && <p className="hint">{duel.active || !room?'Keep this tab open until the session SOL returns.':'Original session unavailable. Return to the original tab to play.'}</p>}
       {duel?.recovery && !duel.complete && <button disabled={!!busy} onClick={()=>run('Recovering…',()=>duel.recover(),'Recovery failed. Check room status.')}>Recover with Phantom · {duel.recovery}</button>}
       <div role="status">{busy || sync}</div>
       {error && <p role="alert">{error}</p>}
       <div className="receipts">
-        {address && <a href={explorer+address+'?cluster=devnet'} target="_blank" rel="noreferrer">Room ↗</a>}
+        {address && <a href={explorer('address',address)} target="_blank" rel="noreferrer">Room ↗</a>}
         {duel?.links.map(({label,url})=><a key={url} href={url} target="_blank" rel="noreferrer">{label} ↗</a>)}
       </div>
-      <footer>Winner keeps their stake and receives 97% of the rival’s stake. The 15-minute pool gets 3%.
-        <p><a href="https://faucet.solana.com" target="_blank" rel="noreferrer">Get devnet SOL ↗</a></p>
+      <footer>Winner keeps their stake and receives 97% of the rival’s stake. The {net.mainnet?'weekly':'15-minute'} pool gets 3%.
+        {!net.mainnet && <p><a href="https://faucet.solana.com" target="_blank" rel="noreferrer">Get devnet SOL ↗</a></p>}
       </footer>
     </main>
   </>

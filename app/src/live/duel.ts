@@ -1,7 +1,9 @@
+import {net,explorer} from './config'
+import {checkEntry} from './entry'
 import {Keypair,PublicKey,SYSVAR_CLOCK_PUBKEY,type Connection,type TransactionInstruction} from '@solana/web3.js'
 import {decodeRoom,type Room} from './room'
 import * as ix from './transactions'
-import {login,quote,send,sweep,TEE,type Wallet} from './network'
+import {login,quote,send,sweep,type Wallet} from './network'
 import {acceptable,action,type Stakes} from './policy'
 
 // Covers settlement account rent and fees. Delegation is paid in the join transaction.
@@ -35,17 +37,19 @@ export class Duel {
   get playing(){return this.submitted || this.seat!==undefined}
 
   private record(label:string,tee:boolean,sig:string){
-    const cluster=tee?'custom&customUrl='+encodeURIComponent(TEE):'devnet'
-    this.links.push({label,url:'https://explorer.solana.com/tx/'+sig+'?cluster='+cluster})
+    this.links.push({label,url:explorer('tx',sig,tee)})
   }
-  private async submit(label:string,items:TransactionInstruction[],tee=false,wallet=false){
+  private async submit(label:string,items:TransactionInstruction[],tee=false,wallet=false,entry?:{side:0|1,stake:bigint}){
+    const block=net.mainnet && entry
+      ? await checkEntry(this.l1,this.wallet.publicKey,entry.side,entry.stake,this.reserve,items)
+      : undefined
     return send(tee?this.tee:this.l1,wallet?this.wallet:this.session,items,tee,sig=>{
       this.record(label,tee,sig)
-      if(label==='Create'||label==='Join'){
+      if(entry){
         this.submitted=true
         this.address??=ix.roomAddress(this.wallet.publicKey,this.session.publicKey)
       }
-    })
+    },...(block?[Promise.resolve(block)]:[]))
   }
   async setup(){await this.submit('Test mints',ix.setupMints(this.wallet.publicKey),false,true)}
 
@@ -57,13 +61,13 @@ export class Duel {
       await this.read()
       if(this.room?.phase!==10 || this.seat!==undefined || !acceptable(this.room.stake,stakes))
         throw Error('Invalid invitation')
-      await this.submit('Join',ix.join(wallet,key,this.address,this.reserve),false,true)
+      await this.submit('Join',ix.join(wallet,key,this.address,this.reserve),false,true,{side:1,stake:this.room.stake[1]})
     } else {
       if(!this.stakes || !acceptable(this.stakes,stakes)){
         this.stakes=stakes
         throw Error('Review the new quote')
       }
-      await this.submit('Create',ix.create(wallet,key,this.stakes,this.reserve),false,true)
+      await this.submit('Create',ix.create(wallet,key,this.stakes,this.reserve),false,true,{side:0,stake:this.stakes[0]})
       this.address=ix.roomAddress(wallet,key)
     }
     this.submitted=true

@@ -1,3 +1,5 @@
+import {net} from './config'
+export {poolRules} from './config'
 import { Buffer } from 'buffer'
 import {
   ComputeBudgetProgram, PublicKey, SystemProgram, TransactionInstruction, type AccountMeta, type AccountInfo,
@@ -31,7 +33,7 @@ function pda(program: PublicKey, ...seeds: (string | PublicKey | Uint8Array)[]) 
   ),program)[0]
 }
 
-export const MINTS = [pda(PROGRAM,'test_mint',Uint8Array.of(0)), pda(PROGRAM,'test_mint',Uint8Array.of(1))] as const
+export const MINTS = net.mints ? [new PublicKey(net.mints[0]),new PublicKey(net.mints[1])] as const : [pda(PROGRAM,'test_mint',Uint8Array.of(0)), pda(PROGRAM,'test_mint',Uint8Array.of(1))] as const
 export const roomAddress = (wallet: PublicKey, session: PublicKey) => pda(PROGRAM,'room',wallet,session)
 export const choiceAddress = (room: PublicKey, side: Seat) => pda(PROGRAM,'choice',room,Uint8Array.of(side))
 export const ata = (wallet: PublicKey, mint: PublicKey) => pda(ASSOCIATED,wallet,TOKEN,mint)
@@ -69,6 +71,7 @@ function u64(value: bigint) {
 }
 
 export function setupMints(wallet: PublicKey) {
+  if(net.mainnet) throw Error('Test mints disabled')
   return [budget(),instruction('init_test_mints',[signer(wallet),...MINTS.map(write),read(TOKEN),read(SYSTEM)])]
 }
 
@@ -84,7 +87,7 @@ function prepare(wallet: PublicKey, session: PublicKey, side: Seat, lamports: nu
   const mint = MINTS[side]
   return [
     budget(), ...MINTS.map(m => ensureAta(wallet,wallet,m)),
-    instruction('faucet',[signer(wallet,false),write(mint),write(ata(wallet,mint)),read(TOKEN)],Uint8Array.of(side)),
+    ...(net.mainnet?[]:[instruction('faucet',[signer(wallet,false),write(mint),write(ata(wallet,mint)),read(TOKEN)],Uint8Array.of(side))]),
     SystemProgram.transfer({fromPubkey:wallet,toPubkey:session,lamports}),
   ]
 }
@@ -157,13 +160,7 @@ export function cancel(wallet: PublicKey, room: PublicKey) {
   ])]
 }
 
-export function poolRules(mainnet:boolean){
-  // A wallet pair counts once per day. A devnet day equals one short period.
-  return mainnet ? {title:'Weekly pool',seconds:604800,delay:3600,day:86400}
-    : {title:'Pool · 15-minute periods on devnet',seconds:900,delay:60,day:900}
-}
-// The live client connects exclusively to devnet.
-export const PERIOD = poolRules(false)
+export const PERIOD = net.period
 export function periodAccounts(week:number,owner:PublicKey,mints:readonly [PublicKey,PublicKey]=MINTS){
   const bytes=u64(BigInt(week))
   const ordered=[...mints].sort((a,b)=>Buffer.compare(a.toBuffer(),b.toBuffer()))

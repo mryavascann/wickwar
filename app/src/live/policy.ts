@@ -1,3 +1,4 @@
+import {net,decimals} from './config'
 export type Stakes = readonly [bigint,bigint]
 
 export function stakeFor(data:Uint8Array, decimals:number, now:number, id:Uint8Array) {
@@ -15,13 +16,13 @@ export function stakeFor(data:Uint8Array, decimals:number, now:number, id:Uint8A
 
 export function acceptable(stakes:Stakes, quote:Stakes){
   const faucet=[1_000_000_000_000n,10_000_000_000n]
-  return stakes.every((v,i)=>v>0n && v<=faucet[i] && v*10n>=9n*quote[i] && v*10n<=11n*quote[i])
+  return stakes.every((v,i)=>v>0n && (net.mainnet || v<=faucet[i]) && v*10n>=9n*quote[i] && v*10n<=11n*quote[i])
 }
 
 export function format(value:bigint,i:number){
-  const scale=i===0?100000n:1000000n
-  const fraction=String(value%scale).padStart(5+i,'0').replace(/0+$/,'')
-  return String(value/scale)+(fraction?'.'+fraction:'')+(i===0?' dBONK':' dPENGU')
+  const scale=10n**BigInt(decimals[i])
+  const fraction=String(value%scale).padStart(decimals[i],'0').replace(/0+$/,'')
+  return String(value/scale)+(fraction?'.'+fraction:'')+(net.mainnet?' ':' d')+(i===0?'BONK':'PENGU')
 }
 
 export function winnings(stakes:Stakes,result:number){
