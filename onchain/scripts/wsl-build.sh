@@ -11,7 +11,14 @@ if [ "${1:-}" = --kuru ]; then
   fi
   exec node.exe scripts/e2e.mjs --kuru
 fi
-[ "$#" = 0 ] || { echo 'Usage: wsl-build.sh [--kuru]' >&2; exit 2; }
+features=()
+output=wickwar.so
+if [ "${1:-}" = --mainnet ]; then
+  features=(--features mainnet)
+  output=wickwar-mainnet.so
+  shift
+fi
+[ "$#" = 0 ] || { echo 'Usage: wsl-build.sh [--kuru | --mainnet]' >&2; exit 2; }
 [ ! -e "$HOME/.cargo/env" ] || source "$HOME/.cargo/env"
 export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
 dst="$HOME/wickwar-onchain"
@@ -30,10 +37,11 @@ if [ -f spec/golden-matches.json ] && [ ! -e ../spec/golden-matches.json ]; then
 fi
 cd "$work/programs/wickwar"
 export ANCHOR_IDL_BUILD_PROGRAM_PATH="$PWD"
-cargo test --locked --lib
+cargo test --locked --lib "${features[@]}"
 cargo test --locked --features idl-build __anchor_private_print_idl -- --nocapture --test-threads=1 > "$work/idl.log"
 python3 "$src/scripts/idl.py" "$work/idl.log" "$work/wickwar.json"
-cargo build-sbf --tools-version v1.58 --arch v3
+cargo build-sbf --tools-version v1.58 --arch v3 "${features[@]}"
 test -s "$work/programs/target/deploy/wickwar.so"
-cp "$work/programs/target/deploy/wickwar.so" "$work/wickwar.json" "$src/target-out/"
-echo 'Built target-out/wickwar.so and target-out/wickwar.json'
+cp "$work/programs/target/deploy/wickwar.so" "$src/target-out/$output"
+cp "$work/wickwar.json" "$src/target-out/"
+echo "Built target-out/$output and target-out/wickwar.json"

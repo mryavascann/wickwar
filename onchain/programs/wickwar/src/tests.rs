@@ -1,4 +1,24 @@
 use super::*;
+
+#[test]
+fn room_mint_pairs() {
+    let bonk = pubkey!("DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263");
+    let pengu = pubkey!("2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv");
+    let other = Pubkey::new_unique();
+    let another = Pubkey::new_unique();
+    assert!(funds::valid_pair(bonk, pengu));
+    assert!(funds::valid_pair(pengu, bonk));
+    for mint in [bonk, pengu, other] {
+        assert!(!funds::valid_pair(mint, mint));
+    }
+    for (a, b) in [(bonk, other), (other, pengu), (other, another)] {
+        #[cfg(feature = "mainnet")]
+        assert!(!funds::valid_pair(a, b));
+        #[cfg(not(feature = "mainnet"))]
+        assert!(funds::valid_pair(a, b));
+    }
+}
+
 #[test]
 fn session_and_player_are_bound_to_one_seat() {
     let mut r = Room::default();

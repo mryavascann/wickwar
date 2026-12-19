@@ -376,4 +376,5 @@ pub enum MeasurementError {
     BadPhase,
     BadStake,
     Unavailable,
+    InvalidMintPair,
 }

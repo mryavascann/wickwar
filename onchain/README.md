@@ -12,6 +12,9 @@ node scripts/e2e.mjs --kuru
 
 The build uses WSL, Cargo, Python 3 and Solana SBF tools. From this directory run `wsl.exe bash scripts/wsl-build.sh`. The script stages only source files in a new build directory under `~/wickwar-onchain`, runs the Anchor tests, assembles the IDL from Anchor's idl-build output and exports both files to `target-out/`. Running with `--kuru` prints the offline plan. Repeat the Node dry run after building to check transaction encoding against the IDL.
 
+Run `wsl.exe bash scripts/wsl-build.sh --mainnet` to build `target-out/wickwar-mainnet.so`.
+Mainnet rooms accept only the official BONK and PENGU mints in either order so the staked tokens match the price feeds.
+
 ## Client contract
 
 - Room seeds are `["room", A, sessionA]`. Generate a fresh session per room. The two stake values are exact SPL base units. The mint order is dBONK, dPENGU. Use distinct legacy SPL mints without a freeze authority.

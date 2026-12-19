@@ -116,10 +116,25 @@ fn send<'i>(
     )
 }
 
+pub(super) fn valid_pair(a: Pubkey, b: Pubkey) -> bool {
+    const BONK: Pubkey = pubkey!("DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263");
+    const PENGU: Pubkey = pubkey!("2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv");
+    if cfg!(feature = "mainnet") {
+        (a == BONK && b == PENGU) || (a == PENGU && b == BONK)
+    } else {
+        a != b
+    }
+}
+
 pub fn create(c: &mut CreateRoom, stake: [u64; 2], session: Pubkey) -> Result<()> {
+    if !valid_pair(c.mint_a.key(), c.mint_b.key()) {
+        #[cfg(feature = "mainnet")]
+        return err!(MeasurementError::InvalidMintPair);
+        #[cfg(not(feature = "mainnet"))]
+        return err!(MeasurementError::BadStake);
+    }
     require!(
         stake.iter().all(|&n| n > 0)
-            && c.mint_a.key() != c.mint_b.key()
             && c.mint_a.freeze_authority.is_none()
             && c.mint_b.freeze_authority.is_none(),
         MeasurementError::BadStake

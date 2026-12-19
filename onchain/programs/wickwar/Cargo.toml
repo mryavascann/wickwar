@@ -9,6 +9,7 @@ name = "wickwar"
 
 [features]
 default = []
+mainnet = []
 cpi = ["no-entrypoint"]
 no-entrypoint = []
 no-idl = []
