@@ -27,9 +27,14 @@ export function pathFor(g:Match) {
   const {bonk,pengu} = g.recording
   // Four seconds for picks before each candle. Reveals pause the tape.
   const first = 48 * roundIndex(g) + 8
-  const log = (i:number) => Math.log(bonk[i]/pengu[i])
-  const open = log(first)
-  return Array.from({length:41}, (_,i)=>log(first+i)-open)
+  // Match Rust's signed integer division, including exact threshold touches.
+  const b0 = BigInt(bonk[first])
+  const p0 = BigInt(pengu[first])
+  return Array.from({length:41}, (_,i)=>{
+    const current = BigInt(bonk[first+i]) * p0
+    const base = b0 * BigInt(pengu[first+i])
+    return Number((current - base) * 1_000_000n / base)
+  })
 }
 
 export function remaining(g:Match) {

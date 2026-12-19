@@ -260,13 +260,15 @@ export async function calistir(rpc, opts) {
       return 0;
     }
     const onceki = opts.yukselt && await programOku(oku, program, yetkili);
-    const ek = onceki ? Math.max(0, so.length - onceki.kod.length) : 0;
+    // ExtendProgram refuses growth below 10240 bytes, so round small growth up.
+    const eksik = onceki ? Math.max(0, so.length - onceki.kod.length) : 0;
+    const ek = eksik ? Math.max(eksik, 10240) : 0;
     const mevcut = await oku(buffer);
     const ac = !mevcut && (opts.olustur || opts.yukselt);
     let data = ac ? Buffer.alloc(so.length) : kontrol(mevcut);
     const araKira = ac ? await kira(37 + so.length) : 0;
     const veriKira = opts.dagit ? await kira(45 + so.length) :
-      ek ? Math.max(0, await kira(45 + so.length) - onceki.lamports) : 0;
+      ek ? Math.max(0, await kira(45 + onceki.kod.length + ek) - onceki.lamports) : 0;
     const gereken = araKira + veriKira + pay;
     console.log('Gereken', gereken / LAMPORTS_PER_SOL, 'SOL · ara hesap', araKira,
       '· programdata', veriKira, '· ücret payı', pay, 'lamport');
@@ -297,7 +299,11 @@ export async function calistir(rpc, opts) {
     console.log(kalan ? 'EKSİK' : 'TAMAM', kalan || toplam);
     if (kalan) return 1;
     if (opts.yukselt) {
-      if (ek) await imzalaVeOnayla(rpc, hash => uzatIslem(yetkili, hash, program, ek), anahtar);
+      if (ek) {
+        await imzalaVeOnayla(rpc, hash => uzatIslem(yetkili, hash, program, ek), anahtar);
+        // The loader refuses an upgrade in the same slot as the extension.
+        await (opts.sleep ?? bekle)(2000);
+      }
       await imzalaVeOnayla(rpc, hash => yukseltIslem(buffer, yetkili, hash, program), anahtar);
       await dagitimiDogrula(oku, program, so, yetkili);
     } else if (opts.dagit) {

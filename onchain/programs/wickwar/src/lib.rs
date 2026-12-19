@@ -1,0 +1,379 @@
+use anchor_lang::prelude::*;
+use anchor_lang::solana_program::sysvar::SysvarId;
+use ephemeral_rollups_sdk::{
+    anchor::ephemeral,
+    consts::{EPHEMERAL_VAULT_ID, MAGIC_CONTEXT_ID, MAGIC_PROGRAM_ID},
+    crank::hydra::{
+        ephemeral as hydra_cpi, find_ephemeral_crank_pda, require_hydra_crank, CreateArgs,
+    },
+    ephem::{FoldableIntentBuilder, MagicIntentBundleBuilder},
+    ephemeral_accounts::rent as ephemeral_rent,
+};
+use hydra_api::{
+    instruction::{SchedMeta, ScheduledIx},
+    state::{crank_account_size, region_len_for},
+};
+use wickwar_engine as engine;
+mod funds;
+mod oracle;
+mod per;
+mod state;
+use funds::*;
+use oracle::{BONK_FEED, PENGU_FEED};
+use per::*;
+use state::*;
+#[cfg(test)]
+mod tests;
+
+declare_id!("B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ");
+const FEE_VAULT: Pubkey = pubkey!("EUJssY6kG5fb35s9Lc6jyh6joRPo2e2MhJqoKCqcTt5b");
+const SEED: [u8; 32] = [0; 32];
+
+#[ephemeral]
+#[program]
+pub mod wickwar {
+    use super::*;
+    pub fn create_room(ctx: Context<CreateRoom>, stake: [u64; 2], session: Pubkey) -> Result<()> {
+        funds::create(ctx.accounts, stake, session)
+    }
+    pub fn join_room(ctx: Context<JoinRoom>, session: Pubkey) -> Result<()> {
+        funds::join(ctx.accounts, session)
+    }
+    pub fn cancel_room(ctx: Context<CancelRoom>) -> Result<()> {
+        funds::cancel(ctx.accounts, ctx.bumps.room)
+    }
+    pub fn delegate_match(ctx: Context<DelegateMatch>) -> Result<()> {
+        per::delegate(ctx)
+    }
+    pub fn settle(ctx: Context<Settle>) -> Result<()> {
+        funds::settle_once(ctx.accounts, ctx.bumps.room)
+    }
+    pub fn expire(ctx: Context<Expire>) -> Result<()> {
+        let r = &mut ctx.accounts.room;
+        require!(
+            r.phase == JOINED && Clock::get()?.unix_timestamp >= r.created_at + 120,
+            MeasurementError::BadPhase
+        );
+        r.invalidate(engine::TIMEOUT);
+        Ok(())
+    }
+    pub fn start_match(ctx: Context<StartMatch>) -> Result<()> {
+        let c = ctx.accounts;
+        let clock = Clock::get()?;
+        let r = &mut c.room;
+        require!(
+            [r.a, r.b].contains(&c.payer.key()) && clock.unix_timestamp < r.created_at + 120,
+            MeasurementError::BadPhase
+        );
+        let (expected, _) = find_ephemeral_crank_pda(&r.key().to_bytes(), &SEED);
+        require_keys_eq!(c.crank.key(), Pubkey::new_from_array(expected.to_bytes()));
+        per::init_permissions(
+            r,
+            &c.choice_a.to_account_info(),
+            &c.choice_b.to_account_info(),
+            &c.permission_a.to_account_info(),
+            &c.permission_b.to_account_info(),
+            &c.vault.to_account_info(),
+            &c.magic_program.to_account_info(),
+            &c.permission_program.to_account_info(),
+        )?;
+        let (metas, data) = scheduled_tick(r.key(), c.crank.key());
+        hydra_cpi::create(
+            &r.to_account_info(),
+            &c.crank.to_account_info(),
+            &c.vault.to_account_info(),
+            &c.magic_program.to_account_info(),
+            &CreateArgs {
+                seed: SEED,
+                authority: r.key().to_bytes(),
+                start_slot: clock.slot + engine::INTERVAL_SLOTS,
+                interval_slots: engine::INTERVAL_SLOTS,
+                remaining: 360,
+                priority_tip: 0,
+                cu_limit: 600_000,
+                scheduled: &[ScheduledIx {
+                    program_id: crate::ID.to_bytes(),
+                    metas: &metas,
+                    data: &data,
+                }],
+            },
+            &[&[
+                b"room",
+                r.a.as_ref(),
+                r.session_a.as_ref(),
+                &[ctx.bumps.room],
+            ]],
+        )?;
+        r.crank = c.crank.key();
+        r.phase = engine::SELECT;
+        r.game = engine::Game::start(clock.slot, clock.unix_timestamp).into();
+        Ok(())
+    }
+    pub fn choose(ctx: Context<Choose>, line: i8) -> Result<()> {
+        let c = ctx.accounts;
+        let clock = Clock::get()?;
+        let mut s = c.choice.load();
+        require!(
+            c.room.phase == engine::SELECT && c.room.authorized(c.choice.seat, c.signer.key()),
+            MeasurementError::BadSigner
+        );
+        require!(
+            engine::Game::from(&c.room.game).choose(&mut s, line, clock.slot, clock.unix_timestamp),
+            MeasurementError::Unavailable
+        );
+        c.choice.save(s);
+        Ok(())
+    }
+    pub fn tick(ctx: Context<Tick>) -> Result<()> {
+        let c = ctx.accounts;
+        let r = &mut c.room;
+        require_hydra_crank(&c.instructions_sysvar.to_account_info(), &r.crank, 0)?;
+        // Save the result one tick before the CPIs. A failed return can then
+        // be retried with a wallet without rolling back the winning candle.
+        if r.phase == engine::DONE {
+            return finalize(
+                r,
+                &mut c.choice_a,
+                &mut c.choice_b,
+                &c.crank,
+                &c.vault,
+                &c.magic_context,
+                &c.magic_program,
+                ctx.bumps.room,
+                None,
+                Some(c.magic_fee_vault.to_account_info()),
+            );
+        }
+        let now = Clock::get()?;
+        let prices = match (
+            oracle::read_feed(&c.bonk, BONK_FEED),
+            oracle::read_feed(&c.pengu, PENGU_FEED),
+        ) {
+            (Ok(b), Ok(p))
+                if oracle::fresh_pair(now.unix_timestamp, b.publish_time, p.publish_time) =>
+            {
+                Some([b.mantissa, p.mantissa])
+            }
+            _ => None,
+        };
+        let mut game = engine::Game::from(&r.game);
+        let mut seats = [c.choice_a.load(), c.choice_b.load()];
+        if !game.tick(&mut seats, now.slot, now.unix_timestamp, prices) {
+            return Ok(());
+        }
+        r.phase = game.phase;
+        r.game = game.into();
+        c.choice_a.save(seats[0]);
+        c.choice_b.save(seats[1]);
+        Ok(())
+    }
+    pub fn finish(ctx: Context<Finish>) -> Result<()> {
+        let c = ctx.accounts;
+        let r = &mut c.room;
+        let now = Clock::get()?.unix_timestamp;
+        if r.phase != engine::DONE {
+            require!(
+                (r.phase == DELEGATED && now >= r.created_at + 180)
+                    || (matches!(r.phase, engine::SELECT | engine::OPENING | engine::CANDLE)
+                        && now > r.game.last_time + 15),
+                MeasurementError::BadPhase
+            );
+            r.invalidate(engine::TIMEOUT);
+        }
+        require!(!r.settled, MeasurementError::BadPhase);
+        finalize(
+            r,
+            &mut c.choice_a,
+            &mut c.choice_b,
+            &c.crank,
+            &c.vault,
+            &c.magic_context,
+            &c.magic_program,
+            ctx.bumps.room,
+            Some(c.payer.to_account_info()),
+            None,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finalize<'i>(
+    r: &mut Account<'i, Room>,
+    a: &mut Account<'i, Choice>,
+    b: &mut Account<'i, Choice>,
+    crank: &AccountInfo<'i>,
+    vault: &AccountInfo<'i>,
+    context: &AccountInfo<'i>,
+    magic: &AccountInfo<'i>,
+    bump: u8,
+    payer: Option<AccountInfo<'i>>,
+    fee: Option<AccountInfo<'i>>,
+) -> Result<()> {
+    let room = r.to_account_info();
+    let owner = r.a;
+    let session = r.session_a;
+    let seeds: &[&[&[u8]]] = &[&[b"room", owner.as_ref(), session.as_ref(), &[bump]]];
+    if r.crank != Pubkey::default() {
+        require_keys_eq!(crank.key(), r.crank);
+        if !crank.data_is_empty() {
+            hydra_cpi::cancel(&room, crank, &room, vault, magic, seeds)?;
+        }
+        r.crank = Pubkey::default();
+    }
+    // An interrupted candle must never expose even its burn bits.
+    if r.game.result == engine::INVALID {
+        a.save(Default::default());
+        b.save(Default::default());
+    }
+    r.exit(&crate::ID)?;
+    a.exit(&crate::ID)?;
+    b.exit(&crate::ID)?;
+    let mut builder = MagicIntentBundleBuilder::new(
+        payer.unwrap_or_else(|| room.clone()),
+        context.clone(),
+        magic.clone(),
+    );
+    if let Some(v) = fee {
+        builder = builder.magic_fee_vault(v);
+    }
+    builder
+        .commit_and_undelegate(&[room, a.to_account_info(), b.to_account_info()])
+        .build_and_invoke_signed(seeds)?;
+    Ok(())
+}
+
+fn scheduled_tick(room: Pubkey, crank: Pubkey) -> ([SchedMeta; 12], Vec<u8>) {
+    let choice =
+        |i: u8| Pubkey::find_program_address(&[b"choice", room.as_ref(), &[i]], &crate::ID).0;
+    let w = |k: Pubkey| SchedMeta::writable(k.to_bytes());
+    let ro = |k: Pubkey| SchedMeta::readonly(k.to_bytes());
+    (
+        [
+            w(room),
+            w(choice(0)),
+            w(choice(1)),
+            ro(Instructions::id()),
+            ro(BONK_FEED),
+            ro(PENGU_FEED),
+            // Cancel needs this account. Match Trigger's writable privilege.
+            w(crank),
+            w(EPHEMERAL_VAULT_ID),
+            ro(MAGIC_PROGRAM_ID),
+            ro(hydra_api::ephemeral::ID),
+            w(MAGIC_CONTEXT_ID),
+            w(FEE_VAULT),
+        ],
+        anchor_lang::InstructionData::data(&crate::instruction::Tick {}),
+    )
+}
+
+#[derive(Accounts)]
+pub struct StartMatch<'info> {
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    #[account(mut,seeds=[b"room",room.a.as_ref(),room.session_a.as_ref()],bump)]
+    pub room: Box<Account<'info, Room>>,
+    #[account(mut,seeds=[b"choice",room.key().as_ref(),&[0]],bump)]
+    pub choice_a: Account<'info, Choice>,
+    #[account(mut,seeds=[b"choice",room.key().as_ref(),&[1]],bump)]
+    pub choice_b: Account<'info, Choice>,
+    /// CHECK: PDA checked by the instruction handler.
+    #[account(mut)]
+    pub crank: UncheckedAccount<'info>,
+    /// CHECK: Pinned program or account address.
+    #[account(mut,address=EPHEMERAL_VAULT_ID)]
+    pub vault: UncheckedAccount<'info>,
+    /// CHECK: Pinned program or account address.
+    #[account(address=MAGIC_PROGRAM_ID)]
+    pub magic_program: UncheckedAccount<'info>,
+    /// CHECK: Pinned program or account address.
+    #[account(address=hydra_api::ephemeral::ID)]
+    pub hydra_program: UncheckedAccount<'info>,
+    /// CHECK: PDA checked by the instruction handler.
+    #[account(mut)]
+    pub permission_a: UncheckedAccount<'info>,
+    /// CHECK: PDA checked by the instruction handler.
+    #[account(mut)]
+    pub permission_b: UncheckedAccount<'info>,
+    /// CHECK: Pinned program or account address.
+    #[account(address=per::ACL_ID)]
+    pub permission_program: UncheckedAccount<'info>,
+}
+#[derive(Accounts)]
+pub struct Choose<'info> {
+    pub signer: Signer<'info>,
+    pub room: Box<Account<'info, Room>>,
+    #[account(mut,seeds=[b"choice",room.key().as_ref(),&[choice.seat]],bump)]
+    pub choice: Account<'info, Choice>,
+}
+#[derive(Accounts)]
+pub struct Tick<'info> {
+    #[account(mut,seeds=[b"room",room.a.as_ref(),room.session_a.as_ref()],bump)]
+    pub room: Box<Account<'info, Room>>,
+    #[account(mut,seeds=[b"choice",room.key().as_ref(),&[0]],bump)]
+    pub choice_a: Account<'info, Choice>,
+    #[account(mut,seeds=[b"choice",room.key().as_ref(),&[1]],bump)]
+    pub choice_b: Account<'info, Choice>,
+    /// CHECK: Pinned program or account address.
+    #[account(address=Instructions::id())]
+    pub instructions_sysvar: UncheckedAccount<'info>,
+    /// CHECK: Pinned program or account address.
+    #[account(address=BONK_FEED)]
+    pub bonk: UncheckedAccount<'info>,
+    /// CHECK: Pinned program or account address.
+    #[account(address=PENGU_FEED)]
+    pub pengu: UncheckedAccount<'info>,
+    /// CHECK: PDA checked by the instruction handler.
+    #[account(mut,address=room.crank)]
+    pub crank: UncheckedAccount<'info>,
+    /// CHECK: Pinned program or account address.
+    #[account(mut,address=EPHEMERAL_VAULT_ID)]
+    pub vault: UncheckedAccount<'info>,
+    /// CHECK: Pinned program or account address.
+    #[account(address=MAGIC_PROGRAM_ID)]
+    pub magic_program: UncheckedAccount<'info>,
+    /// CHECK: Pinned program or account address.
+    #[account(address=hydra_api::ephemeral::ID)]
+    pub hydra_program: UncheckedAccount<'info>,
+    /// CHECK: Pinned program or account address.
+    #[account(mut,address=MAGIC_CONTEXT_ID)]
+    pub magic_context: UncheckedAccount<'info>,
+    /// CHECK: Pinned program or account address.
+    #[account(mut,address=FEE_VAULT)]
+    pub magic_fee_vault: UncheckedAccount<'info>,
+}
+#[derive(Accounts)]
+pub struct Finish<'info> {
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    #[account(mut,seeds=[b"room",room.a.as_ref(),room.session_a.as_ref()],bump)]
+    pub room: Box<Account<'info, Room>>,
+    #[account(mut,seeds=[b"choice",room.key().as_ref(),&[0]],bump)]
+    pub choice_a: Account<'info, Choice>,
+    #[account(mut,seeds=[b"choice",room.key().as_ref(),&[1]],bump)]
+    pub choice_b: Account<'info, Choice>,
+    /// CHECK: PDA checked by the instruction handler.
+    #[account(mut)]
+    pub crank: UncheckedAccount<'info>,
+    /// CHECK: Pinned program or account address.
+    #[account(mut,address=EPHEMERAL_VAULT_ID)]
+    pub vault: UncheckedAccount<'info>,
+    /// CHECK: Pinned program or account address.
+    #[account(address=MAGIC_PROGRAM_ID)]
+    pub magic_program: UncheckedAccount<'info>,
+    /// CHECK: Pinned program or account address.
+    #[account(address=hydra_api::ephemeral::ID)]
+    pub hydra_program: UncheckedAccount<'info>,
+    /// CHECK: Pinned program or account address.
+    #[account(mut,address=MAGIC_CONTEXT_ID)]
+    pub magic_context: UncheckedAccount<'info>,
+}
+
+#[error_code]
+pub enum MeasurementError {
+    InvalidFeed,
+    BadSigner,
+    BadPhase,
+    BadStake,
+    Unavailable,
+}

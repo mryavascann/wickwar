@@ -21,8 +21,8 @@ export function play(history: Round[], a: number, b: number, path: number[], q: 
   }
   if (outcome(history) !== null) throw new RangeError('Match already finished')
 
-  const up = Math.max(0, ...path)
-  const down = -Math.min(0, ...path)
+  const up = Math.trunc(Math.max(0, ...path))
+  const down = Math.trunc(-Math.min(0, ...path))
   const hitA = hits(a, up, down, q)
   const hitB = hits(b, up, down, q)
   const winner = hitA && hitB

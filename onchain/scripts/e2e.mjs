@@ -1,0 +1,522 @@
+﻿import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { parseArgs, isDeepStrictEqual } from "node:util";
+import { setTimeout as sleep } from "node:timers/promises";
+import anchor from "@anchor-lang/core";
+import sdk from "@magicblock-labs/ephemeral-rollups-sdk";
+import {
+  Connection, ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction,
+  SYSVAR_INSTRUCTIONS_PUBKEY, SYSVAR_CLOCK_PUBKEY,
+} from "@solana/web3.js";
+import {
+  TOKEN_PROGRAM_ID, MINT_SIZE, getAssociatedTokenAddressSync, createInitializeMint2Instruction,
+  createAssociatedTokenAccountInstruction, createMintToInstruction, unpackAccount,
+} from "@solana/spl-token";
+import bs58 from "bs58";
+import nacl from "tweetnacl";
+
+export const PROGRAM = "B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ";
+const L1 = "https://api.devnet.solana.com";
+const TEE = "https://devnet-tee.magicblock.app";
+const VALIDATOR = "MTEWGuqxUpYZGFJQcp8tLN7x5v9BSeoFHYWQQ3n3xzo";
+const HYDRA = new PublicKey("eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf");
+const STAKE = [100_000, 1_000_000];
+const STRATEGIES = [[1, 2, 3, 0], [-2, -1, 0, -3]];
+const FUND = 25_000_000; // Per player, in lamports.
+const RESULTS = new URL("../results/", import.meta.url);
+const IDL = new URL("../target-out/wickwar.json", import.meta.url);
+const key = kp => kp.publicKey;
+const camel = name => name.replace(/_(.)/g, (_, c) => c.toUpperCase());
+
+class RunError extends Error {}
+function requireOk(condition, message) {
+  if (!condition) throw new RunError(message);
+}
+
+// Never persist RPC error text. It can contain credentials, payloads or local paths.
+function errorLabel(error) {
+  if (error instanceof RunError) return error.message;
+  const code = error?.logs?.join(" ").match(/custom program error: 0x[\da-f]+/i);
+  return code?.[0] ?? "RPC, signing or decoding failed";
+}
+
+export async function checkDevnet(rpc) {
+  requireOk(await rpc.getGenesisHash() === "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
+    "Expected Solana devnet genesis");
+}
+
+function request(url, opts) {
+  return fetch(url, { ...opts, redirect: "error", signal: AbortSignal.timeout(8000) });
+}
+function connection(url) {
+  return new Connection(url, { commitment: "confirmed", fetch: request });
+}
+async function teeLogin(player) {
+  const pubkey = String(key(player));
+  const response = await request(`${TEE}/auth/challenge?pubkey=${pubkey}`);
+  requireOk(response.ok, "Challenge request failed");
+  const { challenge } = await response.json();
+  requireOk(typeof challenge === "string" && challenge, "Challenge missing");
+  const signature = bs58.encode(nacl.sign.detached(Buffer.from(challenge), player.secretKey));
+  const post = (url, body) => request(url, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const login = await post(TEE + "/auth/login", { pubkey, challenge, signature });
+  requireOk(login.ok, "TEE login failed");
+  const { token } = await login.json();
+  requireOk(typeof token === "string" && token, "No TEE token");
+  const url = TEE + "/?" + new URLSearchParams({ token });
+  const identity = await post(url, { jsonrpc: "2.0", id: 1, method: "getIdentity" });
+  requireOk(identity.ok && (await identity.json()).result?.identity === VALIDATOR, "Unexpected TEE validator");
+  return connection(url);
+}
+
+export async function privacyProbe(readA, readB, valid) {
+  const out = { aReadsChoiceA: false, bReadsChoiceA: "inconclusive", passed: false };
+  const [alice, bob] = await Promise.allSettled([readA(), readB()]);
+  try {
+    out.aReadsChoiceA = Boolean(alice.value && valid(alice.value));
+  } catch { /* No successful positive control. */ }
+  if (bob.status === "fulfilled") out.bReadsChoiceA = bob.value === null ? "hidden" : "visible";
+  else if (/permission denied|access denied|not authorized|forbidden|not permitted|unauthorized/i.test(bob.reason?.message))
+    out.bReadsChoiceA = "denied";
+  out.passed = out.aReadsChoiceA && ["hidden", "denied"].includes(out.bReadsChoiceA);
+  return out;
+}
+
+export function transactionLink(chain, signature) {
+  const cluster = chain === "L1" ? "devnet" : "custom&customUrl=" + encodeURIComponent(TEE);
+  return `https://explorer.solana.com/tx/${signature}?cluster=${cluster}`;
+}
+
+async function waitFor(read, ms, label, delay = 350) {
+  const until = Date.now() + ms;
+  do {
+    const value = await read();
+    if (value) return value;
+    await sleep(delay);
+  } while (Date.now() < until);
+  throw new RunError("Timeout waiting for " + label);
+}
+
+export async function send(report, chain, rpc, label, payer, instructions, ...signers) {
+  const tx = new Transaction({ feePayer: key(payer), ...(await rpc.getLatestBlockhash()) });
+  tx.add(...instructions);
+  tx.sign(payer, ...signers);
+  const raw = tx.serialize();
+  const signature = bs58.encode(tx.signature);
+  const record = { chain, label, signature, link: transactionLink(chain, signature), status: "signed" };
+  report.signatures.push(record);
+  const received = await rpc.sendRawTransaction(raw, { preflightCommitment: "confirmed" });
+  requireOk(received === signature, "RPC returned a different signature");
+  record.status = "submitted";
+  await waitFor(async () => {
+    const { value: [status] } = await rpc.getSignatureStatuses([signature]);
+    if (status?.err) {
+      record.status = "failed";
+      throw new RunError("Transaction failed on " + chain);
+    }
+    return ["confirmed", "finalized"].includes(status?.confirmationStatus);
+  }, 40_000, "confirmation", chain === "L1" ? 750 : 150);
+  record.status = "confirmed";
+}
+
+function pda(owner, ...seeds) {
+  return PublicKey.findProgramAddressSync(seeds.map(s => s instanceof PublicKey ? s.toBuffer() : Buffer.from(s)), owner)[0];
+}
+function leagueAddresses({ a, b }, createdAt) {
+  const day = Math.floor(Number(createdAt) / 86400);
+  const wallets = [a, b].map(k => k.toBuffer()).sort(Buffer.compare);
+  const le = n => {
+    const bytes = Buffer.alloc(8);
+    bytes.writeBigInt64LE(BigInt(n));
+    return bytes;
+  };
+  return {
+    league: pda(new PublicKey(PROGRAM), "league", le(Math.floor(day / 7))),
+    pair: pda(new PublicKey(PROGRAM), "pair", ...wallets, le(day)),
+  };
+}
+export function addresses(keys) {
+  const ownerProgram = new PublicKey(PROGRAM);
+  const [a, b, mintA, mintB, sessionA, sessionB, payer] = keys.map(key);
+  const room = pda(ownerProgram, "room", a, sessionA);
+  const choiceA = pda(ownerProgram, "choice", room, [0]);
+  const choiceB = pda(ownerProgram, "choice", room, [1]);
+  const aa = getAssociatedTokenAddressSync(mintA, a);
+  const bb = getAssociatedTokenAddressSync(mintB, b);
+  const accounts = {
+    a, b, payer, mintA, mintB, sessionA, sessionB, room, choiceA, choiceB, aa, bb,
+    ab: getAssociatedTokenAddressSync(mintB, a), ba: getAssociatedTokenAddressSync(mintA, b),
+    sourceA: aa, sourceB: bb,
+    vaultA: pda(ownerProgram, "vault", room, [0]), vaultB: pda(ownerProgram, "vault", room, [1]),
+    communityA: pda(ownerProgram, "community", mintA), communityB: pda(ownerProgram, "community", mintB),
+    ...leagueAddresses({ a, b }, Date.now() / 1000),
+    ownerProgram, tokenProgram: TOKEN_PROGRAM_ID, systemProgram: SystemProgram.programId,
+    crank: pda(HYDRA, "crank", room, Buffer.alloc(32)), hydraProgram: HYDRA,
+    magicProgram: sdk.MAGIC_PROGRAM_ID, magicContext: sdk.MAGIC_CONTEXT_ID,
+    vault: sdk.EPHEMERAL_VAULT_ID, instructionsSysvar: SYSVAR_INSTRUCTIONS_PUBKEY,
+    validator: new PublicKey(VALIDATOR), delegationProgram: sdk.DELEGATION_PROGRAM_ID,
+    magicFeeVault: sdk.magicFeeVaultPdaFromValidator(new PublicKey(VALIDATOR)),
+    permissionProgram: sdk.PERMISSION_PROGRAM_ID,
+    permissionA: sdk.permissionPdaFromAccount(choiceA), permissionB: sdk.permissionPdaFromAccount(choiceB),
+    bonk: new PublicKey("4WWpu2fva3uZjmZS95fezYFfoydmYi3PU7ApnqG9cYss"),
+    pengu: new PublicKey("4guYu7di8tSfFgt7hWntxr2v4ZJLf6yp4X8Dq7ECEbqW"),
+  };
+  for (const suffix of ["Room", "ChoiceA", "ChoiceB"]) {
+    const account = accounts[suffix[0].toLowerCase() + suffix.slice(1)];
+    accounts["buffer" + suffix] = sdk.delegateBufferPdaFromDelegatedAccountAndOwnerProgram(account, ownerProgram);
+    accounts["delegationRecord" + suffix] = sdk.delegationRecordPdaFromDelegatedAccount(account);
+    accounts["delegationMetadata" + suffix] = sdk.delegationMetadataPdaFromDelegatedAccount(account);
+  }
+  return accounts;
+}
+
+const instructions = Object.fromEntries(Object.entries({
+  create_room: "a room mintA mintB sourceA vaultA choiceA tokenProgram systemProgram",
+  join_room: "b room mintB sourceB vaultB choiceB tokenProgram systemProgram",
+  cancel_room: "a room vaultA sourceA tokenProgram",
+  delegate_match: "payer room choiceA choiceB bufferRoom delegationRecordRoom delegationMetadataRoom bufferChoiceA delegationRecordChoiceA delegationMetadataChoiceA bufferChoiceB delegationRecordChoiceB delegationMetadataChoiceB ownerProgram delegationProgram systemProgram",
+  start_match: "payer room choiceA choiceB crank vault magicProgram hydraProgram permissionA permissionB permissionProgram",
+  choose: "signer room choice",
+  tick: "room choiceA choiceB instructionsSysvar bonk pengu crank vault magicProgram hydraProgram magicContext magicFeeVault",
+  expire: "room",
+  finish: "payer room choiceA choiceB crank vault magicProgram hydraProgram magicContext",
+  settle: "payer room vaultA vaultB mintA mintB aa ab ba bb communityA communityB league pair tokenProgram systemProgram",
+}).map(([name, fields]) => [name, fields.split(" ")]));
+
+function builder(program, accounts) {
+  for (const [name, expected] of Object.entries(instructions)) {
+    const ix = program.idl.instructions.find(i => i.name === camel(name));
+    requireOk(ix && isDeepStrictEqual(ix.accounts.map(a => a.name).sort(), [...expected].sort()),
+      "IDL account mismatch for " + name);
+  }
+  return (name, args = [], overrides = {}) => {
+    const fields = instructions[name].map(n => [n, overrides[n] ?? accounts[n]]);
+    return program.methods[camel(name)](...args).accountsStrict(Object.fromEntries(fields)).instruction();
+  };
+}
+
+export async function validatePlan(plan, idl) {
+  requireOk(idl.address === PROGRAM, "IDL program mismatch");
+  const program = new anchor.Program(idl, { connection: connection(L1) });
+  const acc = plan.accounts;
+  const ix = builder(program, acc);
+  const args = {
+    create_room: [STAKE.map(n => new anchor.BN(n)), acc.sessionA],
+    join_room: [acc.sessionB], choose: [-1],
+  };
+  plan.transactionBytes = {};
+  for (const name of Object.keys(instructions)) {
+    const tee = ["start_match", "choose", "finish"].includes(name);
+    const feePayer = tee || name === "cancel_room" ? acc.a : acc.payer;
+    const instruction = await ix(name, args[name], {
+      payer: feePayer, signer: acc.sessionA, choice: acc.choiceA,
+    });
+    // Model a budget instruction and all signature slots, with a dummy blockhash.
+    // The Hydra Trigger itself is appended by the network, outside this estimate.
+    const tx = new Transaction({ feePayer, recentBlockhash: PROGRAM });
+    tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: 800_000 }), instruction);
+    plan.transactionBytes[name] = tx.serialize({
+      requireAllSignatures: false, verifySignatures: false,
+    }).length;
+  }
+  return program;
+}
+
+export async function fund(rpc, report, payer, mints) {
+  const { a, b, aa, ab, ba, bb } = report.accounts;
+  const ix = [a, b].map(toPubkey => SystemProgram.transfer({ fromPubkey: key(payer), toPubkey, lamports: FUND }));
+  await send(report, "L1", rpc, "fund players", payer, ix);
+  const lamports = await rpc.getMinimumBalanceForRentExemption(MINT_SIZE);
+  for (const [i, mint] of mints.entries()) {
+    const token = key(mint);
+    const [ataA, ataB] = i ? [ab, bb] : [aa, ba];
+    await send(report, "L1", rpc, i ? "dPENGU" : "dBONK", payer, [
+      SystemProgram.createAccount({ fromPubkey: key(payer), newAccountPubkey: token,
+        space: MINT_SIZE, lamports, programId: TOKEN_PROGRAM_ID }),
+      createInitializeMint2Instruction(token, i ? 6 : 5, key(payer), null),
+      createAssociatedTokenAccountInstruction(key(payer), ataA, a, token),
+      createAssociatedTokenAccountInstruction(key(payer), ataB, b, token),
+      createMintToInstruction(token, i ? bb : aa, key(payer), STAKE[i]),
+    ], mint);
+  }
+}
+
+async function balances(rpc, acc) {
+  const names = ["aa", "ab", "ba", "bb", "vaultA", "vaultB", "communityA", "communityB", "a", "b", "payer"];
+  const data = await rpc.getMultipleAccountsInfo(names.map(k => acc[k]));
+  const values = data.slice(0, 8).map((entry, i) => {
+    requireOk(entry || i >= 4, "Player token account missing");
+    return entry ? unpackAccount(acc[names[i]], entry).amount.toString() : "0";
+  });
+  return { a: values.slice(0, 2), b: values.slice(2, 4), vaults: values.slice(4, 6),
+    community: values.slice(6), lamports: data.slice(8).map(x => x?.lamports ?? 0) };
+}
+
+export function checkPayout(before, after, winner) {
+  const [a, b] = [BigInt(before.a[0]), BigInt(before.b[1])];
+  const fee = n => n * 3n / 100n;
+  const expected = {
+    A: [a, b - fee(b), 0n, 0n, 0n, fee(b)],
+    B: [0n, 0n, a - fee(a), b, fee(a), 0n],
+    refund: [a, 0n, 0n, b, 0n, 0n],
+  }[winner];
+  const actual = [...after.a, ...after.b, ...after.community, ...after.vaults];
+  requireOk(expected && isDeepStrictEqual(actual, [...expected, 0n, 0n].map(String)), "Unexpected payout");
+}
+
+function decode(program, type, account) {
+  requireOk(account?.owner.equals(program.programId), "Unexpected account owner");
+  return program.coder.accounts.decode(type, account.data);
+}
+
+// F is a validated fresh pair. S includes failed feed validation.
+export function tickFreshness({ tickCount, freshBits }) {
+  if (tickCount == null || !freshBits) return null;
+  let ticks = "", fresh = 0;
+  for (let i = 0; i < tickCount; i++) {
+    const valid = (freshBits[i >> 3] >> (i & 7)) & 1;
+    ticks += valid ? "F" : "S";
+    fresh += valid;
+  }
+  return { fresh, stale: tickCount - fresh, ticks };
+}
+
+export function canFinish(state, now, doneForMs) {
+  if (state.phase === 3) return doneForMs >= 10_000;
+  if (state.phase === 12) return Number(now) >= Number(state.createdAt) + 180;
+  return [1, 2, 4].includes(state.phase) && Number(now) > Number(state.game.lastTime) + 15;
+}
+
+async function match(report, program, ix, keys, l1, tee, finish) {
+  const acc = report.accounts;
+  const [a, b, , , sessionA, sessionB] = keys;
+  const read = async () => {
+    const account = await tee[0].getAccountInfo(acc.room);
+    return account?.owner.equals(program.programId) && decode(program, "room", account);
+  };
+  report.stage = "TEE delegation";
+  await waitFor(async () => (await read())?.phase === 12, 45_000, "delegation");
+  report.stage = "start_match";
+  await send(report, "TEE", tee[0], "start_match", a, [await ix("start_match", [], { payer: acc.a })]);
+
+  report.stage = "privacy";
+  // A hidden account only counts if B can also read their own private account.
+  const [probe, bob] = await Promise.all([
+    privacyProbe(() => tee[0].getAccountInfo(acc.choiceA), () => tee[1].getAccountInfo(acc.choiceA),
+      info => decode(program, "choice", info).player.equals(acc.a)),
+    tee[1].getAccountInfo(acc.choiceB),
+  ]);
+  report.privacy = probe;
+  probe.bReadsChoiceB = Boolean(bob && decode(program, "choice", bob).player.equals(acc.b));
+  probe.passed &&= probe.bReadsChoiceB;
+  requireOk(report.privacy.passed, "Choice access control failed");
+
+  report.stage = "play";
+  let next = 0;
+  let doneAt;
+  await waitFor(async () => {
+    const room = await read();
+    if (!room || room.phase === 3) {
+      if ((await l1.getAccountInfo(acc.room))?.owner.equals(program.programId)) return true;
+      doneAt ??= Date.now();
+      if (room && canFinish(room, 0, Date.now() - doneAt)) {
+        await finish();
+        return true;
+      }
+      await sleep(900);
+      return false;
+    }
+    if (room.phase !== 1 || room.game.round !== next || next >= 4) return false;
+    const turns = await Promise.allSettled([sessionA, sessionB].map(async (session, i) => {
+      const choice = i ? acc.choiceB : acc.choiceA;
+      const choose = await ix("choose", [STRATEGIES[i][next]], { signer: key(session), choice });
+      // The wallet pays, the session authorizes only this instruction.
+      await send(report, "TEE", tee[i], "choose " + (i ? "B" : "A") + " #" + (next + 1),
+        i ? b : a, [choose], session);
+    }));
+    for (const result of turns) if (result.status === "rejected") throw result.reason;
+    report.roundsSubmitted = ++next;
+    return false;
+  }, 160_000, "Hydra completion and return to L1");
+}
+
+// Anchor's BN.toJSON() uses hex strings. Keep slot, time and price values decimal.
+function reportJSON(report) {
+  return JSON.stringify(report, function (field, value) {
+    return anchor.BN.isBN(this[field]) ? this[field].toString(10) : value;
+  }, 2);
+}
+
+async function writeReport(report) {
+  const { signatures, ...summary } = report;
+  const base = "e2e-" + report.startedAt.replaceAll(":", "-");
+  const lines = [
+    "# WickWar devnet", "",
+    "Token arrays use raw units in dBONK, dPENGU order. Lamports use A, B, payer order.",
+    "TEE links use the public RPC address without a token. Private transactions may require login.", "",
+    "| Network | Step | Status | Signature |", "|---|---|---|---|",
+    ...signatures.map(s => `| ${s.chain} | ${s.label} | ${s.status} | [${s.signature}](${s.link}) |`),
+    "", "Tick order: F = fresh pair, S = stale or invalid feed.\n\n## Result", "", "```json", reportJSON(summary), "```", "",
+  ];
+  await writeFile(new URL(base + ".json", RESULTS), reportJSON(report) + "\n");
+  await writeFile(new URL(base + ".md", RESULTS), lines.join("\n"));
+  console.log("results/" + base + ".{json,md}");
+}
+
+
+async function run(keys, plan, program, l1) {
+  const [a, b, mintA, mintB, , , payer] = keys;
+  const acc = plan.accounts;
+  const ix = builder(program, acc);
+  const report = {
+    startedAt: new Date().toISOString(), accounts: acc, stake: STAKE,
+    signatures: [], stage: "preflight", roundsSubmitted: 0, passed: false,
+  };
+  const budget = ComputeBudgetProgram.setComputeUnitLimit({ units: 800_000 });
+  const room = async () => decode(program, "room", await l1.getAccountInfo(acc.room));
+  const restored = async () => {
+    const infos = await l1.getMultipleAccountsInfo([acc.room, acc.choiceA, acc.choiceB]);
+    return infos.every(x => x?.owner.equals(program.programId));
+  };
+  const settle = async () => {
+    const state = await room();
+    Object.assign(acc, leagueAddresses(acc, state.createdAt));
+    if (!state.settled) await send(report, "L1", l1, "settle", payer, [budget, await ix("settle")]);
+    const result = await room();
+    report.invalid_reason = result.game.invalidReason ?? null;
+    report.tickFreshness = tickFreshness(result.game);
+    report.room = { phase: result.phase, settled: result.settled, game: result.game };
+    requireOk(result.settled, "Room was not settled");
+    report.after = await balances(l1, acc);
+    report.outcome = [null, "A", "B", "refund", "refund"][result.game.result];
+    checkPayout(report.before, report.after, report.outcome);
+  };
+
+  let opened = false;
+  let tee;
+  const finish = async () => {
+    await send(report, "TEE", tee[0], "finish", a, [await ix("finish", [], { payer: acc.a })]);
+  };
+  async function recover() {
+    const info = await l1.getAccountInfo(acc.room);
+    if (!info) return "Room not found";
+    if (info.owner.equals(sdk.DELEGATION_PROGRAM_ID)) {
+      report.recovery.push("Waiting for automatic return or finish timeout");
+      let doneAt;
+      await waitFor(async () => {
+        if (await restored()) return true;
+        const accounts = await tee[0].getMultipleAccountsInfo([acc.room, SYSVAR_CLOCK_PUBKEY]);
+        if (!accounts[0]?.owner.equals(program.programId)) return false;
+        const state = decode(program, "room", accounts[0]);
+        const now = accounts[1].data.readBigInt64LE(32);
+        if (state.phase === 3) doneAt ??= Date.now();
+        if (!canFinish(state, now, Date.now() - doneAt)) return false;
+        await finish();
+        return true;
+      }, 220_000, "finish", 3000);
+      await waitFor(restored, 90_000, "return to L1", 2000);
+    }
+    const state = await room();
+    if (state.phase === 10) {
+      report.recovery.push("cancel_room");
+      await send(report, "L1", l1, "cancel_room", a, [await ix("cancel_room")]);
+      report.after = await balances(l1, acc);
+      checkPayout(report.before, report.after, "refund");
+      return "Cancelled and refunded";
+    }
+    if (state.phase === 11) {
+      report.recovery.push("Waiting for expire");
+      await waitFor(async () => {
+        const clock = await l1.getAccountInfo(SYSVAR_CLOCK_PUBKEY);
+        return clock.data.readBigInt64LE(32) >= BigInt(state.createdAt.toString()) + 120n;
+      }, 160_000, "expiry", 3000);
+      await send(report, "L1", l1, "expire", payer, [await ix("expire")]);
+    }
+    report.recovery.push("settle");
+    await settle();
+    return "Settled with outcome " + report.outcome;
+  }
+
+  await mkdir(RESULTS, { recursive: true });
+  try {
+    requireOk((await l1.getAccountInfo(program.programId))?.executable, "No devnet executable");
+    report.stage = "login";
+    tee = await Promise.all([a, b].map(teeLogin));
+    report.stage = "fund";
+    await fund(l1, report, payer, [mintA, mintB]);
+    report.before = await balances(l1, acc);
+    report.stage = "create_room";
+    opened = true;
+    const create = await ix("create_room", [STAKE.map(x => new anchor.BN(x)), acc.sessionA]);
+    await send(report, "L1", l1, "create_room", payer, [budget, create], a);
+    report.stage = "join_room";
+    await send(report, "L1", l1, "join_room", payer, [budget, await ix("join_room", [acc.sessionB])], b);
+    report.stage = "delegate_match";
+    await send(report, "L1", l1, "delegate_match", payer, [budget, await ix("delegate_match")]);
+    await match(report, program, ix, keys, l1, tee, finish);
+    report.stage = "undelegate";
+    await waitFor(restored, 90_000, "return of all accounts", 1500);
+    report.stage = "settle";
+    await settle();
+    const { game } = report.room;
+    requireOk(report.roundsSubmitted >= 3 && game.result !== 4 &&
+      report.roundsSubmitted === game.round + 1, "Incomplete or invalid match");
+    for (let i = 0; i < report.roundsSubmitted; i++) {
+      requireOk(STRATEGIES.every((lines, side) => game.lines[i][side] === lines[i]), "Revealed line mismatch");
+    }
+    report.passed = true;
+    report.stage = "done";
+  } catch (error) {
+    report.error = errorLabel(error);
+    report.recovery = [];
+    if (opened) {
+      try { report.recovery.push(await recover()); }
+      catch (e) { report.recovery.push("Recovery failed: " + errorLabel(e)); }
+    } else report.recovery.push("No stake submitted");
+    throw new RunError(report.stage + " / " + report.error);
+  } finally {
+    await writeReport(report);
+  }
+}
+
+export async function main(args) {
+  const { values } = parseArgs({ args, options: {
+    payer: { type: "string" }, program: { type: "string" }, kuru: { type: "boolean" },
+  } });
+  requireOk((values.program ?? (values.kuru && PROGRAM)) === PROGRAM, "Expected WickWar devnet --program");
+  const keys = Array.from({ length: 7 }, () => Keypair.generate());
+  if (!values.kuru) {
+    requireOk(values.payer, "--payer <path-to-keypair.json> is required");
+    try {
+      const bytes = JSON.parse(await readFile(values.payer, "utf8"));
+      requireOk(Array.isArray(bytes) && bytes.length === 64 &&
+        bytes.every(b => Number.isInteger(b) && b >= 0 && b <= 255), "Invalid keypair");
+      keys[6] = Keypair.fromSecretKey(Uint8Array.from(bytes));
+    } catch { throw new RunError("Cannot load --payer"); }
+  }
+  const plan = {
+    instructions, accounts: addresses(keys), stake: STAKE, lamportsPerPlayer: FUND,
+    flow: ["fund", "dBONK (5)", "dPENGU (6)", "create_room", "join_room", "delegate_match",
+      "TEE start_match", "TEE privacy probe", "TEE choose x2 per round", "Hydra tick", "undelegate", "settle"],
+    recovery: ["cancel_room", "expire or TEE finish", "settle"],
+  };
+  const raw = await readFile(IDL, "utf8").catch(error => {
+    if (values.kuru && error.code === "ENOENT") return null;
+    throw new RunError("Cannot read target-out/wickwar.json");
+  });
+  const program = raw === null ? null : await validatePlan(plan, JSON.parse(raw));
+  if (values.kuru) return { ...plan, idlChecked: Boolean(program) };
+  await checkDevnet(program.provider.connection);
+  await run(keys, plan, program, program.provider.connection);
+}
+
+if (import.meta.main) {
+  main(process.argv.slice(2)).then(plan => {
+    if (plan) console.log(JSON.stringify(plan, null, 2));
+  }).catch(error => {
+    console.error(errorLabel(error));
+    process.exitCode = 1;
+  });
+}
+

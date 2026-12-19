@@ -290,6 +290,7 @@ function yukseltmeDenemesi(boy) {
   const d = deneme();
   const { rpc, ayar, adimlar } = d;
   Object.assign(ayar, { dagit: false, olustur: false, yukselt: true, program: ornekProgram });
+  rpc.getBalance = async () => 1_000_000_000; // extension rent covers the 10240-byte minimum
   rpc.getSignatureStatuses = async () => ({ value: [{ confirmationStatus: 'confirmed' }] });
   rpc.getAccountInfo = async adres => {
     if (adres.equals(ornekProgram)) return { owner: loader, executable: true,

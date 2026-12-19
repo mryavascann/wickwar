@@ -3,3 +3,6 @@ dist/
 *.local
 .env*
 coverage/
+
+# Full-resolution Flow originals; optimized copies are generated from them.
+public/art/src/

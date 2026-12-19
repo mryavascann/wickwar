@@ -1,0 +1,13 @@
+[toolchain]
+anchor_version = "1.0.2"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.devnet]
+wickwar = "B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ"
+
+[provider]
+cluster = "devnet"
+wallet = "<path-to-devnet-keypair.json>"

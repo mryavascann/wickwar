@@ -51,6 +51,6 @@ test('10,000 seeded bot matches', () => {
     totals[result===0?'draws':result===1?'a':'b']++
   }
   console.log(totals)
-  expect(totals).toEqual({overtime:2602, draws:876, a:4502, b:4622})
+  expect(totals).toEqual({overtime:2602, draws:877, a:4520, b:4603})
   expect(totals.a+totals.b+totals.draws).toBe(10000)
 },20000)

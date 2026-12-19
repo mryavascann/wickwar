@@ -33,7 +33,12 @@ if (replays.length < 30 || Buffer.byteLength(replayJson) > 600000) {
 
 const data = new URL('../src/data/', import.meta.url)
 await mkdir(data, { recursive: true })
-await writeFile(new URL('lines.json', data), JSON.stringify(thresholds, null, 2) + '\n')
+const ppm = thresholds.map(value => Math.round(Math.expm1(value) * 1_000_000))
+const shared = await readFile(new URL('../../spec/lines.json', import.meta.url), 'utf8')
+if (JSON.stringify(ppm) !== JSON.stringify(JSON.parse(shared))) {
+  throw new Error(`Calibration produced [${ppm}] ppm. Review spec/lines.json before updating replays.`)
+}
+await writeFile(new URL('lines.json', data), shared)
 await writeFile(new URL('replays.json', data), replayJson)
 
 const previousPercent = [0.013, 0.0255, 0.0439]
