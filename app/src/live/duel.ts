@@ -53,13 +53,16 @@ export class Duel {
     const block=net.mainnet && entry
       ? await checkEntry(this.l1,this.wallet.publicKey,entry.side,entry.stake,this.reserve,items,entry.mint)
       : undefined
-    return send(tee?this.tee:this.l1,wallet?this.wallet:this.session,items,tee,sig=>{
+    const rpc=tee?this.tee:this.l1, payer=wallet?this.wallet:this.session
+    const submitted=(sig:string)=>{
       this.record(label,tee,sig)
       if(entry){
         this.submitted=true
         this.address??=ix.roomAddress(this.wallet.publicKey,this.session.publicKey)
       }
-    },...(signers.length?[undefined,signers] as const:block?[Promise.resolve(block)] as const:[] as const))
+    }
+    if(signers.length) return send(rpc,payer,items,tee,submitted,undefined,signers)
+    return send(rpc,payer,items,tee,submitted,...(block?[Promise.resolve(block)]:[]))
   }
   async setup(){
     const infos=await this.l1.getMultipleAccountsInfo(ix.MINTS)

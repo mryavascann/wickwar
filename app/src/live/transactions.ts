@@ -265,9 +265,10 @@ export async function prepareSettlement(rpc:Connection,payer:PublicKey,room:Publ
       )
     }
   }
-  // Three or four new signatures plus setup exceed the 1232-byte packet limit.
+  // Two replacements fit the 1232-byte packet only without ATA instructions.
   const extra=Math.max(0,signers.length-2)
-  const batches=extra?[{items:replacements.splice(0,2*extra),signers:signers.splice(0,extra)}]:[]
+  const batches=extra || (signers.length===2 && missing.length)
+    ? [{items:[...missing.splice(0),...replacements.splice(0,2*extra)],signers:signers.splice(0,extra)}]:[]
   const items=settle(payer,room,a,b,createdAt,result,hostMint,guestMint,targets,[...missing,...replacements])
   return [...batches,{items,signers}]
 }

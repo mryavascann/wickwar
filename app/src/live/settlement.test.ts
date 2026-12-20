@@ -58,9 +58,9 @@ test.each([0,32,72,108,129])('a bad SPL account at offset %i gets a signed repla
   await send(rpc,payer,items,false,undefined,undefined,signers)
 })
 
-test.each([2,3,4])('%i replacements fit signed Solana packets',async count=>{
-  const {rpc,build}=setup([0,1,2,3].slice(0,count),[0,1,2,3].slice(count))
+test.each([[2,0],[2,1],[2,2],[3,0],[3,1],[4,0]])('%i replacements and %i missing recipients fit signed Solana packets',async(count,missing)=>{
+  const {rpc,build}=setup([0,1,2,3].slice(0,count),[0,1,2,3].slice(count,count+missing))
   const batches=await build()
-  expect(batches).toHaveLength(count>2?2:1)
+  expect(batches).toHaveLength(count>2 || missing?2:1)
   for(const {items,signers} of batches) await send(rpc,payer,items,false,undefined,undefined,signers)
 })

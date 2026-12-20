@@ -19,13 +19,13 @@ test("settlement opens a missing ATA, replaces delegated and reassigned accounts
       account(acc.a, acc.mintA), account(acc.b, acc.mintB)],
     getMinimumBalanceForRentExemption: async () => 2039280,
   };
-  const { instructions, signers, destinations } = await settlementAccounts(rpc, acc);
+  const { prepare, instructions, signers, destinations } = await settlementAccounts(rpc, acc);
   assert.equal(signers.length, 2);
-  assert.equal(instructions.length, 5);
-  assert.deepEqual(instructions[0].data, Buffer.of(1));
+  assert.equal(instructions.length, 4);
+  assert.deepEqual(prepare.instructions[0].data, Buffer.of(1));
   assert.deepEqual(destinations, {aa: acc.aa, ab: signers[0].publicKey, ba: signers[1].publicKey, bb: acc.bb});
   for (const [i, owner] of [acc.a, acc.b].entries()) {
-    assert.ok(SystemInstruction.decodeCreateAccount(instructions[1+i*2]).newAccountPubkey.equals(signers[i].publicKey));
-    assert.ok(decodeInitializeAccount3Instruction(instructions[2+i*2]).data.owner.equals(owner));
+    assert.ok(SystemInstruction.decodeCreateAccount(instructions[i*2]).newAccountPubkey.equals(signers[i].publicKey));
+    assert.ok(decodeInitializeAccount3Instruction(instructions[1+i*2]).data.owner.equals(owner));
   }
 });

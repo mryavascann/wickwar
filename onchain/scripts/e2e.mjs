@@ -336,6 +336,7 @@ export async function settlementAccounts(rpc, acc) {
   // The 1232-byte settlement packet fits at most two replacements.
   const extra = Math.max(0, signers.length - 2);
   const prepare = { instructions: instructions.splice(0, extra * 2), signers: signers.splice(0, extra) };
+  if (signers.length === 2) prepare.instructions.unshift(...missing.splice(0));
   return { prepare, instructions: [...missing, ...instructions], signers, destinations };
 }
 
@@ -556,7 +557,7 @@ async function run(keys, plan, program, l1) {
     }
     const payout = await settlementAccounts(l1, acc);
     const { prepare, destinations } = payout;
-    if (prepare.signers.length) {
+    if (prepare.instructions.length) {
       await send(report, "L1", l1, "prepare recipients", payer, prepare.instructions, ...prepare.signers);
     }
     report.destinations = destinations;
