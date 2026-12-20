@@ -9,7 +9,7 @@ vi.mock('./network',async load=>({
 }))
 
 function setup(){
-  const wallet={publicKey:Keypair.generate().publicKey,sign:vi.fn()}
+  const wallet={name:'Phantom',publicKey:Keypair.generate().publicKey,sign:vi.fn()}
   const session=Keypair.generate()
   const addr=ix.roomAddress(wallet.publicKey,session.publicKey)
   const bytes=Buffer.alloc(1109)

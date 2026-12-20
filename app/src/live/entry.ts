@@ -40,7 +40,7 @@ const sol=(lamports:number)=>(lamports/1e9).toFixed(9).replace(/\.?0+$/,'')+' SO
 
 export function receiptLines(receipt:EntryReceipt){
   const {coin,stake,testTokens,matchLock,walletRent,magicBlockFee,networkFee}=receipt
-  const delta=testTokens>stake?' Phantom may show +'+format(testTokens-stake,coin)+' as unknown.':''
+  const delta=testTokens>stake?' Your wallet may show +'+format(testTokens-stake,coin)+' as unknown.':''
   return [
     'Stake '+format(stake,coin)+' (about $1)',
     ...(testTokens ? ['Receive '+format(testTokens,coin)+' in test tokens.'+delta] : []),

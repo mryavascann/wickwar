@@ -52,21 +52,47 @@ export async function quote(tee:Connection):Promise<Stakes>{
 
 type Account={publicKey:Uint8Array}
 type Features={
-  'standard:connect':{connect():Promise<{accounts:Account[]}>}
-  'solana:signTransaction':{signTransaction(input:{account:Account,chain:string,transaction:Uint8Array}):Promise<{signedTransaction:Uint8Array}[]>}
+  'standard:connect':{connect():Promise<{accounts:readonly Account[]}>}
+  'solana:signTransaction':{signTransaction(input:{account:Account,chain:string,transaction:Uint8Array}):Promise<readonly {signedTransaction:Uint8Array}[]>}
 }
-export async function phantom(wallets=getWallets().get()){
-  const features=wallets.find(w=>w.name==='Phantom')?.features as Features|undefined
-  if(!features?.['solana:signTransaction']) throw Error('Phantom unavailable')
-  const {accounts:[account]}=await features['standard:connect'].connect()
+type StandardWallet={name:string,icon?:string,accounts?:readonly Account[],features:Record<string,unknown>}
+export type WalletChoice={name:string,icon:string}
+const KNOWN=['Phantom','Solflare','Backpack']
+const registered=()=>getWallets().get() as unknown as readonly StandardWallet[]
+const usable=(w:StandardWallet)=>!!w.features['standard:connect'] && !!w.features['solana:signTransaction']
+
+// Wallets in this browser that can connect and sign a Solana transaction.
+export function walletChoices(list:readonly StandardWallet[]=registered()):WalletChoice[]{
+  const rank=(name:string)=>KNOWN.includes(name)?KNOWN.indexOf(name):KNOWN.length
+  const names=new Set<string>()
+  return list.filter(w=>usable(w) && !names.has(w.name) && !!names.add(w.name))
+    .map(w=>({name:w.name,icon:w.icon??''}))
+    .sort((a,b)=>rank(a.name)-rank(b.name) || a.name.localeCompare(b.name))
+}
+// Wallet extensions can register after the page loads.
+export function watchWallets(update:()=>void){
+  const api=getWallets()
+  const off=[api.on('register',update),api.on('unregister',update)]
+  return ()=>off.forEach(stop=>stop())
+}
+export async function connectWallet(name:string,list:readonly StandardWallet[]=registered()){
+  const found=list.find(w=>w.name===name && usable(w))
+  if(!found) throw Error(name+' unavailable')
+  const features=found.features as unknown as Features
+  const {accounts}=await features['standard:connect'].connect()
+  const account=accounts[0]??found.accounts?.[0]
+  if(!account) throw Error(name+' shared no account')
   return {
+    name,
     publicKey:new PublicKey(account.publicKey),
     async sign(tx:Transaction){
       const original=tx.serializeMessage()
-      const [{signedTransaction}]=await features['solana:signTransaction'].signTransaction({
+      const [result]=await features['solana:signTransaction'].signTransaction({
         account,chain:net.chain,transaction:tx.serialize({requireAllSignatures:false})
       })
-      const signed=Transaction.from(signedTransaction)
+      let signed:Transaction
+      try { signed=Transaction.from(result.signedTransaction) }
+      catch { throw Error(name+' returned a transaction this page cannot read') }
       if(!original.equals(signed.serializeMessage())){
         const change=walletChange(tx,signed)
         if(change){
@@ -78,8 +104,9 @@ export async function phantom(wallets=getWallets().get()){
     }
   }
 }
-// Phantom may replace our compute budget with its own unit limit and priority
-// fee, add Lighthouse guard checks, and open the signer's own token accounts.
+export const phantom=(list?:readonly StandardWallet[])=>connectWallet('Phantom',list)
+// Wallets may replace our compute budget with their own unit limit and priority
+// fee, add Lighthouse guard checks (Phantom), and open the signer's own token accounts.
 // Accept only those changes: every other instruction of ours must remain, in
 // order and unchanged, with the same fee payer and blockhash.
 const BUDGET=ComputeBudgetProgram.programId
@@ -110,7 +137,7 @@ export function walletChange(sent:Transaction,signed:Transaction){
   }
   return next===ours.length?undefined:'removed or edited instruction '+next
 }
-export type Wallet=Awaited<ReturnType<typeof phantom>>
+export type Wallet=Awaited<ReturnType<typeof connectWallet>>
 export const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))
 
 // A short, readable cause for a failed transaction: the program's own error

@@ -6,7 +6,8 @@ import {Duel,sessionReserve} from './duel'
 import {Pool} from './Pool'
 import {net,explorer} from './config'
 import {EntryError,readWalletCoins,receiptLines} from './entry'
-import {verifiedRpc,validateMints,login,phantom,quote,reason} from './network'
+import {verifiedRpc,validateMints,login,connectWallet,quote,reason} from './network'
+import {WalletButton} from './WalletButton'
 import {findRivals,type Rival} from './matchmaking'
 import {MINTS,coinIndex} from './transactions'
 import {format,winnings} from './policy'
@@ -110,11 +111,11 @@ function Match(){
     finally{setBusy('');refresh()}
   }
 
-  async function connect(){
+  async function connect(name:string){
     const l1=await verifiedRpc()
     const mints=await l1.getMultipleAccountsInfo([...MINTS])
     if(net.mainnet) validateMints(mints)
-    const owner=await phantom()
+    const owner=await connectWallet(name)
     const session=Keypair.generate()
     const tee=await login(session)
     const rent=await l1.getMinimumBalanceForRentExemption(165)
@@ -164,7 +165,7 @@ function Match(){
         {!duel && <>
           <p>{invite!==null?'Connect to see your invited side.':'Choose a fighter, then find a rival or create a duel.'} Pick a line the live price will touch in 20 seconds. Each line burns after one use.</p>
           {net.mainnet && <p>Real tokens. About $1 per side.</p>}
-          <button className="primary" disabled={!!busy} onClick={()=>run('Connecting…',connect,'Check Phantom, the invitation and your '+net.name+' connection. Try again.')}>Connect Phantom</button>
+          <WalletButton disabled={!!busy} onPick={name=>run('Connecting…',()=>connect(name),'Check '+name+', the invitation and your '+net.name+' connection. Try again.')}/>
         </>}
         {duel?.stakes && (!rival || playing) && <div className="stakes">{duel.stakes.map((n,i)=>
           <div key={i}><small>{fighters[i]} · {i===hostCoin?'Host':'Guest'}</small><b>{format(n,i)}</b></div>)}</div>}
@@ -179,7 +180,7 @@ function Match(){
             <a href={'https://jup.ag/swap/SOL-'+MINTS[coin]} target="_blank" rel="noreferrer">Get {fighters[coin]} on Jupiter ↗</a>}
           <Entry key={[coin,stake,target].join('-')} duel={duel} coin={coin} stake={stake} target={target} busy={!!busy}
             onFind={target?undefined:()=>run('Searching…',()=>search(duel),'Search unavailable.')}
-            onConfirm={()=>run('Confirm in Phantom…',()=>rival
+            onConfirm={()=>run('Confirm in '+duel.wallet.name+'…',()=>rival
               ? duel.joinRival(rival.address,MINTS[coin],stake)
               : duel.enter(MINTS[coin],stake),'Entry failed.')}/>
           {rival && <button className="secondary" disabled={!!busy} onClick={resetSearch}>Back to lobby</button>}
@@ -201,7 +202,7 @@ function Match(){
         <p>{room.settled?'Settled on '+net.name:'Waiting for settlement…'}</p>
         {duel?.complete && <a href={net.live}>New duel</a>}</section>}
       {playing && <p className="hint">{duel.active || !room?'Keep this tab open until the session SOL returns.':'Original session unavailable. Return to the original tab to play.'}</p>}
-      {duel?.recovery && !duel.complete && <button disabled={!!busy} onClick={()=>run('Recovering…',()=>duel.recover(),'Recovery failed. Check room status.')}>Recover with Phantom · {duel.recovery}</button>}
+      {duel?.recovery && !duel.complete && <button disabled={!!busy} onClick={()=>run('Recovering…',()=>duel.recover(),'Recovery failed. Check room status.')}>Recover with {duel.wallet.name} · {duel.recovery}</button>}
       <div role="status">{busy || sync}</div>
       {error && <p role="alert">{error}</p>}
       <div className="receipts">

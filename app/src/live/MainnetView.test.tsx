@@ -6,7 +6,8 @@ import {expect,test,vi} from 'vitest'
 
 vi.mock('./network',()=>({
   verifiedRpc:vi.fn(async()=>{throw Error('Unexpected network')}),
-  phantom:vi.fn(async()=>({publicKey:PublicKey.default})),
+  connectWallet:vi.fn(async()=>({name:'Phantom',publicKey:PublicKey.default})),
+  walletChoices:()=>[{name:'Phantom',icon:''}],watchWallets:()=>()=>{},
   validateMints:vi.fn(),login:vi.fn(),quote:vi.fn(async()=>[100000n,2000000n]),reason:(e:unknown)=>String(e)
 }))
 vi.mock('./matchmaking',()=>({findRivals:vi.fn()}))
@@ -76,7 +77,7 @@ test.each(['setup','pool'])('mainnet %s warns before connection and preserves ne
   const root=createRoot(document.body)
   try{
     const {default:Live}=await import('./Live')
-    const {phantom}=await import('./network')
+    const {connectWallet}=await import('./network')
     await act(async()=>root.render(<Live/>))
     expect(document.querySelector('header')?.textContent).toBe('Solana mainnet · Real BONK and PENGU')
     expect(document.body.textContent?.split('Real tokens. About $1 per side.')).toHaveLength(2)
@@ -85,7 +86,7 @@ test.each(['setup','pool'])('mainnet %s warns before connection and preserves ne
     const button=buttonNamed('Connect Phantom')
     expect(button.textContent).toBe('Connect Phantom')
     await act(async()=>button.click())
-    expect(phantom).not.toHaveBeenCalled()
+    expect(connectWallet).not.toHaveBeenCalled()
   }finally{
     act(()=>root.unmount())
     vi.unstubAllGlobals()

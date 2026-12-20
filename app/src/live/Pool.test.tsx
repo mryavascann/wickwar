@@ -7,7 +7,8 @@ import {MINTS,PROGRAM,claim} from './transactions'
 import {send} from './network'
 
 vi.mock('./network',()=>({
-  verifiedRpc:async()=>({}),phantom:async()=>({publicKey:PROGRAM}),send:vi.fn(async()=>'signature')
+  verifiedRpc:async()=>({}),connectWallet:async()=>({name:'Phantom',publicKey:PROGRAM}),
+  walletChoices:()=>[{name:'Phantom',icon:''}],watchWallets:()=>()=>{},send:vi.fn(async()=>'signature')
 }))
 vi.mock('./transactions',()=>({
   MINTS:[0,1].map(i=>({equals:(other:{index:number})=>other.index===i,index:i})),
@@ -35,7 +36,7 @@ test('the pool shows public amounts, then wallet wins and a single rent-only cla
     expect(document.body.textContent).toContain('Rent only')
     expect(button().textContent).toBe('Claim')
     await act(async()=>button().click())
-    expect(send).toHaveBeenCalledExactlyOnceWith({},{publicKey:PROGRAM},claim(PROGRAM,9))
+    expect(send).toHaveBeenCalledExactlyOnceWith({},{name:'Phantom',publicKey:PROGRAM},claim(PROGRAM,9))
     expect(document.body.textContent).toContain('Claim confirmed')
   }finally{
     act(()=>root.unmount())

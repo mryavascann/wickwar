@@ -80,7 +80,7 @@ test('an unfunded host stops before signing or sending',async()=>{
   const api=await import('./network')
   const {Duel}=await import('./duel')
   const quote=vi.spyOn(api,'quote').mockResolvedValue([100000n,2000000n])
-  const owner={publicKey:wallet,sign:vi.fn()}
+  const owner={name:'Phantom',publicKey:wallet,sign:vi.fn()}
   const rpc={getMultipleAccountsInfo:async()=>[null,null],sendRawTransaction:vi.fn()} as unknown as Connection
   try{
     const duel=new Duel(owner,Keypair.generate(),rpc,rpc)

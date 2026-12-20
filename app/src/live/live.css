@@ -82,3 +82,9 @@
  .lobby .slot{width:44%}
  .lobby .slot .pose{min-height:0}
 }
+.wallets{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center}
+.wallets small{width:100%;text-align:center;opacity:.75;letter-spacing:.08em;text-transform:uppercase}
+.wallets.none{flex-direction:column}
+.wallets.none p{margin:0}
+button.wallet{display:inline-flex;align-items:center;gap:8px}
+button.wallet img{width:20px;height:20px;border-radius:5px}

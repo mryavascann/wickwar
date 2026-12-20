@@ -1,7 +1,8 @@
 import {useEffect,useState} from 'react'
 import type {Connection} from '@solana/web3.js'
 import {net,explorer} from './config'
-import {verifiedRpc,phantom,send,type Wallet} from './network'
+import {verifiedRpc,connectWallet,send,type Wallet} from './network'
+import {WalletButton} from './WalletButton'
 import {claim,MINTS,PERIOD,PROGRAM} from './transactions'
 import {readPool} from './poolData'
 import {format} from './policy'
@@ -34,15 +35,15 @@ export function Pool(){
     return ()=>{stopped=true;clearTimeout(timer)}
   },[rpc,wallet,busy])
 
-  async function run(week?:number){
+  async function run(week?:number,name='Phantom'){
     setError('')
     setBusy(true)
     try{
-      if(week===undefined) setWallet(await phantom())
+      if(week===undefined) setWallet(await connectWallet(name))
       else if(rpc && wallet) setSignature(await send(rpc,wallet,claim(wallet.publicKey,week)))
       setPool(undefined)
     }catch{
-      setError(week===undefined?'Check your Phantom connection.':'Claim failed or unconfirmed. Check your wallet and '+net.name+' balance.')
+      setError(week===undefined?'Check your '+name+' connection.':'Claim failed or unconfirmed. Check your wallet and '+net.name+' balance.')
     }finally{setBusy(false)}
   }
 
@@ -66,7 +67,7 @@ export function Pool(){
         </>:<p role="status">Syncing with {net.name}…</p>}
         <p>Each duel adds 3% of the losing stake. Wins for the leading coin split both tokens. Both coins count in a tie. Only one win per wallet pair counts {net.mainnet?'each UTC day':'per 15-minute period'}.</p>
         {!wallet && net.mainnet && <p>Real tokens. About $1 per side.</p>}
-        {!wallet?<button disabled={busy || !rpc} className="primary" onClick={()=>run()}>Connect Phantom</button>:
+        {!wallet?<WalletButton disabled={busy || !rpc} onPick={name=>run(undefined,name)}/>:
           pool && <><h2>Last four periods</h2>
             <small>Claims open {PERIOD.delay} seconds after each period. Estimates lock on the first claim.</small>
             {pool.claims.length===0 && <p>No claims available.</p>}
@@ -75,7 +76,7 @@ export function Pool(){
               <button className="primary" disabled={busy} onClick={()=>run(week)}>Claim</button>
             </div>)}
           </>}
-        {busy && <p role="status">Waiting for Phantom and {net.name}…</p>}
+        {busy && <p role="status">Waiting for {wallet?.name??'your wallet'} and {net.name}…</p>}
         {error && <p role="alert">{error}</p>}
         {signature && <a href={explorer('tx',signature)} target="_blank" rel="noreferrer">Claim confirmed ↗</a>}
       </section>
