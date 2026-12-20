@@ -59,6 +59,8 @@ test.each([false,true])('room polling and listing lifetime (invited: %s)',async 
     await act(async()=>root.render(<Live/>))
     await act(async()=>buttonNamed('Connect Phantom').click())
     const advance=(ms:number)=>act(async()=>{await vi.advanceTimersByTimeAsync(ms)})
+    expect(document.querySelector('.entry-ticket')?.textContent).toContain(
+      'Press Ready within 2 minutes after your rival joins. A player who never presses Ready loses their stake.')
     if(invited){
       expect(buttonNamed('Join').disabled).toBe(false)
       expect(buttonNamed('Quick match')).toBeUndefined()
@@ -74,6 +76,7 @@ test.each([false,true])('room polling and listing lifetime (invited: %s)',async 
       expect(document.querySelector('.slot + .slot')?.textContent).toContain('P2 BONK')
       expect(document.body.textContent).toContain('Waiting for your rival…')
       expect(document.body.textContent).toContain('1:58')
+      expect(document.body.textContent).toContain('Both players have 2 minutes to press READY. If only one player is ready when time runs out, they win. If neither is ready, both stakes return.')
       room.ready=1
       await advance(1000)
       expect(document.body.textContent).toContain('Rival is ready')
@@ -84,6 +87,8 @@ test.each([false,true])('room polling and listing lifetime (invited: %s)',async 
       await advance(1000)
       expect(document.body.textContent).toContain('You are ready')
       expect(buttonNamed('READY')).toBeUndefined()
+      await advance(116000)
+      expect(document.body.textContent).toContain('Your rival did not press Ready · You win')
       return
     }
     expect(document.querySelector('.roster button + button small')?.textContent).toContain('No PENGU yet · 1 rival waiting')
@@ -112,7 +117,12 @@ test.each([false,true])('room polling and listing lifetime (invited: %s)',async 
     expect(document.body.textContent).toContain('Rival is ready')
     await advance(2000)
     expect(buttonNamed('READY')).toBeUndefined()
-    expect(document.body.textContent).toContain('Time is up')
+    expect(document.body.textContent).toContain('You did not press Ready · Your rival wins')
+    for(const ready of [0,3]){
+      room.ready=ready
+      await advance(1000)
+      expect(document.body.textContent).toContain('Time is up · Stakes return')
+    }
     room.phase=1
     await advance(20000)
     expect(document.querySelector('.playing')).toBeTruthy()

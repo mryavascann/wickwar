@@ -3,8 +3,8 @@ import {checkEntry,estimateEntry} from './entry'
 import {Keypair,PublicKey,SYSVAR_CLOCK_PUBKEY,type Connection,type TransactionInstruction} from '@solana/web3.js'
 import {decodeRoom,type Room} from './room'
 import * as ix from './transactions'
-import {login,quote,send,sweep,type Wallet} from './network'
-import {acceptable,action,selectionOpen,type Stakes} from './policy'
+import {login,quote,send,sweep,wait,type Wallet} from './network'
+import {acceptable,action,READY_SECONDS,selectionOpen,type Stakes} from './policy'
 
 // Covers settlement account rent and fees. Delegation is paid in the join transaction.
 export function sessionReserve(tokenRent:number){
@@ -115,14 +115,33 @@ export class Duel {
     await this.submit('Cancel',ix.cancel(this.wallet.publicKey,this.address!,this.room.mintA),false,true)
   }
 
+  private canReady(){
+    return this.seat!==undefined && !this.isReady && this.room?.phase===12 &&
+      !this.room.settled && this.now<this.room.createdAt+READY_SECONDS
+  }
+
   async ready(){
-    if(this.sendingReady || this.isReady || this.room?.phase!==12 || this.seat===undefined) return
+    if(this.sendingReady || !this.canReady()) return
     this.sendingReady=true
     try{
-      await this.read()
-      if(this.pending!=='start' || this.seat===undefined || this.isReady || this.room.settled) return
-      await this.execute('start',!this.active)
-      this.readySent=true
+      for(let attempt=1;attempt<=3 && this.canReady();attempt++){
+        try{
+          await this.read()
+          if(!this.canReady() || !this.delegated) return
+          const wallet=!this.active
+          if(this.room!.ready & (1<<(1-this.seat!))) await this.execute('start',wallet)
+          else {
+            const signer=wallet?this.wallet.publicKey:this.session.publicKey
+            await this.submit('Ready',ix.getReady(signer,this.address!),true,wallet)
+          }
+          this.readySent=true
+          return
+        }catch(error){
+          const transient=/failed to fetch|fetch failed|network error|NetworkError|load failed|timed? ?out|ECONNRESET|TEE unavailable|Waiting for room|\b(429|502|503|504)\b/i
+          if(attempt===3 || !transient.test(String(error))) throw error
+          await wait(1000)
+        }
+      }
     }finally{this.sendingReady=false}
   }
 
@@ -179,7 +198,7 @@ export class Duel {
     await this.read()
     const step=this.pending
     if(this.fallbackStep!==step){this.fallbackStep=step;this.fallbackAt=0}
-    if(!step || step==='start') return
+    if(!step) return
     if(step==='sweep'){
       if(this.active){
         const sig=await sweep(this.l1,this.session,this.wallet.publicKey)
@@ -192,7 +211,7 @@ export class Duel {
     // The winner pays for their record. The host leads other actions and refunds.
     const first=step==='settle' && this.room?.game.result===2 ? 1 : 0
     if(this.seat!==first){
-      this.fallbackAt ||= Date.now()+4000
+      this.fallbackAt ||= Date.now()+(step==='start'?1500:4000)
       if(Date.now()<this.fallbackAt) return
     }
     await this.execute(step,false)
@@ -209,7 +228,7 @@ export class Duel {
     switch(step){
       case 'delegate': return this.submit('Delegate',ix.delegate(payer,key),false,wallet)
       case 'start': return this.submit('Ready',ix.start(payer,key),true,wallet)
-      case 'finish': return this.submit('Finish',ix.finish(payer,key),true,wallet)
+      case 'finish': return this.submit('Finish',ix.finish(payer,key,!r.crank.equals(PublicKey.default)),true,wallet)
       case 'expire': return this.submit('Expire',ix.expire(key),false,wallet)
       case 'settle': return this.submit('Settle',ix.settle(payer,key,r.a,r.b,r.createdAt,r.game.result,r.mintA),false,wallet)
     }

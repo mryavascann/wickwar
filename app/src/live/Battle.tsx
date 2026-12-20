@@ -7,6 +7,7 @@ import type { Round } from '../engine/rules'
 import { Scene } from '../scene/Scene'
 import type { Room } from './room'
 import { selectionSeconds, selectionOpen } from './policy'
+import { readyOutcome } from './readyOutcome'
 import {Guide,dismiss,firstTime} from '../components/Guide'
 import './battle.css'
 
@@ -127,8 +128,10 @@ export function Battle(props:Props) {
   const [tips]=useState(()=>firstTime('live'))
   const showTips = tips && phase===1 && selectionOpen(game)
   useEffect(()=>{if(showTips) dismiss('live')},[showTips])
-  const history = historyFor(props)
   const done = phase===3
+  const noShow = done && (game.result===1 || game.result===2) && game.round===0 &&
+    game.count[0]===0 && game.winners[0]===0
+  const history = noShow ? [] : historyFor(props)
   // On reconnect skip old rounds. Once mounted, consume results in order,
   // independently of the next pick window and candle.
   const [played,setPlayed] = useState(()=>Math.max(0,history.length-Number(phase!==2)))
@@ -140,11 +143,12 @@ export function Battle(props:Props) {
     <div className="board">
       <div><Fighter side={sides[coin]}/><b>You · {sides[coin]}</b></div>
       <div><small>{done?'FINAL':game.round===3?'OVERTIME':'ROUND '+(game.round+1)+' / 3'}</small>
-        <strong>{game.score[seat]} – {game.score[1-seat]}</strong></div>
+        {!noShow && <strong>{game.score[seat]} – {game.score[1-seat]}</strong>}</div>
       <div><Fighter side={sides[1-coin]}/><b>Rival · {sides[1-coin]}</b></div>
     </div>
     <div className={reveal?'live-stage reveal':'live-stage'}>
       <div className="arena"><Scene {...clip} preload={!done} onEnd={reveal?finish:undefined}/></div>
+      {noShow && <div className="status round-countdown"><strong>{readyOutcome(game.result,seat)}</strong></div>}
       {!done && <LiveRound key={game.round} room={room} history={history} onChoose={onChoose}/>}
     </div>
     {showTips && <Guide live round={game.round}/>}

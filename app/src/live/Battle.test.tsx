@@ -31,6 +31,21 @@ function fixture(){
 const key = (key:string)=>window.dispatchEvent(new KeyboardEvent('keydown',{key}))
 const buttons = ()=>[...document.querySelectorAll('button')]
 
+test.each([
+  [0,1,'Your rival did not press Ready · You win'],
+  [0,2,'You did not press Ready · Your rival wins'],
+  [1,2,'Your rival did not press Ready · You win'],
+  [1,1,'You did not press Ready · Your rival wins'],
+] as const)('seat %i sees a no-show result %i without a round reveal',(seat,result,message)=>{
+  const room=fixture()
+  room.phase=3
+  room.game.result=result
+  act(()=>root.render(<Battle room={room} seat={seat}/>))
+  expect(document.body.textContent).toContain(message)
+  expect(document.body.textContent).not.toContain('Draw')
+  expect(document.querySelector('table, .reveal')).toBeNull()
+})
+
 test('the opening counts down before the full eight-second selection and both clocks must expire',async()=>{
   const room = fixture()
   const game = room.game

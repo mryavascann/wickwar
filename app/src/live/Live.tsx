@@ -11,6 +11,7 @@ import {WalletButton} from './WalletButton'
 import {findRivals,openRooms,MAX_AGE_SECONDS,type Rival} from './matchmaking'
 import {MINTS,coinIndex} from './transactions'
 import {format,winnings,READY_SECONDS} from './policy'
+import {readyOutcome} from './readyOutcome'
 import {Select} from '../components/Select'
 import {Music} from '../components/Music'
 import './live.css'
@@ -53,12 +54,12 @@ function ReadyRoom({duel,busy,onReady}:{duel:Duel,busy:boolean,onReady:()=>void}
   },[])
   const room=duel.room!
   const left=Math.min(READY_SECONDS,room.createdAt+READY_SECONDS-duel.now)
-  if(left<=0) return <h2>Time is up · Waiting for stakes to return</h2>
+  if(left<=0) return <h2>{readyOutcome(room.ready,duel.seat!)}</h2>
   return <>
     {duel.isReady ? <h2>You are ready</h2>
       : <button className="primary ready" disabled={busy} onClick={onReady}>READY</button>}
-    <p role="status">{room.ready & (1<<(1-duel.seat!))?'Rival is ready':'Waiting for your rival…'}</p>
-    <small>Both players have <strong>{minutes(left)}</strong> to get ready, or stakes return.</small>
+    <p role="status">{room.ready & (1<<(1-duel.seat!))?'Rival is ready':'Waiting for your rival…'} · <strong>{minutes(left)}</strong></p>
+    <small>Both players have 2 minutes to press READY. If only one player is ready when time runs out, they win. If neither is ready, both stakes return.</small>
   </>
 }
 
@@ -117,6 +118,7 @@ function Entry({duel,coin,stake,target,busy,onConfirm}:{
           </dd>
         </div>
       </dl>
+      <p>Press Ready within 2 minutes after your rival joins. A player who never presses Ready loses their stake.</p>
       {!net.mainnet && ticket.receipt.testTokens>0n && <small className="entry-ticket-test">
         +{format(ticket.receipt.testTokens,ticket.receipt.coin).replace(' ',' free test ')}
       </small>}

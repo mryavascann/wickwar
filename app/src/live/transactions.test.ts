@@ -3,7 +3,7 @@ import { PublicKey, SystemInstruction, Transaction, type TransactionInstruction 
 import { expect, test } from 'vitest'
 import {
   PROGRAM, MINTS, roomAddress, choiceAddress, ata, setupMints, create, join, delegate,
-  start, choose, cancel, finish, expire, settle, claim, periodAccounts,
+  getReady, start, choose, cancel, finish, expire, settle, claim, periodAccounts,
 } from './transactions'
 
 // Public fixture addresses from scripts/e2e.mjs and the MagicBlock SDK.
@@ -58,6 +58,26 @@ test('join atomically delegates all three PDAs and fits one wallet signature', (
   }
 })
 
+test('get_ready only needs the signer and writable room', () => {
+  const items = getReady(sa,room)
+  expect(items).toHaveLength(1)
+  expect(check(items[0],'get_ready','sw')).toEqual([String(sa),String(room)])
+  expect(items[0].data).toEqual(Buffer.of(1,199,37,96,77,105,46,215))
+})
+
+test.each([false,true])('finish includes the fee vault and sets crank writable only when live (%s)', live => {
+  const keys = check(finish(sb,room,live)[0],'finish',live?'Swwwwwrrww':'Swwwrwrrww')
+  expect(keys).toEqual([
+    String(sb),String(room),String(choiceAddress(room,0)),String(choiceAddress(room,1)),
+    'FEQ3Evm9cTgno9HL4b57WsM41Kk8am5VnzGYTsnqYyaU',
+    'MagicVau1t999999999999999999999999999999999',
+    'Magic11111111111111111111111111111111111111',
+    'eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf',
+    'MagicContext1111111111111111111111111111111',
+    'EUJssY6kG5fb35s9Lc6jyh6joRPo2e2MhJqoKCqcTt5b',
+  ])
+})
+
 test('TEE requests include both permission PDAs and only the chosen seat for a move', () => {
   const keys = check(start(sa,room)[0],'start_match','Swwwwwrrwwr')
   expect(keys[4]).toBe('FEQ3Evm9cTgno9HL4b57WsM41Kk8am5VnzGYTsnqYyaU')
@@ -71,7 +91,6 @@ test('TEE requests include both permission PDAs and only the chosen seat for a m
 test('recovery and settlement pin destinations and use the original chain day', () => {
   expect(check(cancel(a,room).at(-1)!,'cancel_room','Swwwwr').slice(3,5)).toEqual(['EheChdpV8mhdSxeHGD1omuxatJ2nPN8WsQvdB1iw7g6v',String(choiceAddress(room,0))])
   check(expire(room)[0],'expire','w')
-  check(finish(sb,room)[0],'finish','Swwwwwrrw')
   const keys = check(settle(sa,room,a,b,created,2).at(-1)!,'settle','Swwwrrwwwwwwwwwwwwwrr')
   expect(keys.slice(6,10)).toEqual(['EheChdpV8mhdSxeHGD1omuxatJ2nPN8WsQvdB1iw7g6v','5d9EfCjpVw9xREWQjXF9786v7r8h2xVN49axhv5aXtry',
     '5D7uK9vT1PJSuZCYNY4G5A38c2Ah8xy4C1Kwet1Dgjm5','63jrCP3Bq5p49smaNcRBbQ8HvpXHevHewd2w1gFfcogC'])

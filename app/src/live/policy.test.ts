@@ -26,21 +26,25 @@ test('bounds both sides of an invitation and rounds only the fee down',()=>{
   expect(winnings([100n,101n],1)).toContain('0.000098 dPENGU')
   expect(winnings([100n,101n],4)).toMatch(/refund/i)
 })
+test.each([0,1,2,3])('starts only with both ready before the 120-second cutoff (mask %i)',ready=>{
+  const room={phase:12,ready,createdAt:10,game:{lastTime:20},settled:false}
+  expect(action(room,129,true,false,0)).toBe(ready===3?'start':null)
+  expect(action(room,130,true,false,0)).toBe('finish')
+  expect(action(room,131,true,false,0)).toBe('finish')
+  expect(action(room,130,false,true,0)).toBe(null)
+})
 test('uses chain time and waits for both choices before settlement',()=>{
-  const next=(phase:number,now:number,tee=false,ready=true,delay=0)=>action({phase,createdAt:10,game:{lastTime:20},settled:false},now,tee,ready,delay)
+  const next=(phase:number,now:number,tee=false,ready=true,delay=0)=>action({phase,ready:0,createdAt:10,game:{lastTime:20},settled:false},now,tee,ready,delay)
   expect(next(10,20)).toBe(null)
   expect(next(11,129)).toBe('delegate')
   expect(next(11,130)).toBe('expire')
-  expect(next(12,129,true)).toBe('start')
-  expect(next(12,130,true)).toBe(null)
-  expect(next(12,190,true)).toBe('finish')
   expect(next(1,35,true)).toBe(null)
   expect(next(4,36,true)).toBe('finish')
   expect(next(3,40,true,true,9999)).toBe(null)
   expect(next(3,40,true,true,10000)).toBe('finish')
   expect(next(3,40,false,false)).toBe(null)
   expect(next(3,40)).toBe('settle')
-  expect(action({phase:3,settled:true,createdAt:10,game:{lastTime:20}},50,false,true,0)).toBe('sweep')
+  expect(action({phase:3,ready:0,settled:true,createdAt:10,game:{lastTime:20}},50,false,true,0)).toBe('sweep')
 })
 
 test('a PENGU host receives the BONK prize in the correct units',()=>{

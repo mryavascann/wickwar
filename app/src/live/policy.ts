@@ -50,16 +50,18 @@ export function winnings(stakes:Stakes,result:number,hostCoin:0|1=0){
 }
 
 export const READY_SECONDS=120
-type State={phase:number,createdAt:number,settled:boolean,game:{lastTime:number}}
+type State={phase:number,ready:number,createdAt:number,settled:boolean,game:{lastTime:number}}
 export function action(r:State,now:number,tee:boolean,ready:boolean,doneMs:number){
   if (!tee){
     if (r.settled) return 'sweep'
     if (r.phase===11) return now>=r.createdAt+120?'expire':'delegate'
     if (r.phase===3 && ready) return 'settle'
   } else {
-    if (r.phase===12 && now<r.createdAt+READY_SECONDS) return 'start'
-    if ((r.phase===12 && now>=r.createdAt+180) ||
-        ([1,2,4].includes(r.phase) && now>r.game.lastTime+15) ||
+    if (r.phase===12){
+      if (now>=r.createdAt+READY_SECONDS) return 'finish'
+      return r.ready===3?'start':null
+    }
+    if (([1,2,4].includes(r.phase) && now>r.game.lastTime+15) ||
         (r.phase===3 && doneMs>=10000)) return 'finish'
   }
   return null

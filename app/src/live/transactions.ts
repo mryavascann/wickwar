@@ -15,6 +15,7 @@ export const FEEDS = [
 const MAGIC = new PublicKey('Magic11111111111111111111111111111111111111')
 const CONTEXT = new PublicKey('MagicContext1111111111111111111111111111111')
 const VAULT = new PublicKey('MagicVau1t999999999999999999999999999999999')
+const FEE_VAULT = new PublicKey('EUJssY6kG5fb35s9Lc6jyh6joRPo2e2MhJqoKCqcTt5b')
 const HYDRA = new PublicKey('eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf')
 const ACL = new PublicKey('ACLseoPoyC3cBqoUtkbjZ4aDrkurZW86v19pXz2XQnp1')
 const ASSOCIATED = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
@@ -54,6 +55,7 @@ const discriminators = {
   create_room: [130,166,32,2,247,120,178,53],
   join_room: [95,232,188,81,124,130,78,139],
   delegate_match: [30,116,9,69,147,61,133,238],
+  get_ready: [1,199,37,96,77,105,46,215],
   start_match: [100,246,223,181,176,101,255,19],
   choose: [212,121,167,99,231,205,250,76],
   cancel_room: [91,107,215,178,200,224,241,237],
@@ -139,16 +141,21 @@ export function delegate(payer: PublicKey, room: PublicKey) {
   return [budget(),delegateInstruction(payer,room)]
 }
 
-function hydraAccounts(payer: PublicKey, room: PublicKey) {
+export function getReady(player: PublicKey, room: PublicKey) {
+  return [instruction('get_ready',[signer(player,false),write(room)])]
+}
+
+function hydraAccounts(payer: PublicKey, room: PublicKey, crankWritable: boolean) {
+  const crank = pda(HYDRA,'crank',room,new Uint8Array(32))
   return [
     signer(payer),write(room),write(choiceAddress(room,0)),write(choiceAddress(room,1)),
-    write(pda(HYDRA,'crank',room,new Uint8Array(32))),write(VAULT),read(MAGIC),read(HYDRA),
+    crankWritable ? write(crank) : read(crank),write(VAULT),read(MAGIC),read(HYDRA),
   ]
 }
 
 export function start(payer: PublicKey, room: PublicKey) {
   return [instruction('start_match',[
-    ...hydraAccounts(payer,room),
+    ...hydraAccounts(payer,room,true),
     write(pda(ACL,'permission:',choiceAddress(room,0))),
     write(pda(ACL,'permission:',choiceAddress(room,1))),read(ACL),
   ])]
@@ -161,8 +168,8 @@ export function choose(session: PublicKey, room: PublicKey, side: Seat, line: nu
   ],Uint8Array.of(line))]
 }
 
-export function finish(payer: PublicKey, room: PublicKey) {
-  return [instruction('finish',[...hydraAccounts(payer,room),write(CONTEXT)])]
+export function finish(payer: PublicKey, room: PublicKey, crankLive: boolean) {
+  return [instruction('finish',[...hydraAccounts(payer,room,crankLive),write(CONTEXT),write(FEE_VAULT)])]
 }
 
 export function expire(room: PublicKey) {

@@ -48,7 +48,7 @@ test('creator uses session for explicit readiness, private choice, settlement an
   await duel.tick()
   await duel.ready()
   expect(net.send).toHaveBeenCalledOnce()
-  expect(net.send).toHaveBeenCalledWith(tee,session,ix.start(session.publicKey,addr),true,expect.any(Function))
+  expect(net.send).toHaveBeenCalledWith(tee,session,ix.getReady(session.publicKey,addr),true,expect.any(Function))
   bytes[224]=1
   bytes.writeBigInt64LE(103n,269)
   bytes.writeBigInt64LE(100n,285)
@@ -81,7 +81,7 @@ test('guest can ready first, and a fresh client respects its on-chain bit',async
   await d.tick()
   expect(net.send).not.toHaveBeenCalled()
   await d.ready()
-  expect(net.send).toHaveBeenCalledWith(tee,session,ix.start(session.publicKey,addr),true,expect.any(Function))
+  expect(net.send).toHaveBeenCalledWith(tee,session,ix.getReady(session.publicKey,addr),true,expect.any(Function))
   bytes[1109]=2
   const reload=new Duel(guest,Keypair.generate(),l1,tee,addr)
   await reload.tick()
@@ -117,9 +117,71 @@ test('ready rechecks the deadline and leaves the refund path intact',async()=>{
   clock.writeBigInt64LE(220n,32)
   await duel.ready()
   expect(net.send).not.toHaveBeenCalled()
-  clock.writeBigInt64LE(280n,32)
   await duel.tick()
-  expect(net.send).toHaveBeenCalledWith(tee,session,ix.finish(session.publicKey,addr),true,expect.any(Function))
+  expect(net.send).toHaveBeenCalledWith(tee,session,ix.finish(session.publicKey,addr,false),true,expect.any(Function))
+})
+
+test('ready reads the rival bit again before signing',async()=>{
+  vi.clearAllMocks()
+  const {duel,bytes,delegate,tee,session,addr}=setup()
+  bytes[224]=12
+  delegate()
+  await duel.tick()
+  bytes[1109]=2
+  await duel.ready()
+  expect(net.send).toHaveBeenCalledWith(tee,session,ix.start(session.publicKey,addr),true,expect.any(Function))
+})
+
+test('only two ready bits trigger automatic start, with a 1.5s guest fallback',async()=>{
+  vi.clearAllMocks()
+  const {duel,bytes,delegate,tee,session,addr,wallet,l1}=setup()
+  const key=Keypair.generate(), guest=new Duel({...wallet,publicKey:ix.PROGRAM},key,l1,tee,addr)
+  bytes.set(ix.PROGRAM.toBytes(),40)
+  bytes.set(key.publicKey.toBytes(),104)
+  bytes[224]=12
+  delegate()
+  const time=vi.spyOn(Date,'now').mockReturnValue(100000)
+  try{
+    for(const bits of [0,1,2]){
+      bytes[1109]=bits
+      await duel.tick()
+      await guest.tick()
+    }
+    expect(net.send).not.toHaveBeenCalled()
+    bytes[1109]=3
+    await duel.tick()
+    await guest.tick()
+    time.mockReturnValue(101499)
+    await guest.tick()
+    expect(net.send).toHaveBeenCalledOnce()
+    expect(net.send).toHaveBeenCalledWith(tee,session,ix.start(session.publicKey,addr),true,expect.any(Function))
+    time.mockReturnValue(101500)
+    await guest.tick()
+    expect(net.send).toHaveBeenLastCalledWith(tee,key,ix.start(key.publicKey,addr),true,expect.any(Function))
+  }finally{time.mockRestore()}
+})
+
+test('wallet readiness retries transient failures at most three times and permits a new click',async()=>{
+  vi.clearAllMocks()
+  const {bytes,delegate,tee,addr,wallet,l1}=setup()
+  const reload=new Duel(wallet,Keypair.generate(),l1,tee,addr)
+  bytes[224]=12
+  delegate()
+  await reload.tick()
+  vi.useFakeTimers()
+  try{
+    for(let i=0;i<3;i++) vi.mocked(net.send).mockRejectedValueOnce(Error('Failed to fetch'))
+    const failed=expect(reload.ready()).rejects.toThrow('Failed to fetch')
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(net.send).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    await failed
+    expect(net.send).toHaveBeenCalledTimes(3)
+    expect(reload.isReady).toBe(false)
+    await reload.ready()
+    expect(net.send).toHaveBeenLastCalledWith(tee,wallet,ix.getReady(wallet.publicKey,addr),true,expect.any(Function))
+    expect(reload.isReady).toBe(true)
+  }finally{vi.useRealTimers()}
 })
 test('visitor cannot join a substituted mint or oversized invitation',async()=>{
   vi.clearAllMocks()
@@ -152,9 +214,10 @@ test('a stalled candle is finished by the session without another wallet signatu
   vi.clearAllMocks()
   const {duel,bytes,delegate,tee,session,addr}=setup()
   bytes[224]=2
+  bytes.set(ix.PROGRAM.toBytes(),225)
   delegate()
   await duel.tick()
-  expect(net.send).toHaveBeenCalledWith(tee,session,ix.finish(session.publicKey,addr),true,expect.any(Function))
+  expect(net.send).toHaveBeenCalledWith(tee,session,ix.finish(session.publicKey,addr,true),true,expect.any(Function))
 })
 
 test('reserve covers the first settlement, four missing ATAs and a rent-exempt session',()=>{
