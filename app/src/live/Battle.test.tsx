@@ -96,7 +96,7 @@ test('a refused choice allows retry and the final clip uses the winner even for 
   room.game.hits[0] = [true,false]
   room.game.winners[0] = 1
   update()
-  expect(document.querySelector<HTMLElement>('.scene')?.dataset.move).toBe('moon-bonk')
+  expect(document.querySelector<HTMLElement>('.scene')?.dataset.move).toBe('bonk-counter-3')
   expect(document.querySelector('tbody')?.textContent).toContain('-1 Miss')
 })
 

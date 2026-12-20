@@ -37,11 +37,11 @@ test('a delayed reveal survives the candle transition and polling until its last
     room.phase=2
     await render()
     await tick(4000)
-    expect(stage.draw).toHaveBeenLastCalledWith(expect.objectContaining({move:'belly-slide'}),186,false,false)
+    expect(stage.draw).toHaveBeenLastCalledWith(expect.objectContaining({move:'pengu-counter--1'}),186,false,false)
     expect(document.querySelector('.reveal .live-chart')).toBeTruthy()
     await render()
     await tick(5100)
-    expect(stage.draw).toHaveBeenLastCalledWith(expect.objectContaining({move:'belly-slide'}),251,false,false)
+    expect(stage.draw).toHaveBeenLastCalledWith(expect.objectContaining({move:'pengu-counter--1'}),251,false,false)
     await tick(5200)
     expect(stage.draw).toHaveBeenLastCalledWith(expect.anything(),0,false,true)
     expect(stage.preload).toHaveBeenCalledTimes(1)

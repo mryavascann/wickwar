@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { clips, depthAt, perspH, sample, scale, w2s, type Camera } from './timeline'
+import { clips, depthAt, perspH, sample, scale, sheetsFor, w2s, type Camera } from './timeline'
 
 const moon = clips['moon-bonk']
 const frame = (n: number) => sample(moon, n, false, false)
@@ -63,12 +63,14 @@ it('keeps different drawing heights grounded at the same projected feet', () => 
   }
 })
 
-it('references every drawing of each compiled attack sheet exactly once and in order', () => {
+it('covers all attack and reaction sheets and plays each attack in atlas order', () => {
   const atlas = JSON.parse(readFileSync('public/art/index.json', 'utf8'))
-  const moves = Object.keys(atlas).filter(key => /^(bonk|pengu)\//.test(key) && !/\/(react-front|react-back|strike-front|cutin-hit)$/.test(key))
-  expect(Object.values(clips).map(c => c.attacker + '/' + c.move).sort()).toEqual(moves.sort())
+  const moves = Object.keys(atlas).filter(key => /^(bonk|pengu)\//.test(key) && !key.endsWith('/cutin-hit'))
+  expect(new Set(Object.values(clips).flatMap(sheetsFor))).toEqual(new Set(moves))
   for (const c of Object.values(clips)) {
-    const sheet = atlas[c.attacker + '/' + c.move]
+    const [attack, reaction] = sheetsFor(c)
+    const sheet = atlas[attack]
+    expect(atlas[reaction].frames).toHaveLength(12)
     expect(sheet.frames).toHaveLength(12)
     expect(c.drawings.map(d => d.idx)).toEqual(Object.keys(sheet.frames).map(Number))
     expect(c.drawings.reduce((total, d) => total + d.hold, 0)).toBe(c.end)
@@ -77,21 +79,45 @@ it('references every drawing of each compiled attack sheet exactly once and in o
 
 it('covers both sets of seven lines and every drawing in hit and miss clips', () => {
   const all = Object.values(clips)
-  expect(all).toHaveLength(14)
-  for (const attacker of ['bonk', 'pengu']) {
-    expect(all.filter(c => c.attacker === attacker).map(c => c.line).sort((a,b) => a-b))
+  for (const counter of [false, true]) for (const attacker of ['bonk', 'pengu']) {
+    expect(all.filter(c => c.attacker === attacker && c.counter === counter).map(c => c.line).sort((a,b) => a-b))
       .toEqual([-3, -2, -1, 0, 1, 2, 3])
   }
   for (const clip of all) {
     expect(clip.attacker).not.toBe(clip.defender)
     expect(clip.effect).toBe(clip.attacker === 'bonk' ? 'fire' : 'ice')
-    expect(sample(clip, 84, false, false).a.pos[1] < 700).toBe(clip.line > 0)
+    if (!clip.counter) expect(sample(clip, 84).a.pos[1] < 700).toBe(clip.line > 0)
     const run = (miss: boolean) => Array.from({ length: clip.end }, (_, f) => sample(clip, f, miss, false))
     const hits = run(false), misses = run(true)
+    expect([...hits, ...misses].every(s => Number.isInteger(s.b.idx) && s.b.idx >= 0 && s.b.idx < 12)).toBe(true)
     expect(new Set(hits.map(s => s.a.idx))).toEqual(new Set(Array.from({ length: 12 }, (_, i) => i)))
     expect(misses.map(s => s.a)).toEqual(hits.map(s => s.a))
     expect(misses.every(s => !s.broken && s.kind === 'world' && s.wf < 0)).toBe(true)
     expect(misses.map(s => s.b.idx)).toEqual(expect.arrayContaining([8, 9]))
+  }
+})
+
+it('keeps the player in front through the counter, throw and recovery', () => {
+  const counters = Object.values(clips).filter(c => c.counter)
+  expect(counters).toHaveLength(14)
+  for (const c of counters) {
+    expect(sheetsFor(c)).toEqual([c.attacker + '/strike-front', c.defender + '/react-back'])
+    const start = sample(c, 0), hit = sample(c, 96), flight = sample(c, 136)
+    expect(start.b.height).toBeGreaterThan(start.a.height)
+    expect(hit.a.height).toBeGreaterThan(start.a.height)
+    expect(hit.a.pos[1]).toBeGreaterThan(start.a.pos[1])
+    expect(hit.cam.Z).toBeGreaterThan(start.cam.Z)
+    expect([96,97,99,100,118].map(f => sample(c,f).kind)).toEqual(['flash','mono','red','close','world'])
+    expect([123,124,148,210].map(f => sample(c,f).b.idx)).toEqual([3,6,7,5])
+    expect(flight.b.lift).toBeGreaterThan(0)
+    expect(flight.b.height).toBeGreaterThan(hit.b.height)
+    expect(sample(c,148).b.ground[1]).toBeGreaterThan(hit.b.ground[1])
+    expect(c.end).toBe(252)
+    if (c.line) {
+      const weaker = counters.find(w => w.attacker === c.attacker && w.line === c.line - Math.sign(c.line))!
+      expect(hit.cam.Z).toBeGreaterThan(sample(weaker,96).cam.Z)
+      expect(c.reaction.thrown[1]).toBeGreaterThan(weaker.reaction.thrown[1])
+    }
   }
 })
 

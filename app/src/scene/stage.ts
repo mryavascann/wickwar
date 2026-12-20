@@ -1,5 +1,5 @@
 ﻿import {Application, Assets, BlurFilter, Container, Rectangle, RenderTexture, Sprite, Texture} from 'pixi.js'
-import {clips,depthAt,ease,easeOut,sample,scale,w2s,type Clip,type Point,type Pose} from './timeline'
+import {clips,depthAt,ease,easeOut,sample,scale,sheetsFor,w2s,type Clip,type Point,type Pose} from './timeline'
 import {effects,motion,noise} from './effects'
 import {highlights,plate,post,quad} from './shaders'
 
@@ -55,7 +55,7 @@ export async function createStage(host:HTMLDivElement){
   const pool:Sprite[]=[]
   let used=0,dead=false
   function keys(c:Clip){
-    return [c.attacker+'/'+c.move,c.defender+'/react-front',c.defender+'/cutin-hit',
+    return [...sheetsFor(c),c.defender+'/cutin-hit',
       'vfx/'+c.effect,'vfx/fire','vfx/smoke','vfx/debris','vfx/speed-lines']
   }
   // Fill the shared Pixi cache without drawing warm-up frames over the current clip.
@@ -145,8 +145,9 @@ export async function createStage(host:HTMLDivElement){
         place(debris[5],p,pos,96/debris[5].w,-38*Math.PI/180*fall/.53)
         if(dt>=.53 && dt<.75) burst('fire',Math.min(3,Math.floor((dt-.53)*30)),p,pos,.45,1.2)
       }
-      actor(c.defender+'/react-front',b,b.idx===c.reaction.down?1.25:.85)
-      const key=c.attacker+'/'+c.move
+      const [key,reaction]=sheetsFor(c)
+      const drawDefender=()=>actor(reaction,b,b.idx===c.reaction.down?1.25:.85)
+      if(!c.counter) drawDefender()
       if(!idle && c.airborne && f>=c.dive && f<c.impact){
         for(let back=3;back>0;back--){
           const prev=sample(c,f-back,miss).a
@@ -156,18 +157,20 @@ export async function createStage(host:HTMLDivElement){
         }
       }
       actor(key,a,!idle && (f>=c.impact || !c.airborne)?.75:0)
+      if(c.counter) drawDefender()
       if(wf>=0){
         const j=1+Math.floor(wf/2),dust=Math.floor((wf-4)/3)
-        if(j<12) burst(c.effect,j,.8,c.focus,1.6,1.25*Math.min(1,(12-j)/3))
-        if(dust>=0 && dust<12) burst('smoke',dust,.8,[805,735],1.75,.8)
+        const size=c.counter?1.15+.2*Math.abs(c.line):1.6
+        if(j<12) burst(c.effect,j,.8,c.focus,size,1.25*Math.min(1,(12-j)/3))
+        if(dust>=0 && dust<12) burst('smoke',dust,.8,[c.focus[0]+5,c.focus[1]+95],1.75,.8)
         for(let i=0;i<34;i++){
           const glass=i>=20,n=wf-(glass?c.events.glass:0)
           if(n<0) continue
           const r=(k:number)=>noise(i*23+k)
           const side=r(1)<.5?1:-1
           const d=debris[glass?r(2)<.5?6:7:[0,1,2,3,10,11,8,9][Math.floor(r(2)*8)]]
-          const x=glass?(side>0?30:1270)+160*r(3):786+28*r(3)
-          const y=glass?380+180*r(4):686+28*r(4)
+          const x=glass?(side>0?30:1270)+160*r(3):c.focus[0]-14+28*r(3)
+          const y=glass?380+180*r(4):c.focus[1]+46+28*r(4)
           const dx=glass?side*(20+140*r(5)):1440*r(5)-720
           const dy=glass?-200*r(6):-1250+830*r(6)
           const size=glass?16+18*r(7):26+40*r(7)

@@ -12,6 +12,7 @@ type Reaction = {
   hit: number, flying: number, down: number, hurt: number, dodge: Point, sidestep: Point
 }
 export type Clip = {
+  counter: boolean,
   move: string, line: number, attacker: Fighter, defender: Fighter, effect: 'fire' | 'ice',
   impact: number, close: number, world: number, end: number, dive: number, launch: number,
   focus: Point, land: Point, airborne: boolean, drawings: { idx: number, hold: number }[],
@@ -55,6 +56,7 @@ export function w2s(cam: Camera, p: number, [x, y]: Point): Point {
 const drawings = (holds: number[]) => holds.map((hold, idx) => ({ idx, hold }))
 const land: Point = [680, 775]
 const moon: Clip = {
+  counter: false,
   move: 'moon-bonk', attacker: 'bonk', defender: 'pengu', effect: 'fire', line: 3, airborne: true,
   launch: 48, dive: 84, impact: 96, close: 100, world: 118, end: 252, focus: [800, 640], land,
   drawings: drawings([24, 24, 6, 8, 8, 8, 6, 12, 34, 16, 32, 74]),
@@ -98,13 +100,51 @@ function template(attacker: Fighter, move: string, line: number): Clip {
   }
 }
 
+function counterClip(base: Clip): Clip {
+  const power = Math.abs(base.line) / 3
+  const leap = base.attacker === 'bonk'
+  const land: Point = [748, 780]
+  const rest: Point = [495 - 55 * power, 875 + 50 * power]
+  const push = 1.48 + .24 * power
+  const aim: Point = leap ? [710, 485] : [710, 545]
+  return {
+    ...base, counter: true, move: base.attacker + '-counter-' + base.line,
+    airborne: leap, launch: leap ? 48 : 36, land, focus: [625, 690],
+    drawings: leap ? moon.drawings : base.drawings,
+    path: {
+      start: { pos: [825, 705], height: perspH(705), p: depthAt([825, 705]) },
+      control: leap ? [835, 380] : [810, 730],
+      apex: { pos: leap ? [780, 525] : [770, 755], height: leap ? 305 : perspH(755), p: .92 },
+      finish: { pos: land, height: perspH(780), p: .92 },
+    },
+    camera: [
+      { start: 0, end: 48, from: [700, 480], to: [715, 515], z: [1.3, 1.38], curve: ease },
+      { start: 48, end: 84, from: [715, 515], to: aim, z: [1.38, 1.2], curve: ease },
+      { start: 84, end: 96, from: aim, to: [655, 635], z: [1.2, push], curve: easeIn },
+      { start: 118, end: 136, from: [655, 535], to: [595, 505], z: [1.34, 1.18], curve: ease },
+      { start: 136, end: 148, from: [595, 505], to: [580, 635], z: [1.18, 1.2], curve: easeIn },
+      { start: 148, end: 218, from: [580, 635], to: [600, 615], z: [1.2, 1.23], curve: ease },
+    ],
+    reaction: { ...base.reaction, origin: [540, 830], thrown: rest, rest,
+      lift: 75 + 55 * power, sidestep: [380, 830] },
+  }
+}
+
+export function sheetsFor(c: Clip): [string, string] {
+  return [c.attacker + '/' + (c.counter ? 'strike-front' : c.move),
+    c.defender + (c.counter ? '/react-back' : '/react-front')]
+}
+
 const moves = {
   bonk: ['moon-bonk', 'burn-arc', 'pup-leap', 'bonk-tap', 'tail-sweep', 'dig-strike', 'dog-pile'],
   pengu: ['iceberg-drop', 'aurora-spin', 'icicle-hop', 'flipper-slap', 'belly-slide', 'frost-spikes', 'huddle-avalanche'],
 }
 export const clips: Record<string, Clip> = Object.fromEntries(
-  (['bonk', 'pengu'] as const).flatMap(who => moves[who].map((move, i) =>
-    [move, move === moon.move ? moon : template(who, move, 3 - i)])),
+  (['bonk', 'pengu'] as const).flatMap(who => moves[who].flatMap((move, i) => {
+    const base = move === moon.move ? moon : template(who, move, 3 - i)
+    const counter = counterClip(base)
+    return [[move, base], [counter.move, counter]]
+  })),
 )
 
 function attack(c: Clip, f: number): Pose {
@@ -148,7 +188,8 @@ function defend(c: Clip, f: number, miss: boolean): Pose {
 
 function camera(c: Clip, f: number, miss: boolean): Camera {
   const last = c.camera[c.camera.length - 1]
-  const shot = c.camera.find(s => f < s.end) ?? last
+  // Hold the counter's tight impact framing until the wider return from the cut-in.
+  const shot = c.camera.find(s => f < s.end || (c.counter && s.end === c.impact && f < c.world)) ?? last
   const t = shot.curve((f - shot.start) / (shot.end - shot.start))
   const C = lerp(shot.from, shot.to, t), Z = mix(shot.z[0], shot.z[1], t)
   if (miss || f < c.impact) return { C, Z, th: 0, sh: [0, 0] }

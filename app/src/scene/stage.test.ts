@@ -3,7 +3,7 @@ import {it,expect,vi} from 'vitest'
 import {readFileSync} from 'node:fs'
 import {clips} from './timeline'
 
-it('assembles all 14 hits and misses with the generated atlas and real Pixi sprites',async()=>{
+it('assembles hits, misses and counters with the generated atlas and real Pixi sprites',async()=>{
   const index=JSON.parse(readFileSync('public/art/index.json','utf8'))
   vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(null)
   try{
@@ -27,13 +27,14 @@ it('assembles all 14 hits and misses with the generated atlas and real Pixi spri
     expect(render).not.toHaveBeenCalled()
     const urls=vi.mocked(pixi.Assets.load).mock.calls.map(([url])=>url)
     expect(new Set(urls).size).toBe(urls.length)
-    for(const c of Object.values(clips)) expect(urls).toContain('/art/'+c.attacker+'/'+c.move+'.webp')
+    for(const key of Object.keys(index).filter(k=>/^(bonk|pengu)\//.test(k)))
+      expect(urls).toContain('/art/'+key+'.webp')
     for(const clip of Object.values(clips)){
       await stage.load(clip)
       stage.draw(clip,105,false,true)
       for(const miss of [false,true]) for(let f=0;f<clip.end;f++) stage.draw(clip,f,miss,false)
     }
-    expect(render).toHaveBeenCalledTimes(14*(252*2+1+9)*3) // 9 warm-up draws per load
+    expect(render).toHaveBeenCalledTimes(28*(252*2+1+9)*3) // 9 warm-up draws per load
     stage.destroy()
   }finally{vi.restoreAllMocks()}
 },20000)
