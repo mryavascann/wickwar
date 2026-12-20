@@ -191,6 +191,7 @@ const instructions = Object.fromEntries(Object.entries({
   join_room: "b room mintB sourceB vaultB choiceB tokenProgram systemProgram",
   cancel_room: "a room vaultA sourceA choiceA tokenProgram",
   delegate_match: "payer room choiceA choiceB bufferRoom delegationRecordRoom delegationMetadataRoom bufferChoiceA delegationRecordChoiceA delegationMetadataChoiceA bufferChoiceB delegationRecordChoiceB delegationMetadataChoiceB ownerProgram delegationProgram systemProgram",
+  get_ready: "signer room",
   start_match: "payer room choiceA choiceB crank vault magicProgram hydraProgram permissionA permissionB permissionProgram",
   choose: "signer room choice",
   tick: "room choiceA choiceB instructionsSysvar feedA feedB crank vault magicProgram hydraProgram magicContext magicFeeVault",
@@ -223,7 +224,7 @@ export async function validatePlan(plan, idl) {
   };
   plan.transactionBytes = {};
   for (const name of Object.keys(instructions)) {
-    const tee = ["start_match", "choose", "finish"].includes(name);
+    const tee = ["get_ready", "start_match", "choose", "finish"].includes(name);
     const feePayer = tee || name === "cancel_room" || name === "claim" ? acc.a : acc.payer;
     const instruction = await ix(name, args[name], {
       payer: feePayer, signer: acc.sessionA, choice: acc.choiceA,
@@ -354,6 +355,10 @@ async function match(report, program, ix, keys, l1, tee, finish) {
   };
   report.stage = "TEE delegation";
   await waitFor(async () => (await read())?.phase === 12, 45_000, "delegation");
+  // B presses Ready with its session key; A's start_match fills the second bit and starts.
+  report.stage = "get_ready";
+  await send(report, "TEE", tee[1], "get_ready B", b,
+    [await ix("get_ready", [], { signer: acc.sessionB })], sessionB);
   report.stage = "start_match";
   await send(report, "TEE", tee[0], "start_match", a, [await ix("start_match", [], { payer: acc.a })]);
 
@@ -385,6 +390,9 @@ async function match(report, program, ix, keys, l1, tee, finish) {
       return false;
     }
     if (room.phase !== 1 || room.game.round !== next || next >= 4) return false;
+    // Each round opens with a short intro; the engine refuses picks before its start slot and time.
+    if (BigInt(await tee[0].getSlot("confirmed")) < BigInt(String(room.game.startSlot)) ||
+      Date.now() / 1000 < Number(String(room.game.startTime)) + 0.5) return false;
     const turns = await Promise.allSettled([sessionA, sessionB].map(async (session, i) => {
       const choice = i ? acc.choiceB : acc.choiceA;
       const choose = await ix("choose", [STRATEGIES[i][next]], { signer: key(session), choice });
@@ -563,6 +571,8 @@ async function run(keys, plan, program, l1) {
     report.stage = "done";
   } catch (error) {
     report.error = errorLabel(error);
+    // Keep the RPC text too: TEE rejections often carry no program logs.
+    report.errorDetail = String(error?.message ?? error).slice(0, 400);
     report.recovery = [];
     if (opened) {
       try { report.recovery.push(await recover()); }
@@ -593,7 +603,7 @@ export async function main(args) {
   const plan = {
     instructions, accounts: addresses(keys), stake: STAKE, lamportsPerPlayer: FUND, claim: Boolean(values.claim),
     flow: ["fund", "dBONK (5)", "dPENGU (6)", "create_room", "join_room", "delegate_match",
-      "TEE start_match", "TEE privacy probe", "TEE choose x2 per round", "Hydra tick", "undelegate", "settle"],
+      "TEE get_ready B", "TEE start_match", "TEE privacy probe", "TEE choose x2 per round", "Hydra tick", "undelegate", "settle"],
     recovery: ["cancel_room", "expire or TEE finish", "settle"],
   };
   if (plan.claim) plan.flow.push("wait for period end + 60 seconds", "claim");
