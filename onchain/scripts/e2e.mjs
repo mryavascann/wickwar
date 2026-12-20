@@ -450,6 +450,44 @@ export function canFinish(state, now, doneForMs) {
   return [1, 2, 4].includes(state.phase) && Number(now) > Number(state.game.lastTime) + 15;
 }
 
+// Y-2: can the rival learn a pending choice from transaction history, or load
+// the private account into a transaction of their own? Only booleans and
+// trimmed error texts are stored, never account data.
+export async function leakProbe(report, program, ix, acc, tee, keys) {
+  const [, b, , , , sessionB] = keys;
+  const obs = { choiceVisible: null, readOnlyAccepted: null };
+  const details = {};
+  const sigA = report.signatures.find(s => s.label === "choose A #1")?.signature;
+  try {
+    const listed = await tee[1].getSignaturesForAddress(acc.room, { limit: 50 });
+    details.rivalListsChooseA = Boolean(sigA && listed.some(x => x.signature === sigA));
+  } catch (e) { details.listError = String(e?.message ?? e).slice(0, 160); }
+  try {
+    const tx = sigA && await tee[1].getTransaction(sigA, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
+    if (!sigA) details.choiceNote = "no choose A signature";
+    else if (!tx) obs.choiceVisible = false;
+    else {
+      const msg = tx.transaction.message;
+      const keysList = msg.staticAccountKeys ?? msg.accountKeys;
+      const line = STRATEGIES[0][0] & 0xff;
+      obs.choiceVisible = msg.compiledInstructions.some(i =>
+        keysList[i.programIdIndex].equals(program.programId) && i.data.length >= 9 && i.data[8] === line);
+      details.rivalSeesTransaction = true;
+    }
+  } catch (e) { obs.choiceVisible = false; details.choiceError = String(e?.message ?? e).slice(0, 160); }
+  try {
+    const probeIx = await ix("get_ready", [], { signer: acc.sessionB });
+    probeIx.keys.push({ pubkey: acc.choiceA, isSigner: false, isWritable: false });
+    const tx = new Transaction({ feePayer: key(b), ...(await tee[1].getLatestBlockhash()) }).add(probeIx);
+    tx.sign(b, sessionB);
+    const sim = await tee[1].simulateTransaction(tx);
+    const logs = sim.value.logs ?? [];
+    obs.readOnlyAccepted = logs.some(l => l.includes(`Program ${program.programId} invoke`));
+    details.readOnlyError = sim.value.err ? JSON.stringify(sim.value.err).slice(0, 160) : null;
+  } catch (e) { obs.readOnlyAccepted = false; details.readOnlyError = String(e?.message ?? e).slice(0, 160); }
+  return { ...privacySummary(obs), ...details };
+}
+
 async function match(report, program, ix, keys, l1, tee, finish) {
   const acc = report.accounts;
   const [a, b, , , sessionA, sessionB] = keys;
@@ -509,6 +547,8 @@ async function match(report, program, ix, keys, l1, tee, finish) {
     }));
     for (const result of turns) if (result.status === "rejected") throw result.reason;
     report.roundsSubmitted = ++next;
+    if (next === 1 && report.additionalPrivacy?.status === "not-run")
+      report.additionalPrivacy = await leakProbe(report, program, ix, acc, tee, keys);
     return false;
   }, 160_000, "Hydra completion and return to L1");
 }

@@ -389,3 +389,38 @@ test("missing and negative pair arguments raise run errors", async () => {
   for (const args of [["--pair"], ["--pair", "-1,2"]])
     await assert.rejects(main(["--kuru", ...args]), e => e.constructor.name === "RunError");
 });
+
+test("leak probe reports a visible choose transaction and an accepted read-only load", async () => {
+  const { leakProbe } = await import("./e2e.mjs");
+  const programId = Keypair.generate().publicKey;
+  const room = Keypair.generate().publicKey, choiceA = Keypair.generate().publicKey;
+  const b = Keypair.generate(), sessionB = Keypair.generate();
+  const blockhash = { blockhash: bs58.encode(Buffer.alloc(32, 7)), lastValidBlockHeight: 1 };
+  const ix = async () => ({ programId, keys: [{ pubkey: sessionB.publicKey, isSigner: true, isWritable: false }], data: Buffer.alloc(8) });
+  const visible = {
+    getSignaturesForAddress: async () => [{ signature: "sigA" }],
+    getTransaction: async () => ({ transaction: { message: {
+      staticAccountKeys: [programId], compiledInstructions: [{ programIdIndex: 0, data: Uint8Array.from([...Array(8).fill(0), 1]) }],
+    } } }),
+    getLatestBlockhash: async () => blockhash,
+    simulateTransaction: async () => ({ value: { err: { InstructionError: [0, { Custom: 6000 }] }, logs: [`Program ${programId} invoke [1]`] } }),
+  };
+  const report = { signatures: [{ label: "choose A #1", signature: "sigA" }] };
+  const keys = [null, b, null, null, null, sessionB];
+  const seen = await leakProbe(report, { programId }, ix, { room, choiceA, sessionB: sessionB.publicKey }, [null, visible], keys);
+  assert.equal(seen.status, "observed");
+  assert.equal(seen.choiceVisible, true);
+  assert.equal(seen.readOnlyAccepted, true);
+  assert.equal(seen.rivalListsChooseA, true);
+
+  const hidden = { ...visible,
+    getSignaturesForAddress: async () => [],
+    getTransaction: async () => null,
+    simulateTransaction: async () => { throw new Error("account access denied"); },
+  };
+  const blocked = await leakProbe(report, { programId }, ix, { room, choiceA, sessionB: sessionB.publicKey }, [null, hidden], keys);
+  assert.equal(blocked.choiceVisible, false);
+  assert.equal(blocked.readOnlyAccepted, false);
+  assert.equal(blocked.rivalListsChooseA, false);
+  assert.match(blocked.readOnlyError, /denied/);
+});
