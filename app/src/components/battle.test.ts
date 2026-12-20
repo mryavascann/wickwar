@@ -42,7 +42,7 @@ test('every live pair uses the room opponent on all seven attacks and counters',
       const round={a:counter?other:line,b:counter?line:other,hitA:!counter,hitB:counter,winner:counter?-1:1}
       const shot=battle(player.name,round,rival.name)
       const attacker=counter?rival:player
-      expect({...clips[shot.move],...shot}).toMatchObject({
+      expect({...clips[shot.move],defender:shot.defender??clips[shot.move].defender}).toMatchObject({
         attacker:attacker.character,defender:(counter?player:rival).character,line,counter,
         move:counter?attacker.character+'-counter-'+line:attacker.moves[3-line]
       })
@@ -59,4 +59,12 @@ test('POPCAT fights WIF with the selected move and reacts to WIF counters',()=>{
   expect(loss).toMatchObject({move:'wif-counter-2',defender:'popcat'})
   expect(sheetsFor({...clips[loss.move],...loss})).toEqual(['wif/strike-front','popcat/react-back'])
   expect(battle('WIF',undefined,'POPCAT')).toMatchObject({move:'hat-drop',defender:'popcat'})
+})
+
+test('MEW and BONK use distinct selection keys for their tail sweeps',()=>{
+  const round={a:-1,b:1,hitA:true,hitB:false,winner:1}
+  const mew=battle('MEW',round,'FARTCOIN')
+  expect(mew.move).toBe('mew/tail-sweep')
+  expect(sheetsFor({...clips[mew.move],defender:mew.defender??clips[mew.move].defender})).toEqual(['mew/tail-sweep','fartcoin/react-front'])
+  expect(battle('BONK',round,'MEW').move).toBe('tail-sweep')
 })

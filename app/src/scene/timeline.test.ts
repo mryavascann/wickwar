@@ -65,7 +65,8 @@ it('keeps different drawing heights grounded at the same projected feet', () => 
 
 it('covers all attack and reaction sheets and plays each attack in atlas order', () => {
   const atlas = JSON.parse(readFileSync('public/art/index.json', 'utf8'))
-  const moves = Object.keys(atlas).filter(key => /^(bonk|pengu|wif|popcat)\//.test(key) && !key.endsWith('/cutin-hit'))
+  const moves = Object.keys(atlas).filter(key =>
+    Object.hasOwn(elements,key.split('/')[0]) && !key.endsWith('/cutin-hit'))
   const pairs = Object.values(clips).flatMap(c => Object.keys(elements)
     .filter(defender => defender !== c.attacker).map(defender => ({...c, defender})))
   expect(new Set(pairs.flatMap(sheetsFor))).toEqual(new Set(moves))
@@ -81,9 +82,16 @@ it('covers all attack and reaction sheets and plays each attack in atlas order',
   }
 })
 
-const elements: Record<string, string> = {bonk:'fire', pengu:'ice', wif:'yarn', popcat:'pop'}
+const elements: Record<string, string> = {
+  bonk:'fire', pengu:'ice', wif:'yarn', popcat:'pop', fartcoin:'gas', mew:'claw',
+}
 
-it('covers four sets of seven lines and every drawing in hit and miss clips', () => {
+it('keeps both tail sweeps under distinct clip keys and uses their own sheets', () => {
+  expect(sheetsFor(clips['tail-sweep'])[0]).toBe('bonk/tail-sweep')
+  expect(sheetsFor(clips['mew/tail-sweep'])[0]).toBe('mew/tail-sweep')
+})
+
+it('covers six sets of seven lines and every drawing in hit and miss clips', () => {
   const all = Object.values(clips)
   for (const counter of [false, true]) for (const attacker of Object.keys(elements)) {
     expect(all.filter(c => c.attacker === attacker && c.counter === counter).map(c => c.line).sort((a,b) => a-b))
@@ -92,7 +100,7 @@ it('covers four sets of seven lines and every drawing in hit and miss clips', ()
   for (const clip of all) {
     expect(clip.attacker).not.toBe(clip.defender)
     expect(clip.effect).toBe(elements[clip.attacker])
-    if (clip.counter) expect(clip.airborne).toBe(['bonk','popcat'].includes(clip.attacker))
+    if (clip.counter) expect(clip.airborne).toBe(['bonk','popcat','fartcoin'].includes(clip.attacker))
     if (!clip.counter) expect(sample(clip, 84).a.pos[1] < 700).toBe(clip.line > 0)
     const run = (miss: boolean) => Array.from({ length: clip.end }, (_, f) => sample(clip, f, miss, false))
     const hits = run(false), misses = run(true)
@@ -106,7 +114,7 @@ it('covers four sets of seven lines and every drawing in hit and miss clips', ()
 
 it('keeps the player in front through the counter, throw and recovery', () => {
   const counters = Object.values(clips).filter(c => c.counter)
-  expect(counters).toHaveLength(28)
+  expect(counters).toHaveLength(42)
   for (const c of counters) {
     expect(sheetsFor(c)).toEqual([c.attacker + '/strike-front', c.defender + '/react-back'])
     const start = sample(c, 0), hit = sample(c, 96), flight = sample(c, 136)

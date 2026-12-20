@@ -372,7 +372,7 @@ test.each(['setup','pool'])('mainnet %s warns before connection and preserves ne
     const {default:Live}=await import('./Live')
     const {connectWallet}=await import('./network')
     await act(async()=>root.render(<Live/>))
-    expect(document.querySelector('header')?.textContent).toBe('Solana mainnet · Real BONK, PENGU, WIF, and POPCAT')
+    expect(document.querySelector('header')?.textContent).toBe('Solana mainnet · Real BONK, PENGU, WIF, POPCAT, FARTCOIN, and MEW')
     expect(document.body.textContent?.split('Real tokens. About $1 per side.')).toHaveLength(2)
     expect(document.body.textContent).not.toMatch(/devnet|test mints|test tokens/i)
     expect(document.querySelector('nav a')?.getAttribute('href')).toBe(page==='pool'?'?live&net=mainnet':'?live&net=mainnet&pool')

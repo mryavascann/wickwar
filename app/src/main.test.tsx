@@ -4,23 +4,32 @@ import { expect, test, vi } from 'vitest'
 
 const scene = vi.hoisted(()=>({ready:undefined as undefined | (()=>void)}))
 vi.mock('./scene/Scene',()=>({
-  Scene:({move,miss,idle,loop,debug,onReady}:{
-    move:string,miss:boolean,idle:boolean,loop?:boolean,debug?:boolean,onReady?:()=>void
+  Scene:({move,defender,miss,idle,loop,debug,onReady}:{
+    move:string,defender?:string,miss:boolean,idle:boolean,loop?:boolean,debug?:boolean,onReady?:()=>void
   })=>{
     scene.ready = onReady
-    return <div className="scene" data-move={move} data-idle={idle} data-debug={debug} data-miss={miss} data-loop={loop}/>
+    return <div className="scene" data-move={move} data-defender={defender} data-idle={idle} data-debug={debug} data-miss={miss} data-loop={loop}/>
   }
 }))
 
-test('the clip browser loops a valid move with optional dodge and frame counter', async()=>{
+test.each([
+  ['belly-slide',''],
+  ['tail-sweep',''],
+  ['mew/tail-sweep','fartcoin'],
+  ...['moon-claw','rising-scratch','scarf-flip','mew-tap','shadow-step','nine-lives']
+    .map(move=>[move,'fartcoin']),
+  ...['nitro-blast','jet-uppercut','boost-hop','toot-tap','skid-sweep','gas-leak','big-stink']
+    .map(move=>[move,'mew']),
+])('the clip browser loops %s against %s with optional dodge and frame counter', async(move,defender)=>{
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
   document.body.innerHTML = '<div id="root"></div>'
-  history.replaceState(null,'','?scene=belly-slide&miss=1&debug=1')
+  history.replaceState(null,'','?scene='+move+'&defender='+defender+'&miss=1&debug=1')
   try {
     await act(async()=>{await import('./main')})
     expect(document.querySelector<HTMLElement>('.scene')?.dataset).toMatchObject({
-      move:'belly-slide',idle:'false',loop:'true',debug:'true',miss:'true'
+      move,idle:'false',loop:'true',debug:'true',miss:'true'
     })
+    expect(document.querySelector<HTMLElement>('.scene')?.dataset.defender).toBe(defender || undefined)
     expect(document.querySelector('header')).toBeNull()
     expect(document.querySelector('[role="dialog"]')).toBeNull()
   } finally {

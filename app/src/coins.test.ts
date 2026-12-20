@@ -9,7 +9,7 @@ import {clips,sheetsFor} from './scene/timeline'
 import {battle} from './components/battle'
 
 test('six canonical mints, feeds and fifteen unordered pairs',()=>{
-  expect(playable.map(c=>c.name)).toEqual(['BONK','PENGU','WIF','POPCAT'])
+  expect(playable.map(c=>c.name)).toEqual(['BONK','PENGU','WIF','POPCAT','FARTCOIN','MEW'])
   expect(coins.map(c=>c.decimals)).toEqual([5,6,6,9,6,5])
   const oracle=new PublicKey('PriCems5tHihc6UDXDjzjeawomAwBduWMGAi8ZUjppd')
   for(const [i,m] of MINTS.entries()){
@@ -54,9 +54,23 @@ test('devnet grants use whole tokens rounded to the reference BONK value',()=>{
     expect(c.faucet).toBe(BigInt(Math.round(10_000_000*prices[0]/prices[c.index]))*10n**BigInt(c.decimals))
 })
 
-test.each(playable)('$name uses the first idle frame as its selection pose',async c=>{
+test.each(coins.slice(0,4))('$name uses the first idle frame as its selection pose',async c=>{
   const key=c.character+'/'+c.moves[0]
   const {x,y,w,h}=JSON.parse(readFileSync('public/art/index.json','utf8'))[key].frames[0]
   const {width,height}=await sharp('public/art/'+key+'.webp').metadata()
   expect(c.pose).toEqual([[x,y,w,h].join(' '),width,height])
+})
+
+test.each(coins.slice(4))('$name uses the front view of its turn sheet as its selection pose',async c=>{
+  const sheet='public/art/'+c.character+'/turn.webp'
+  const {data,info:{width,height}}=await sharp(sheet).ensureAlpha().raw().toBuffer({resolveWithObject:true})
+  let left=width,top=height,right=-1,bottom=-1
+  for(let y=0;y<Math.round(height/2);y++) for(let x=0;x<Math.round(width/4);x++){
+    if(data[4*(y*width+x)+3]<8) continue
+    left=Math.min(left,x)
+    top=Math.min(top,y)
+    right=Math.max(right,x)
+    bottom=Math.max(bottom,y)
+  }
+  expect(c.pose).toEqual([[left,top,right-left+1,bottom-top+1].join(' '),width,height])
 })

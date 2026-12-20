@@ -31,10 +31,10 @@ function mockRpc(accounts:(AccountInfo<Buffer>|null)[],balance=1e9){
   return {rpc:mocks as unknown as Connection,mocks}
 }
 
-test('reads the four wallet ATAs in coin order and ignores an account with the wrong mint',async()=>{
-  const {rpc,mocks}=mockRpc([token(pengu,900n),token(pengu,1200n),token(MINTS[2],300n),null])
-  await expect(readWalletCoins(rpc,wallet)).resolves.toEqual([0n,1200n,300n,0n])
-  expect(mocks.getMultipleAccountsInfo).toHaveBeenCalledWith(MINTS.slice(0,4).map(m=>ata(wallet,m)))
+test('reads the six wallet ATAs in coin order and ignores an account with the wrong mint',async()=>{
+  const {rpc,mocks}=mockRpc([token(pengu,900n),token(pengu,1200n),token(MINTS[2],300n),null,token(MINTS[4],400n),token(MINTS[5],500n)])
+  await expect(readWalletCoins(rpc,wallet)).resolves.toEqual([0n,1200n,300n,0n,400n,500n])
+  expect(mocks.getMultipleAccountsInfo).toHaveBeenCalledWith(MINTS.map(m=>ata(wallet,m)))
 })
 
 test('the PENGU host receipt uses the transaction stake, session transfer and actual faucet',async()=>{

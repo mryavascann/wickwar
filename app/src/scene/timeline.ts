@@ -6,8 +6,8 @@ export type Point = [number, number]
 export type Camera = { C: Point, Z: number, th: number, sh: Point }
 export type Pose = { idx: number, pos: Point, ground: Point, height: number, p: number, lift: number }
 type Fighter = string
-export const elements: Record<Fighter, 'fire' | 'ice' | 'yarn' | 'pop'> = {
-  bonk: 'fire', pengu: 'ice', wif: 'yarn', popcat: 'pop',
+export const elements: Record<Fighter, 'fire' | 'ice' | 'yarn' | 'pop' | 'gas' | 'claw'> = {
+  bonk: 'fire', pengu: 'ice', wif: 'yarn', popcat: 'pop', fartcoin: 'gas', mew: 'claw',
 }
 type Shot = { start: number, end: number, from: Point, to: Point, z: Point, curve: (t: number) => number }
 type PathKey = { pos: Point, height: number, p: number }
@@ -108,7 +108,7 @@ function template(attacker: Fighter, move: string, line: number): Clip {
 
 function counterClip(base: Clip): Clip {
   const power = Math.abs(base.line) / 3
-  const leap = base.attacker === 'bonk' || base.attacker === 'popcat'
+  const leap = ['bonk', 'popcat', 'fartcoin'].includes(base.attacker)
   const land: Point = [748, 780]
   const rest: Point = [495 - 55 * power, 875 + 50 * power]
   const push = 1.48 + .24 * power
@@ -145,7 +145,9 @@ export const clips: Record<string, Clip> = Object.fromEntries(
   playable.flatMap(({character:who,moves}) => moves.flatMap((move, i) => {
     const base = move === moon.move ? moon : template(who, move, 3 - i)
     const counter = counterClip(base)
-    return [[move, base], [counter.move, counter]]
+    // Preserve BONK's existing preview URL for the shared move name.
+    const key = who === 'mew' && move === 'tail-sweep' ? 'mew/tail-sweep' : move
+    return [[key, base], [counter.move, counter]]
   })),
 )
 

@@ -98,3 +98,10 @@ button.wallet img{width:20px;height:20px;border-radius:5px}
 .lobby .roster.expanded :is(.turntable-card,.pose){position:static;width:100%;height:clamp(76px,11dvh,112px);transform:skew(3deg)}
 .lobby .roster.expanded b{position:static;width:100%;margin-top:auto;font-size:clamp(13px,1.4vw,18px)}
 .lobby .roster.expanded small{line-height:1.2}
+.lobby .locked-fighter{grid-column:1/-1;display:flex;align-items:center;justify-content:center;gap:10px;
+  min-width:0;padding:8px;background:#11182bea;border:1px dashed #79829a;border-radius:3px;color:#c8d2e5}
+.lobby .locked-fighter span{font:400 24px/1 var(--display-font)}
+.lobby .roster .locked-fighter b{position:static;width:auto;margin:0;padding:0;background:none;font-size:13px}
+@media(min-width:801px){
+ .lobby .roster.expanded{grid-template-columns:repeat(3,minmax(0,1fr))}
+}

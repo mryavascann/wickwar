@@ -1,10 +1,12 @@
 import { expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import sharp from 'sharp'
 import { playable } from '../src/coins'
-import { anchor, cellBounds, cropCell } from './art.mjs'
+import { anchor, buildArt, cellBounds, cropCell } from './art.mjs'
 
-it.each([[1672, 941], [1673, 940], [2720, 1530]])('rounds both edges of each cell on a %ix%i sheet', (w, h) => {
+it.each([[1448, 1086], [1672, 941], [1673, 940], [2720, 1530]])('rounds both edges of each cell on a %ix%i sheet', (w, h) => {
   for (let i = 0; i < 12; i++) {
     const [x, y, width, height] = cellBounds(w, h, i)
     const col = i % 4, row = Math.floor(i / 4)
@@ -17,7 +19,29 @@ it.each([[1672, 941], [1673, 940], [2720, 1530]])('rounds both edges of each cel
 
 const index = JSON.parse(readFileSync('public/art/index.json', 'utf8'))
 
-it.each(playable)('ships complete atlases and a separate turntable for $name', async ({ character, moves, pose }) => {
+it('builds only selected groups and keys without arena assets or other sources', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'wickwar-art-'))
+  const root = join(cwd, 'public/art')
+  try {
+    for (const dir of ['src/mew', 'src/vfx', 'mew']) mkdirSync(join(root, dir), { recursive: true })
+    const png = await sharp({ create: { width: 160, height: 120, channels: 4, background: 'red' } }).png().toBuffer()
+    for (const key of ['mew/test', 'mew/turn', 'mew/test-alt', 'vfx/gas', 'vfx/pop'])
+      writeFileSync(join(root, 'src', key + '.png'), png)
+    writeFileSync(join(root, 'mew/turn.webp'), 'original')
+    writeFileSync(join(root, 'index.json'), JSON.stringify({ 'vfx/pop': { idleHeight: 42 } }, null, 2))
+    await buildArt(['mew', 'vfx/gas'], root)
+    const merged = JSON.parse(readFileSync(join(root, 'index.json'), 'utf8'))
+    expect(Object.keys(merged)).toEqual(['vfx/pop', 'mew/test', 'vfx/gas'])
+    expect(merged['vfx/pop']).toEqual({ idleHeight: 42 })
+    expect(merged['mew/test'].frames).toHaveLength(12)
+    expect(merged['vfx/gas'].sourceWidth).toBe(160)
+    expect(readFileSync(join(root, 'mew/turn.webp'), 'utf8')).toBe('original')
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+it.each(playable)('ships complete atlases and a separate turntable for $name', async ({ character, moves, pose, poseSheet }) => {
   expect(moves).toHaveLength(7)
   for (const move of [...moves, 'react-front', 'react-back', 'strike-front', 'cutin-hit']) {
     const key = character + '/' + move
@@ -26,14 +50,21 @@ it.each(playable)('ships complete atlases and a separate turntable for $name', a
     const { width, height } = await sharp('public/art/' + key + '.webp').metadata()
     const { x, y, w, h } = sheet.frames[0]
     expect(sheet.idleHeight).toBe(h)
-    if (move === moves[0]) expect(pose).toEqual([[x, y, w, h].join(' '), width, height])
+    if (move === moves[0] && poseSheet !== 'turn') expect(pose).toEqual([[x, y, w, h].join(' '), width, height])
   }
   expect(index[character + '/turn']).toBeUndefined()
-  expect((await sharp('public/art/' + character + '/turn.webp').metadata()).format).toBe('webp')
+  const turn = await sharp('public/art/' + character + '/turn.webp').metadata()
+  expect(turn.format).toBe('webp')
+  if (poseSheet === 'turn') {
+    const [x, y, w, h] = pose[0].split(' ').map(Number)
+    expect(pose.slice(1)).toEqual([turn.width, turn.height])
+    expect(x + w).toBeLessThanOrEqual(turn.width / 4)
+    expect(y + h).toBeLessThanOrEqual(turn.height / 2)
+  }
 })
 
 it('includes the new effects and skips alternate drawings', () => {
-  for (const fx of ['yarn', 'pop']) {
+  for (const fx of ['yarn', 'pop', 'claw', 'gas']) {
     const sheet = index['vfx/' + fx]
     expect(sheet.frames).toHaveLength(12)
     expect(sheet.sourceWidth).toBe(fx === 'yarn' ? 1673 : 1672)

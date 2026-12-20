@@ -11,7 +11,7 @@ const root=import.meta.env.BASE_URL+'art/'
 const image=(key:string)=>Assets.load<Texture>(root+key+'.webp')
 // Fire also plays when the street sign falls, regardless of the attacker.
 const shared=['vfx/fire','vfx/smoke','vfx/debris','vfx/speed-lines']
-const sparks={fire:0xffa640,ice:0x62dfff,yarn:0xff7ab8,pop:0xffd45a}
+const sparks={fire:0xffa640,ice:0x62dfff,yarn:0xff7ab8,pop:0xffd45a,gas:0x7dff6a,claw:0xff4a5a}
 const center:Point=[960,540]
 
 function softDisc(shadow:boolean){

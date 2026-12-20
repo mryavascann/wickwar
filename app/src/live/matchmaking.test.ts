@@ -78,15 +78,18 @@ test('reports RPC refusal with a short create option',async ()=>{
     .rejects.toThrow('Rival search is unavailable. You can still create a duel.')
 })
 
-test('quick rooms offer only enabled, approved alternatives and skip the host coin',async()=>{
+test('quick rooms offer approved alternatives among all six coins and skip the host coin',async()=>{
   const room=waitingRoom(key(9),now-10)
   // The first three opening rows temporarily carry six little-endian offers.
   room.account.data.writeBigUInt64LE(99n,297+2*8)
   const rpc={getProgramAccounts:vi.fn().mockResolvedValue([room,waitingRoom(key(7),now-20,MINTS[4])])}
   room.account.data.writeBigUInt64LE(88n,297+3*8)
   room.account.data.writeBigUInt64LE(77n,297+4*8)
-  expect(await openRooms(rpc,player,now)).toHaveLength(3)
+  room.account.data.writeBigUInt64LE(66n,297+5*8)
+  expect(await openRooms(rpc,player,now)).toHaveLength(6)
   expect(await findRivals(rpc,player,MINTS[2],now)).toMatchObject([{guestStake:99n,rival:key(9),rivalMint:MINTS[0]}])
   expect(await findRivals(rpc,player,MINTS[3],now)).toMatchObject([{guestStake:88n,rival:key(9)}])
+  expect(await findRivals(rpc,player,MINTS[4],now)).toMatchObject([{guestStake:77n,rival:key(9)}])
+  expect(await findRivals(rpc,player,MINTS[5],now)).toMatchObject([{guestStake:66n,rival:key(9)}])
   expect(await findRivals(rpc,player,MINTS[0],now)).toEqual([])
 })

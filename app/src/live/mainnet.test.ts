@@ -29,7 +29,7 @@ test('mainnet rejects wrong genesis and unexpected SPL mint decimals',async()=>{
   const rpc=(hash:string)=>({getGenesisHash:async()=>hash}) as Connection
   await expect(verifiedRpc(rpc('EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'))).rejects.toThrow()
   await expect(verifiedRpc(rpc('5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d'))).resolves.toBeDefined()
-  const mints=[5,6,6,9].map(d=>{const data=Buffer.alloc(82);data[44]=d;data[45]=1;return {data,owner:TOKEN}})
+  const mints=[5,6,6,9,6,5].map(d=>{const data=Buffer.alloc(82);data[44]=d;data[45]=1;return {data,owner:TOKEN}})
   validateMints(mints)
   mints[1].data[44]=5
   expect(()=>validateMints(mints)).toThrow()
@@ -79,12 +79,13 @@ test('entry checks the staking ATA and total SOL including rent and fee',async()
 test('an unfunded host stops before signing or sending',async()=>{
   const api=await import('./network')
   const {Duel}=await import('./duel')
-  const quote=vi.spyOn(api,'quote').mockResolvedValue([500000000n,3000000n,3000000n,4000000000n])
+  const stakes=[500000000n,3000000n,3000000n,4000000000n,500000n,5000000n]
+  const quote=vi.spyOn(api,'quote').mockResolvedValue(stakes)
   const owner={name:'Phantom',publicKey:wallet,sign:vi.fn()}
   const rpc={getMultipleAccountsInfo:async()=>[null,null],sendRawTransaction:vi.fn()} as unknown as Connection
   try{
     const duel=new Duel(owner,Keypair.generate(),rpc,rpc)
-    duel.stakes=[500000000n,3000000n,3000000n,4000000000n]
+    duel.stakes=stakes
     await expect(duel.enter()).rejects.toThrow('5000 BONK')
     expect(owner.sign).not.toHaveBeenCalled()
     expect(rpc.sendRawTransaction).not.toHaveBeenCalled()

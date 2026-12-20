@@ -53,13 +53,13 @@ test('warms the actual pair once, then refreshes on a new opponent',async()=>{
     await act(async()=>root.render(<Scene move={move} defender={defender} miss={false} idle preload/>))
     await settle(100)
   }
-  await show('hat-drop','popcat')
-  await show('popcat-counter-2','wif')
-  await show('hat-drop','pengu')
+  await show('moon-claw','fartcoin')
+  await show('fartcoin-counter-2','mew')
+  await show('moon-claw','pengu')
   const preload=created[0].preload
   expect(preload).toHaveBeenCalledTimes(2)
-  expect(preload).toHaveBeenNthCalledWith(1,expect.objectContaining({attacker:'wif',defender:'popcat'}))
-  expect(preload).toHaveBeenNthCalledWith(2,expect.objectContaining({attacker:'wif',defender:'pengu'}))
+  expect(preload).toHaveBeenNthCalledWith(1,expect.objectContaining({attacker:'mew',defender:'fartcoin'}))
+  expect(preload).toHaveBeenNthCalledWith(2,expect.objectContaining({attacker:'mew',defender:'pengu'}))
 })
 
 test('a scene that fails once rebuilds its stage and plays',async()=>{

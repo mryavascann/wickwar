@@ -6,7 +6,7 @@ import * as ix from './transactions'
 import * as net from './network'
 
 vi.mock('./network',async load=>({
-  ...await load<typeof net>(),send:vi.fn(async()=> 'tx'), sweep:vi.fn(), quote:vi.fn(async()=>[1000000000n,200000000n,3000000n,400000000n])
+  ...await load<typeof net>(),send:vi.fn(async()=> 'tx'), sweep:vi.fn(), quote:vi.fn(async()=>[1000000000n,200000000n,3000000n,400000000n,500000n,5000000n])
 }))
 
 function setup(){
@@ -214,9 +214,9 @@ test('creation respects the displayed amounts and cancellation belongs to the ho
   vi.clearAllMocks()
   const {duel,wallet,session,l1,addr}=setup()
   duel.address=undefined
-  duel.stakes=[990000000n,202000000n,3000000n,400000000n]
+  duel.stakes=[990000000n,202000000n,3000000n,400000000n,500000n,5000000n]
   await duel.enter()
-  expect(net.send).toHaveBeenCalledWith(l1,wallet,ix.create(wallet.publicKey,session.publicKey,[990000000n,202000000n,3000000n,400000000n],8000000),false,expect.any(Function))
+  expect(net.send).toHaveBeenCalledWith(l1,wallet,ix.create(wallet.publicKey,session.publicKey,[990000000n,202000000n,3000000n,400000000n,500000n,5000000n],8000000),false,expect.any(Function))
   await duel.tick()
   await duel.cancel()
   expect(net.send).toHaveBeenCalledWith(l1,wallet,ix.cancel(wallet.publicKey,addr),false,expect.any(Function))
@@ -287,12 +287,12 @@ test('PENGU host and BONK guest keep coin quotes separate from room order',async
   const {duel,bytes,wallet,session,l1,tee,addr}=setup()
   const [bonk,pengu]=ix.MINTS
   duel.address=undefined
-  duel.stakes=[990000000n,202000000n,3000000n,400000000n]
+  duel.stakes=[990000000n,202000000n,3000000n,400000000n,500000n,5000000n]
   await duel.enter(pengu)
   const create=vi.mocked(net.send).mock.calls[0][2]
   expect(create[3].data[8]).toBe(1)
   expect(create.at(-1)!.keys.slice(2,5).map(k=>k.pubkey)).toEqual([pengu,bonk,ix.ata(wallet.publicKey,pengu)])
-  expect([8,16,24,32].map(i=>create.at(-1)!.data.readBigUInt64LE(i))).toEqual([990000000n,202000000n,3000000n,400000000n])
+  expect([8,16,24,32,40,48].map(i=>create.at(-1)!.data.readBigUInt64LE(i))).toEqual([990000000n,202000000n,3000000n,400000000n,500000n,5000000n])
   bytes.set(pengu.toBytes(),136)
   bytes.set(bonk.toBytes(),168)
   bytes.writeBigUInt64LE(202000000n,200)

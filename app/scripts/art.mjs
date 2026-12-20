@@ -1,10 +1,9 @@
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
 
-const root = 'public/art'
 const quality = { quality: 90, alphaQuality: 100 }
 
 export function anchor(pixels, w, h) {
@@ -97,7 +96,7 @@ export function cellBounds(width, height, i) {
   return [left + 6, top + 6, right - left - 12, bottom - top - 12]
 }
 
-async function atlas(key) {
+async function atlas(key, root) {
   const { data, info: { width, height } } = await sharp(`${root}/src/${key}.png`)
     .ensureAlpha().raw().toBuffer({ resolveWithObject: true })
   const single = key.endsWith('/cutin-hit') || key === 'vfx/speed-lines'
@@ -136,7 +135,7 @@ async function atlas(key) {
   return { idleHeight: frames[0].h, sourceWidth, frames }
 }
 
-async function arena() {
+async function arena(root) {
   const src = `${root}/src/arena`, dest = `${root}/arena`
   await mkdir(dest, { recursive: true })
   for (const name of ['street', 'street-broken']) {
@@ -170,24 +169,29 @@ async function arena() {
   await writeFile('src/scene/depth.json', JSON.stringify([...samples]) + '\n')
 }
 
-async function main() {
-  const index = {}
-  await arena()
-  for (const group of ['bonk', 'pengu', 'wif', 'popcat', 'vfx']) {
+export async function buildArt(keys, root = 'public/art') {
+  const path = `${root}/index.json`
+  const previous = keys.length ? await readFile(path, 'utf8') : ''
+  const index = previous ? JSON.parse(previous) : {}
+  if (!keys.length) await arena(root)
+  for (const group of ['bonk', 'pengu', 'wif', 'popcat', 'mew', 'fartcoin', 'vfx']) {
+    if (keys.length && !keys.some(key => key === group || key.startsWith(group + '/'))) continue
     await mkdir(`${root}/${group}`, { recursive: true })
     for (const file of (await readdir(`${root}/src/${group}`)).sort()) {
       if (!file.endsWith('.png') || file.endsWith('-alt.png')) continue
       const key = group + '/' + file.slice(0, -4)
+      if (keys.length && !keys.includes(group) && !keys.includes(key)) continue
       if (file === 'turn.png') {
         // Re-encoding an existing turnaround only grows it, so keep the shipped file.
         if (!existsSync(`${root}/${key}.webp`)) await sharp(`${root}/src/${key}.png`).webp(quality).toFile(`${root}/${key}.webp`)
         continue
       }
-      index[key] = await atlas(key)
+      index[key] = await atlas(key, root)
       console.log(key, index[key].frames.length)
     }
   }
-  await writeFile(`${root}/index.json`, JSON.stringify(index, null, 2) + '\n')
+  const eol = previous.includes('\r\n') ? '\r\n' : '\n'
+  await writeFile(path, JSON.stringify(index, null, 2).replaceAll('\n', eol) + eol)
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main()
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await buildArt(process.argv.slice(2))

@@ -66,10 +66,38 @@ White and gray tabby boxer in a cropped purple jacket with a POPCAT coin on the 
 | −2 | **Echo Quake** | Jumps and pounds the ground, sending rings of echoes down the street |
 | −3 | **Bass Drop** | A column of bass drops from above and bursts into sound and bubbles |
 
+## FARTCOIN · Skunk Racer
+
+Black and white skunk in a black racing jacket with white speed stripes, an italic F emblem on the back and white racing gloves. FARTCOIN fights with bursts and jet trails of green gas.
+
+| Line | Move | What happens |
+|---|---|---|
+| +3 | **Nitro Blast** | Launches skyward on a jet of green gas and crashes down in a giant ring of gas |
+| +2 | **Jet Uppercut** | Throws a gas-propelled uppercut that leaves a green trail |
+| +1 | **Boost Hop** | Boosts forward on green gas and throws a punch with a ring of gas |
+| 0 | **Toot Tap** | Quick punch with a small puff of green gas (always lands, loses to any other hit) |
+| −1 | **Skid Sweep** | Drifts low on a trail of green gas and sweeps the opponent’s legs |
+| −2 | **Gas Leak** | Stomps the street, sending a line of green gas jets up from the ground |
+| −3 | **Big Stink** | Sends a huge rolling cloud of green gas down the street |
+
+## MEW · Cat Ninja
+
+White cat ninja with half-lidded ice-blue eyes, a short red jacket with a MEW coin on the back and a long red scarf. MEW fights with red and white claw energy.
+
+| Line | Move | What happens |
+|---|---|---|
+| +3 | **Moon Claw** | Leaps high and dives with a giant red crescent claw slash |
+| +2 | **Rising Scratch** | Throws a rising uppercut that sends three bright red claw streaks upward |
+| +1 | **Scarf Flip** | Hops into a front flip and whips the scarf forward in a red arc |
+| 0 | **Mew Tap** | Quick paw jab with tiny white and red sparks (always lands, loses to any other hit) |
+| −1 | **Tail Sweep** | Spins low, skimming the ground with a white tail and a red arc |
+| −2 | **Shadow Step** | Dashes low with red afterimages as a red claw slash rises from the street |
+| −3 | **Nine Lives** | Sends nine glowing red ghost cats rushing down the street |
+
 ## Clip list
 
 | Clip | Count |
 |---|---:|
-| Move clips (7 per coin, attack lands) | 28 |
-| Counter clips (7 per coin) | 28 |
-| Idle stance, camera behind each fighter | 4 |
+| Move clips (7 per coin, attack lands) | 42 |
+| Counter clips (7 per coin) | 42 |
+| Idle stance, camera behind each fighter | 6 |

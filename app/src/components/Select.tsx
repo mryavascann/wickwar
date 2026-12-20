@@ -4,13 +4,13 @@ import {Turntable} from './Turntable'
 
 import {byName,playable,trial} from '../coins'
 
-// First idle poses from public/art/index.json. Clip the surrounding atlas cells.
+// Clip a single idle pose or front view from its sheet.
 export function Pose({side}:{side:Side}){
-  const {character,moves,pose}=byName(side)
-  if(!pose) return <svg className="pose" viewBox="0 0 8 9" aria-hidden="true">
+  const {character,pose,poseSheet}=byName(side)
+  if(!pose || !poseSheet) return <svg className="pose" viewBox="0 0 8 9" aria-hidden="true">
     <image href={import.meta.env.BASE_URL+'art/'+character+'/turn.webp'} width="32" height="18" preserveAspectRatio="none"/>
   </svg>
-  const sheet=character+'/'+moves[0]
+  const sheet=character+'/'+poseSheet
   const [box,width,height]=pose
   const [,,w,h]=box.split(' ')
   return <svg className={'pose '+side} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
@@ -46,6 +46,9 @@ export function Select({side,otherSide,rival,onPick,children,help,cards}:Props){
       }}>
       <Turntable side={s} fallback={<Pose side={s}/>}/><b>{s}{cards?.labels && <small>{cards.labels[i]}</small>}</b>
     </button>)}
+    {cards && <div className="locked-fighter">
+      <span aria-hidden="true">?</span><b>Season 2 fighter · community vote</b>
+    </div>}
     {!cards && <p>Free trial · Hit the farthest line in 20 seconds.</p>}
   </div>
   return <section className="select">
