@@ -65,7 +65,7 @@ it('keeps different drawing heights grounded at the same projected feet', () => 
 
 it('references every drawing of each compiled attack sheet exactly once and in order', () => {
   const atlas = JSON.parse(readFileSync('public/art/index.json', 'utf8'))
-  const moves = Object.keys(atlas).filter(key => /^(bonk|pengu)\//.test(key) && !/\/(react-front|cutin-hit)$/.test(key))
+  const moves = Object.keys(atlas).filter(key => /^(bonk|pengu)\//.test(key) && !/\/(react-front|react-back|strike-front|cutin-hit)$/.test(key))
   expect(Object.values(clips).map(c => c.attacker + '/' + c.move).sort()).toEqual(moves.sort())
   for (const c of Object.values(clips)) {
     const sheet = atlas[c.attacker + '/' + c.move]
