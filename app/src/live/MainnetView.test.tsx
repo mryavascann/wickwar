@@ -14,7 +14,7 @@ vi.mock('./network',()=>({
   walletChoices:()=>[{name:'Phantom',icon:''}],watchWallets:()=>()=>{},
   validateMints:vi.fn(),login:vi.fn(),quote:vi.fn(async()=>[100000n,2000000n,3000000n,4000000000n]),reason:(e:unknown)=>String(e)
 }))
-vi.mock('./matchmaking',()=>({findRivals:vi.fn(),openRooms:vi.fn(async()=>[]),MAX_AGE_SECONDS:900}))
+vi.mock('./matchmaking',()=>({openRooms:vi.fn(async()=>[]),MAX_AGE_SECONDS:900}))
 vi.mock('./Battle',()=>({Battle:()=>null}))
 vi.mock('./transactions',async importOriginal=>{
   const {net}=await import('./config')
@@ -47,8 +47,6 @@ test.each(['&mute=1',''])('three duels return to the same connected lobby from a
     const {verifiedRpc,connectWallet,login}=await import('./network')
     const {Duel}=await import('./duel')
     const {MINTS}=await import('./transactions')
-    const {findRivals}=await import('./matchmaking')
-    vi.mocked(findRivals).mockResolvedValue([])
     vi.mocked(verifiedRpc).mockResolvedValueOnce({
       getMultipleAccountsInfo:vi.fn().mockResolvedValueOnce([{},{}]).mockResolvedValue([null,null]),
       getMinimumBalanceForRentExemption:async()=>700000,
@@ -166,11 +164,12 @@ test.each([false,true])('room polling and listing lifetime (invited: %s)',async 
     const {verifiedRpc}=await import('./network')
     const {Duel}=await import('./duel')
     const {MINTS}=await import('./transactions')
-    const {findRivals,openRooms}=await import('./matchmaking')
+    const {openRooms}=await import('./matchmaking')
     const room={a:MINTS[1],b:PublicKey.default,sessionA:MINTS[1],mintA:MINTS[0],mintB:MINTS[1],
-      phase:10,stake:[100000n,2000000n],createdAt:Math.floor(Date.now()/1000)} as Room
+      phase:10,stake:invited?[5000000000n,50000000n]:[1000000000n,10000000n],createdAt:Math.floor(Date.now()/1000)} as Room
     vi.spyOn(Duel.prototype,'tick').mockImplementation(async function(this:Match){
       this.room=room
+      this.tier=invited?5:1
       this.stakes=room.stake
     })
     vi.spyOn(Duel.prototype,'enter').mockImplementation(async function(this:Match){
@@ -185,15 +184,19 @@ test.each([false,true])('room polling and listing lifetime (invited: %s)',async 
       getBalance:async()=>1e9,
       getFeeForMessage: async()=>({value:5000})
     } as never)
+    const {quote}=await import('./network')
+    vi.mocked(quote).mockResolvedValue([1000000000n,10000000n])
     vi.mocked(openRooms).mockResolvedValueOnce([{guestMint:MINTS[1],address:MINTS[0],rival:MINTS[1],
-      rivalMint:MINTS[0],stake:100000n,guestStake:2000000n,createdAt:room.createdAt}])
-    vi.mocked(findRivals).mockResolvedValueOnce([])
+      rivalMint:MINTS[0],stake:1000000000n,guestStake:10000000n,createdAt:room.createdAt}])
     await act(async()=>root.render(<Live/>))
     await act(async()=>buttonNamed('Connect Phantom').click())
     const advance=(ms:number)=>act(async()=>{await vi.advanceTimersByTimeAsync(ms)})
     expect(document.querySelector('.entry-ticket')?.textContent).toContain(
       'Press Ready within 2 minutes after your rival joins. A player who never presses Ready loses their stake.')
     if(invited){
+      expect(buttonNamed('$1')).toBeUndefined()
+      expect(document.querySelector('.entry-ticket dl')?.textContent).toContain('50 PENGU ≈ $5')
+      expect(document.querySelector('.entry-ticket details')?.textContent).toContain('Stake 50 PENGU (about $5)')
       expect(buttonNamed('Join').disabled).toBe(false)
       expect(buttonNamed('Quick match')).toBeUndefined()
       expect(openRooms).not.toHaveBeenCalled()
@@ -258,7 +261,7 @@ test.each([false,true])('room polling and listing lifetime (invited: %s)',async 
     room.phase=1
     await advance(20000)
     expect(document.querySelector('.playing')).toBeTruthy()
-    expect(openRooms).toHaveBeenCalledTimes(2)
+    expect(openRooms).toHaveBeenCalledTimes(3)
   }finally{
     act(()=>root.unmount())
     vi.restoreAllMocks()
@@ -315,16 +318,18 @@ test('entry distinguishes session funds from the non-refundable MagicBlock fee',
     expect(document.querySelector('.entry-ticket dl')?.textContent).toContain('2 PENGU ≈ $1')
     expect(document.querySelector('.intro a')?.getAttribute('href')).toBe('https://jup.ag/swap/SOL-2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv')
     expect(document.querySelector('.intro a')?.getAttribute('target')).toBe('_blank')
-    const {findRivals}=await import('./matchmaking')
+    const {openRooms}=await import('./matchmaking')
     const {MINTS}=await import('./transactions')
     const {Duel}=await import('./duel')
     const join=vi.spyOn(Duel.prototype,'joinRival').mockResolvedValue(undefined)
     const enter=vi.spyOn(Duel.prototype,'enter').mockResolvedValue(undefined)
+    const {quote}=await import('./network')
+    vi.mocked(quote).mockResolvedValue([1000000000n,10000000n,3000000n,4000000000n])
     expect(document.body.textContent).toContain('Joins a waiting rival, or opens your room so the next player finds you.')
     let finishSearch!:()=>void, finishEntry!:()=>void
-    vi.mocked(findRivals).mockReturnValueOnce(new Promise(resolve=>{finishSearch=()=>resolve([])}))
+    vi.mocked(openRooms).mockReturnValueOnce(new Promise(resolve=>{finishSearch=()=>resolve([])}))
       .mockRejectedValueOnce(Error('RPC unavailable'))
-      .mockResolvedValueOnce([{address:MINTS[0],rival:MINTS[1],rivalMint:MINTS[0],stake:102000n,guestStake:2050000n,createdAt:1}])
+      .mockResolvedValueOnce([{guestMint:MINTS[1],address:MINTS[0],rival:MINTS[1],rivalMint:MINTS[0],stake:1020000000n,guestStake:10500000n,createdAt:1}])
     enter.mockReturnValueOnce(new Promise(resolve=>{finishEntry=resolve}))
     await act(async()=>buttonNamed('Quick match').click())
     expect(document.body.textContent).toContain('Looking for a rival…')
@@ -341,25 +346,78 @@ test('entry distinguishes session funds from the non-refundable MagicBlock fee',
     expect(enter).toHaveBeenCalledTimes(2)
     expect(buttonNamed('Back to lobby').disabled).toBe(false)
     expect(document.querySelector('.slot + .slot')?.textContent).toContain('P2 BONK')
-    expect(document.body.textContent).toContain('1.02 BONK')
-    expect(document.querySelector('.entry-ticket dl')?.textContent).toContain('2.05 PENGU ≈ $1')
+    expect(document.body.textContent).toContain('10200 BONK')
+    expect(document.querySelector('.entry-ticket dl')?.textContent).toContain('10.5 PENGU ≈ $1')
     expect(join).not.toHaveBeenCalled()
     await act(async()=>buttonNamed('Join').click())
-    expect(join).toHaveBeenCalledWith(MINTS[0],MINTS[1],2050000n)
+    expect(join).toHaveBeenCalledWith(MINTS[0],MINTS[1],10500000n)
     await act(async()=>buttonNamed('Back to lobby').click())
     await act(async()=>document.querySelectorAll<HTMLButtonElement>('.roster button')[2].click())
-    vi.mocked(findRivals).mockResolvedValueOnce([{address:MINTS[1],rival:MINTS[0],rivalMint:MINTS[3],stake:4000000000n,guestStake:3010000n,createdAt:2}])
+    vi.mocked(openRooms).mockResolvedValueOnce([{guestMint:MINTS[2],address:MINTS[1],rival:MINTS[0],rivalMint:MINTS[3],stake:4000000000n,guestStake:3010000n,createdAt:2}])
     await act(async()=>buttonNamed('Quick match').click())
     expect(document.querySelector('.slot')?.textContent).toContain('P1 WIF')
     expect(document.querySelector('.slot + .slot')?.textContent).toContain('P2 POPCAT')
     expect(document.querySelector('.entry-ticket dl')?.textContent).toContain('3.01 WIF')
     await act(async()=>buttonNamed('Join').click())
     expect(join).toHaveBeenLastCalledWith(MINTS[1],MINTS[2],3010000n)
+    await act(async()=>buttonNamed('Back to lobby').click())
     join.mockRestore()
     enter.mockRestore()
   }finally{
     act(()=>root.unmount())
-    vi.clearAllMocks()
+    vi.resetAllMocks()
+    vi.unstubAllGlobals()
+  }
+})
+
+test('mainnet tier changes the ticket, filters both sides before choosing a rival and creates at the chosen amount',async()=>{
+  vi.resetModules()
+  history.replaceState(null,'','?live&net=mainnet')
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+  const root=createRoot(document.body)
+  try{
+    const {default:Live}=await import('./Live')
+    const {verifiedRpc,quote}=await import('./network')
+    vi.mocked(quote).mockResolvedValue([1000000000n,10000000n,3000000n,4000000000n])
+    const {openRooms}=await import('./matchmaking')
+    const {MINTS}=await import('./transactions')
+    const {Duel}=await import('./duel')
+    const join=vi.spyOn(Duel.prototype,'joinRival').mockResolvedValue(undefined)
+    const enter=vi.spyOn(Duel.prototype,'enter').mockResolvedValue(undefined)
+    vi.mocked(verifiedRpc).mockResolvedValueOnce({
+      getMultipleAccountsInfo:vi.fn().mockResolvedValueOnce([{},{}]).mockResolvedValue([null,null]),
+      getMinimumBalanceForRentExemption:async(size:number)=>size===ROOM_SIZE?700001:700000,
+      getLatestBlockhash:async()=>({blockhash:PublicKey.default.toBase58(),lastValidBlockHeight:100}),
+      getBalance:async()=>1e9,
+      getFeeForMessage: async()=>({value:5000})
+    } as never)
+    await act(async()=>root.render(<Live/>))
+    await act(async()=>buttonNamed('Connect Phantom').click())
+    await act(async()=>document.querySelectorAll<HTMLButtonElement>('.roster button')[2].click())
+    expect(buttonNamed('$1').getAttribute('aria-pressed')).toBe('true')
+    await act(async()=>buttonNamed('$5').click())
+    expect(buttonNamed('$5').getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('.entry-ticket dl')?.textContent).toContain('15 WIF ≈ $5')
+    expect(document.querySelector('.entry-ticket details')?.textContent).toContain('Stake 15 WIF (about $5)')
+    const offer={guestMint:MINTS[2],address:MINTS[1],rival:MINTS[0],rivalMint:MINTS[3],
+      stake:4000000000n,guestStake:3000000n,createdAt:1}
+    vi.mocked(openRooms).mockResolvedValueOnce([offer,{...offer,stake:20000000000n,createdAt:2},
+      {...offer,stake:20000000000n,guestStake:15100000n,createdAt:3}])
+    await act(async()=>buttonNamed('Quick match').click())
+    expect(document.querySelector('.entry-ticket dl')?.textContent).toContain('15.1 WIF ≈ $5')
+    expect(buttonNamed('$1')).toBeUndefined()
+    await act(async()=>buttonNamed('Join').click())
+    expect(join).toHaveBeenLastCalledWith(MINTS[1],MINTS[2],15100000n)
+    await act(async()=>buttonNamed('Back to lobby').click())
+    vi.mocked(openRooms).mockResolvedValueOnce([offer])
+    await act(async()=>buttonNamed('Quick match').click())
+    expect(enter).toHaveBeenLastCalledWith(MINTS[2],15000000n)
+    await act(async()=>buttonNamed('$1').click())
+    expect(document.querySelector('.entry-ticket dl')?.textContent).toContain('3 WIF ≈ $1')
+  }finally{
+    act(()=>root.unmount())
+    vi.restoreAllMocks()
+    vi.resetAllMocks()
     vi.unstubAllGlobals()
   }
 })
@@ -386,6 +444,8 @@ test('devnet prints a test token ticket after a fee preview retry',async()=>{
     } as never)
     await act(async()=>root.render(<Live/>))
     await act(async()=>buttonNamed('Connect Phantom').click())
+    expect(buttonNamed('$5')).toBeUndefined()
+    expect(buttonNamed('$1')).toBeUndefined()
     expect(document.body.textContent).toContain('Printing your ticket…')
     expect(buttonNamed('Quick match').disabled).toBe(true)
     await act(async()=>rejectFee(Error('Fee unavailable')))
@@ -413,7 +473,7 @@ test.each(['setup','pool'])('mainnet %s warns before connection and preserves ne
     const {connectWallet}=await import('./network')
     await act(async()=>root.render(<Live/>))
     expect(document.querySelector('header')?.textContent).toBe('Solana mainnet · Real BONK, PENGU, WIF, POPCAT, FARTCOIN, and MEW')
-    expect(document.body.textContent?.split('Real tokens. About $1 per side.')).toHaveLength(2)
+    expect(document.body.textContent?.split('Real tokens. $1 or $5 per side.')).toHaveLength(2)
     expect(document.body.textContent).not.toMatch(/devnet|test mints|test tokens/i)
     expect(document.querySelector('nav a')?.getAttribute('href')).toBe(page==='pool'?'?live&net=mainnet':'?live&net=mainnet&pool')
     const button=buttonNamed('Connect Phantom')

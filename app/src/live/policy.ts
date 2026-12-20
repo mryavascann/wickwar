@@ -33,10 +33,29 @@ export function stakeFor(data:Uint8Array, decimals:number, now:number, id:Uint8A
 }
 
 export const FAUCET=coins.map(c=>c.faucet)
+export type Tier=1|5
+export function scaleStakes(quote:readonly bigint[],tier:Tier){
+  if(tier!==1 && !(net.mainnet && tier===5)) throw Error('Invalid stake tier')
+  return quote.map(value=>{
+    const amount=value*BigInt(tier)
+    if(amount>2n**64n-1n) throw Error('Price out of range')
+    return amount
+  })
+}
+
+function withinQuote(value:bigint,target:bigint){
+  return target>0n && value*10n>=9n*target && value*10n<=11n*target
+}
+
+export function roomTier(stake:bigint,quote:bigint):Tier|undefined{
+  if(withinQuote(stake,quote)) return 1
+  if(net.mainnet && withinQuote(stake,5n*quote)) return 5
+}
+
 export function acceptable(stakes:readonly bigint[], quote:readonly bigint[], indices=stakes.map((_,i)=>i)){
   return indices.every(i=>{
     const v=stakes[i]
-    return v>=coins[i].minStake && (net.mainnet || v<=FAUCET[i]) && v*10n>=9n*quote[i] && v*10n<=11n*quote[i]
+    return v>=coins[i].minStake && (net.mainnet || v<=FAUCET[i]) && withinQuote(v,quote[i])
   })
 }
 

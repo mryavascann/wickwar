@@ -1,5 +1,11 @@
 import { expect, test } from 'vitest'
 import { action, stakeFor, winnings, acceptable, format } from './policy'
+import {roomTier,scaleStakes} from './policy'
+
+test('devnet allows only the single dollar tier',()=>{
+  expect(roomTier(500n,100n)).toBeUndefined()
+  expect(()=>scaleStakes([100n],5)).toThrow()
+})
 
 test('matches the TEE oracle layout and signs, rejects stale and unverified prices',()=>{
   const feed=Buffer.alloc(134)

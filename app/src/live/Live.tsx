@@ -9,9 +9,9 @@ import {net,explorer} from './config'
 import {EntryError,formatSol,purchaseLines,readWalletCoins,receiptLines} from './entry'
 import {verifiedRpc,validateMints,login,connectWallet,quote,reason} from './network'
 import {WalletButton} from './WalletButton'
-import {findRivals,openRooms,MAX_AGE_SECONDS,type Rival} from './matchmaking'
+import {openRooms,MAX_AGE_SECONDS,type Rival,type OpenRoom} from './matchmaking'
 import {MINTS,coinIndex} from './transactions'
-import {format,winnings,READY_SECONDS} from './policy'
+import {acceptable,scaleStakes,format,winnings,READY_SECONDS,type Tier} from './policy'
 import {readyOutcome} from './readyOutcome'
 import {Select} from '../components/Select'
 import {Music} from '../components/Music'
@@ -66,16 +66,26 @@ function ReadyRoom({duel,busy,onReady}:{duel:Duel,busy:boolean,onReady:()=>void}
 
 const waiting=(count:number)=>count+(count===1?' rival':' rivals')+' waiting'
 
+function matchesTier(room:OpenRoom,expected:readonly bigint[]){
+  const host=coinIndex(room.rivalMint), guest=coinIndex(room.guestMint)
+  const offer:bigint[]=[]
+  offer[host]=room.stake
+  offer[guest]=room.guestStake
+  return acceptable(offer,expected,[host,guest])
+}
+
 function useRivalHosts(duel?:Duel){
   const [hosts,setHosts]=useState<string[][]>()
+  const stakes=duel?.stakes
   useEffect(()=>{
-    if(!duel) return
+    setHosts(undefined)
+    if(!duel || !stakes) return
     let stopped=false, pending=false
     async function scan(d:Duel){
       if(pending || d.address || d.playing) return
       pending=true
       try{
-        const rooms=await openRooms(d.l1,d.wallet.publicKey)
+        const rooms=(await openRooms(d.l1,d.wallet.publicKey)).filter(r=>!net.mainnet || matchesTier(r,stakes!))
         if(!stopped) setHosts(MINTS.map(mint=>rooms.filter(r=>r.guestMint.equals(mint))
           .map(r=>fighters[coinIndex(r.rivalMint)])))
       }catch{
@@ -85,7 +95,7 @@ function useRivalHosts(duel?:Duel){
     void scan(duel)
     const timer=window.setInterval(()=>void scan(duel),10000)
     return ()=>{stopped=true;clearInterval(timer)}
-  },[duel])
+  },[duel,stakes])
   return duel?hosts:undefined
 }
 
@@ -108,7 +118,7 @@ function Entry({duel,coin,stake,target,host,busy,onConfirm}:{
       <dl>
         <div>
           <dt>Your stake</dt>
-          <dd><strong>{format(ticket.receipt.stake,ticket.receipt.coin)}</strong> <small>≈ $1</small></dd>
+          <dd><strong>{format(ticket.receipt.stake,ticket.receipt.coin)}</strong> <small>≈ ${ticket.receipt.tier??1}</small></dd>
         </div>
         <div>
           <dt>Win</dt>
@@ -188,9 +198,9 @@ function Match(){
         await d.tick()
         if(d.room?.phase===10 || d.room?.phase===3) delay=1300
         setSync('')
-      }catch{
+      }catch(e){
         delay=1500
-        setSync('Waiting for '+net.name+' or the private room. Retrying…')
+        setSync(e instanceof Error && e.message==='Invalid invitation'?e.message:'Waiting for '+net.name+' or the private room. Retrying…')
       }
       if(stopped) return
       refresh()
@@ -241,10 +251,21 @@ function Match(){
     catch{setNotice('Wallet balances unavailable.')}
   }
 
+  async function changeTier(d:Duel,tier:Tier){
+    if(d.tier===tier) return
+    const stakes=scaleStakes(await quote(d.tee),tier)
+    resetSearch()
+    d.tier=tier
+    d.stakes=stakes
+  }
+
   async function quickMatch(d:Duel,stake:bigint){
     setNotice('')
     try{
-      const [best]=await findRivals(d.l1,d.wallet.publicKey,MINTS[picked])
+      const rooms=await openRooms(d.l1,d.wallet.publicKey)
+      const expected=net.mainnet?scaleStakes(await quote(d.tee),d.tier):undefined
+      const [best]=rooms.filter(r=>r.guestMint.equals(MINTS[picked]) && (!expected || matchesTier(r,expected)))
+        .sort((a,b)=>a.createdAt-b.createdAt)
       if(best){
         setRival(best)
         return
@@ -295,7 +316,7 @@ function Match(){
         <section className="intro">
         {!duel && <>
           <p>{invite!==null?'Connect to see your invited side.':'Choose a fighter, then use Quick match.'} Pick a line the live price will touch in 20 seconds. Each line burns after one use.</p>
-          {net.mainnet && <p>Real tokens. About $1 per side.</p>}
+          {net.mainnet && <p>Real tokens. $1 or $5 per side.</p>}
           <WalletButton autoConnect disabled={!!busy} onPick={(name,silent)=>run('Connecting…',()=>connect(name,silent),'Check '+name+', the invitation and your '+net.name+' connection. Try again.',silent)}/>
         </>}
         {duel?.stakes && (!rival || playing) && <div className="stakes">{duel.stakes.map((n,i)=>!catalog[i].playable?null:
@@ -306,9 +327,14 @@ function Match(){
         {duel && !missing && setup && <a href={net.live}>Mints ready · Open lobby</a>}
         {notice && (canEnter || (playing && (!room || room.phase===10) && !room?.settled)) && <p role="status">{notice}</p>}
         {canEnter && stake!==undefined && <>
+          {net.mainnet && !target && <div className="stake-choice" role="group" aria-label="Stake per side">
+            {([1,5] as const).map(tier=><button key={tier} type="button" aria-pressed={duel.tier===tier}
+              disabled={!!busy} onClick={()=>run('Updating stake…',()=>changeTier(duel,tier),'Could not update stake.')}>
+              ${tier}</button>)}
+          </div>}
           {!target && hosts && <p>{summary || 'No one is waiting. Quick match opens your room.'}</p>}
           {target && <p>Rival {short(rival?.rival??room!.a)} · {format(rival?.stake??room!.stake[0],opponent!)}</p>}
-          <Entry key={[coin,stake,target].join('-')} duel={duel} coin={coin} stake={stake} target={target} host={rival?.rivalMint} busy={!!busy}
+          <Entry key={[coin,duel.tier,stake,target].join('-')} duel={duel} coin={coin} stake={stake} target={target} host={rival?.rivalMint} busy={!!busy}
             onConfirm={()=>!target
               ? run('Looking for a rival…',()=>quickMatch(duel,stake),'Entry failed.')
               : run('Confirm in '+duel.wallet.name+'…',()=>rival

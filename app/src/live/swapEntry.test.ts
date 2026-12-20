@@ -111,18 +111,33 @@ test('no route and rejected instructions offer external purchase',async()=>{
   expect(await preview()).toMatchObject({external:true,warning:'Unsafe instruction'})
 })
 
-test('passes a large v1 swap and the whole entry to send once',async()=>{
+test('mainnet tiers use integer scaling and inclusive ten percent bounds',async()=>{
+  const {roomTier,scaleStakes}=await import('./policy')
+  expect(scaleStakes([9007199254740993n,101n],5)).toEqual([45035996273704965n,505n])
+  expect([89n,90n,110n,111n,449n,450n,550n,551n].map(x=>roomTier(x,100n)))
+    .toEqual([undefined,1,1,undefined,undefined,5,5,undefined])
+})
+
+test.each([1,5] as const)('passes a large v1 swap and the whole $%i entry to send once',async tier=>{
   const {Duel}=await import('./duel')
   const {quote,send}=await import('./network')
-  const stakes=[1000000000n,200000000n,3000000n,400000000n,500000n,5000000n]
-  vi.mocked(quote).mockResolvedValue(stakes)
+  const base=[1000000000n,200000000n,3000000n,400000000n,500000n,5000000n]
+  const stakes=base.map(x=>x*BigInt(tier))
+  vi.mocked(quote).mockResolvedValue(base)
   vi.mocked(send).mockClear()
   const owner={name:'Test',publicKey:wallet,sign:vi.fn(),signBatch:vi.fn(),signV1:vi.fn()}
   const duel=new Duel(owner,{publicKey:session} as never,rpc,rpc)
+  duel.tier=tier
   duel.stakes=stakes
   const buy=new TransactionInstruction({programId:TOKEN,keys:[],data:Buffer.alloc(1300)})
-  vi.mocked(getSwap).mockResolvedValueOnce({...swap,created:Date.now(),items:[buy]})
+  const lamports=swap.lamports*tier
+  vi.mocked(getSwap).mockResolvedValueOnce({...swap,lamports,out:stakes[0],created:Date.now(),items:[buy]})
   const ticket=await duel.preview(MINTS[0],stakes[0])
+  expect(getSwap).toHaveBeenCalledWith(rpc,wallet,MINTS[0],stakes[0]-20000n,true)
+  expect(ticket.warning).toBeUndefined()
+  expect(receiptLines(ticket.receipt)[0]).toContain('(about $'+tier+')')
+  const {matchLock,walletRent,magicBlockFee,networkFee}=ticket.receipt
+  expect(ticket.requiredLamports).toBe(matchLock+walletRent+magicBlockFee+networkFee+lamports)
   expect(ticket.transactions).toBeUndefined()
   await duel.withTicket(ticket,()=>duel.enter(MINTS[0],stakes[0]))
   expect(send).toHaveBeenCalledOnce()

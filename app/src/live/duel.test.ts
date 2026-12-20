@@ -195,6 +195,29 @@ test('wallet readiness retries transient failures at most three times and permit
     expect(reload.isReady).toBe(true)
   }finally{vi.useRealTimers()}
 })
+test.each([1,5] as const)('mainnet invitation selects $%i before preview and rejects a changed guest amount',async tier=>{
+  const {net:config}=await import('./config')
+  const {bytes,l1,tee,addr,wallet}=setup()
+  const visitor=new Duel({...wallet,publicKey:Keypair.generate().publicKey},Keypair.generate(),l1,tee,addr)
+  const mainnet=config.mainnet
+  config.mainnet=true
+  try{
+    bytes.writeBigUInt64LE(1000000000n*BigInt(tier),200)
+    bytes.writeBigUInt64LE(200000000n*BigInt(tier),208)
+    await visitor.tick()
+    expect(visitor.tier).toBe(tier)
+    expect(visitor.stakes?.[1]).toBe(200000000n*BigInt(tier))
+    bytes.writeBigUInt64LE(tier===1?1000000000n:200000000n,208)
+    await expect(visitor.enter()).rejects.toThrow('Invalid invitation')
+    await expect(visitor.tick()).rejects.toThrow('Invalid invitation')
+    expect(visitor.stakes).toBeUndefined()
+    bytes.writeBigUInt64LE(3000000000n,200)
+    const invalid=new Duel(visitor.wallet,Keypair.generate(),l1,tee,addr)
+    await expect(invalid.tick()).rejects.toThrow('Invalid invitation')
+    expect(invalid.stakes).toBeUndefined()
+  }finally{config.mainnet=mainnet}
+})
+
 test('visitor cannot join a substituted mint or oversized invitation',async()=>{
   vi.clearAllMocks()
   const {duel,bytes}=setup()

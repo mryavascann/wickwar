@@ -4,7 +4,7 @@ import {packSwap,swapUnits} from './swapBatch'
 import {playable} from '../coins'
 import {Transaction,type AccountInfo,type Connection,type PublicKey,type TransactionInstruction} from '@solana/web3.js'
 import {ASSOCIATED,ENTRY_UNITS,priorityFee,isPrice,MINTS,TOKEN,ata,coinIndex,emptyPda,hasEntryFaucet} from './transactions'
-import {FAUCET,format} from './policy'
+import {FAUCET,format,type Tier} from './policy'
 import {ROOM_SIZE} from './room'
 
 export class EntryError extends Error {}
@@ -38,6 +38,7 @@ async function entryAccounts(rpc:Connection,wallet:PublicKey,items:TransactionIn
 }
 
 export type EntryReceipt = {
+  tier?:Tier
   coin:number
   stake:bigint
   testTokens:bigint
@@ -60,7 +61,7 @@ export function receiptLines(receipt:EntryReceipt){
   const {coin,stake,testTokens,matchLock,walletRent,magicBlockFee,networkFee}=receipt
   const delta=testTokens>stake?' Your wallet may show +'+format(testTokens-stake,coin)+' as unknown.':''
   return [
-    'Stake '+format(stake,coin)+' (about $1)',
+    'Stake '+format(stake,coin)+' (about $'+(receipt.tier??1)+')',
     ...purchaseLines(receipt),
     ...(testTokens ? ['Receive '+format(testTokens,coin)+' in test tokens.'+delta] : []),
     'Lock '+formatSol(matchLock)+' SOL for session funds and rent. Unused SOL returns after settlement.',

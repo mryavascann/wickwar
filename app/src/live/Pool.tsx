@@ -69,7 +69,7 @@ export function Pool(){
           })}</div></div>)}
         </>:<p role="status">Syncing with {net.name}…</p>}
         <p>Each duel adds 3% of the losing stake. Wins for the leading coin split both tokens. Both coins count in a tie. Only one win per wallet pair counts {net.mainnet?'each UTC day':'per 15-minute period'}.</p>
-        {!wallet && net.mainnet && <p>Real tokens. About $1 per side.</p>}
+        {!wallet && net.mainnet && <p>Real tokens. $1 or $5 per side.</p>}
         {!wallet?<WalletButton autoConnect disabled={busy || !rpc} onPick={(name,silent)=>run(undefined,name,undefined,silent)}/>:
           rows && <><h2>Last four periods</h2>
             <small>Claims open {PERIOD.delay} seconds after each period. Estimates lock on the first claim.</small>

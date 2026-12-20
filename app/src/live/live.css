@@ -64,6 +64,10 @@
 .lobby .roster+.intro{margin-top:2dvh}
 .lobby .stakes{margin:0 auto 12px;gap:6px}
 .lobby .stakes>div{padding:8px;min-width:0;flex:1 1 40%}
+.stake-choice{display:flex;gap:6px;width:min(100%,200px);margin:12px auto}
+.stake-choice button{flex:1;min-width:0;padding:10px;margin:0;border:1px solid var(--edge);border-radius:8px;background:#111b2b;color:white;font-weight:bold}
+.stake-choice button[aria-pressed=true]{background:var(--lime);color:#080f20}
+.stake-choice button:focus-visible{outline:2px solid white;outline-offset:2px}
 .entry-actions{display:flex;gap:10px;align-items:stretch}
 .entry-actions button{padding:12px 6px}
 .entry-actions + small{display:block;margin:6px auto;color:var(--muted);line-height:1.4}

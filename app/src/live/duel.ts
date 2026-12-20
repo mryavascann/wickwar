@@ -7,7 +7,7 @@ import {Keypair,PublicKey,SYSVAR_CLOCK_PUBKEY,type Connection,type TransactionIn
 import {decodeRoom,type Room} from './room'
 import * as ix from './transactions'
 import {login,quote,send,sweep,wait,type Wallet} from './network'
-import {acceptable,action,READY_SECONDS,selectionOpen} from './policy'
+import {acceptable,action,READY_SECONDS,selectionOpen,roomTier,scaleStakes,type Tier} from './policy'
 
 // Covers settlement account rent and fees. Delegation is paid in the join transaction.
 export function sessionReserve(tokenRent:number){
@@ -16,7 +16,19 @@ export function sessionReserve(tokenRent:number){
   return Math.max(8_000_000,8*tokenRent+100_000)
 }
 type Step=NonNullable<ReturnType<typeof action>>
+function invitationTier(room:Room,mint:PublicKey,base:readonly bigint[]){
+  const host=ix.coinIndex(room.mintA),guest=ix.coinIndex(mint)
+  const offer:bigint[]=[]
+  offer[host]=room.stake[0]
+  offer[guest]=guestAmount(room,mint)
+  const tier=roomTier(room.stake[0],base[host])
+  if(!tier || !coins[host].playable || !coins[guest].playable ||
+    !acceptable(offer,scaleStakes(base,tier),[host,guest])) throw Error('Invalid invitation')
+  return tier
+}
+
 export class Duel {
+  tier:Tier=1
   room?:Room
   seat?:0|1
   // Quotes use permanent coin indices. Room stakes are in host/guest order.
@@ -111,8 +123,10 @@ export class Duel {
   }
 
   async preview(mint:PublicKey,stake:bigint,address?:PublicKey,host?:PublicKey){
-    return estimateEntry(this.l1,this.wallet.publicKey,address?1:0,stake,this.reserve,
+    const ticket=await estimateEntry(this.l1,this.wallet.publicKey,address?1:0,stake,this.reserve,
       this.entryItems(mint,address,host),mint,undefined,!!this.wallet.signV1)
+    ticket.receipt.tier=this.tier
+    return ticket
   }
 
   async joinRival(address:PublicKey,mint:PublicKey,stake:bigint){
@@ -132,21 +146,16 @@ export class Duel {
 
   async enter(picked?:PublicKey,expectedStake?:bigint){
     if(this.playing) throw Error('Already submitted')
-    const stakes=await quote(this.tee)
+    const base=await quote(this.tee)
     const wallet=this.wallet.publicKey, key=this.session.publicKey
     if(this.address){
-      await this.read()
+      await this.read({base,picked,expectedStake})
       if(this.room?.phase!==10 || this.seat!==undefined) throw Error('Invalid invitation')
       const mint=picked??this.room.mintB
       const stake=guestAmount(this.room,mint)
-      const host=ix.coinIndex(this.room.mintA),guest=ix.coinIndex(mint)
-      const offer:bigint[]=[]
-      offer[host]=this.room.stake[0]
-      offer[guest]=stake
-      if(!coins[host].playable || !coins[guest].playable || !stake || !acceptable(offer,stakes,[host,guest]) || (expectedStake!==undefined && expectedStake!==stake))
-        throw Error('Invalid invitation')
       await this.submit('Join',this.entryItems(mint,this.address),false,true,{side:1,stake,mint})
     } else {
+      const stakes=scaleStakes(base,this.tier)
       if(!this.stakes || !acceptable(this.stakes,stakes,playable.map(c=>c.index))){
         this.stakes=stakes
         throw Error('Review the new quote')
@@ -196,7 +205,7 @@ export class Duel {
     await this.submit('Round '+(round+1),ix.choose(this.session.publicKey,this.address!,this.seat!,line),true)
   }
 
-  private async read(){
+  private async read(join?:{base:readonly bigint[],picked?:PublicKey,expectedStake?:bigint}){
     const key=this.address!
     const clock=SYSVAR_CLOCK_PUBKEY
     let ready=false
@@ -226,11 +235,23 @@ export class Duel {
     const r=decodeRoom(account.data)
     if(!ix.roomAddress(r.a,r.sessionA).equals(key) || !ix.validPair(r.mintA,r.mintB))
       throw Error('Invalid room')
+    const seat=r.a.equals(this.wallet.publicKey)?0:r.b.equals(this.wallet.publicKey)?1:undefined
+    // Recheck a changed invitation before preview, and always refresh prices on join.
+    if(seat===undefined && r.phase===10 && (join || !this.stakes || !this.room ||
+      this.room.stake[0]!==r.stake[0] || this.room.stake[1]!==r.stake[1] ||
+      !this.room.mintA.equals(r.mintA) || !this.room.mintB.equals(r.mintB))){
+      this.stakes=undefined
+      const mint=join?.picked??r.mintB
+      const tier=invitationTier(r,mint,join?.base??await quote(this.tee))
+      if(join?.expectedStake!==undefined && (join.expectedStake!==guestAmount(r,mint) || tier!==this.tier))
+        throw Error('Invalid invitation')
+      this.tier=tier
+    }
     this.room=r
     const offer:bigint[]=[]
     offer[ix.coinIndex(r.mintA)]=r.stake[0]
     offer[ix.coinIndex(r.mintB)]=r.stake[1]
-    this.seat=r.a.equals(this.wallet.publicKey)?0:r.b.equals(this.wallet.publicKey)?1:undefined
+    this.seat=seat
     if(this.seat===0 && r.phase===10 && r.b.equals(PublicKey.default)){
       for(const {index} of playable){
         const amount=guestAmount(r,ix.MINTS[index])
