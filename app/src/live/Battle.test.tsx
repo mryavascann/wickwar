@@ -22,7 +22,7 @@ afterEach(()=>{
 })
 
 function fixture(){
-  const data = new Uint8Array(1109)
+  const data = new Uint8Array(1110)
   data.set([156,199,67,27,222,23,185,94])
   data[224] = data[258] = 1
   data.fill(9,1041,1049)
@@ -31,7 +31,39 @@ function fixture(){
 const key = (key:string)=>window.dispatchEvent(new KeyboardEvent('keydown',{key}))
 const buttons = ()=>[...document.querySelectorAll('button')]
 
-test('the second player sees confirmed choices only, live samples and instant next-round controls over a reveal',async()=>{
+test('the opening counts down before the full eight-second selection and both clocks must expire',async()=>{
+  const room = fixture()
+  const game = room.game
+  const onChoose = vi.fn(async()=>{})
+  const update = (time:number,slot:number)=>{
+    game.lastTime = time
+    game.lastSlot = slot
+    act(()=>root.render(<Battle room={room} seat={0} onChoose={onChoose}/>))
+    return document.querySelector('.status')?.textContent
+  }
+  game.startTime = 103
+  game.startSlot = 1300
+  for(const remaining of [3,2,1]){
+    const status = update(103-remaining,1300-remaining*100)
+    expect(status).toContain('ROUND 1 · FIGHT')
+    expect(status).toMatch(new RegExp(remaining+'$'))
+    expect(buttons()).toHaveLength(0)
+    expect(document.querySelector('.live-tip')).toBeNull()
+    await act(async()=>{key('1')})
+  }
+  expect(onChoose).not.toHaveBeenCalled()
+  expect(update(103,1300)).toContain('Pick a line · 8s')
+  expect(buttons()).toHaveLength(7)
+  expect(update(107,1700)).toContain('Pick a line · 4s')
+  expect(update(110,2100)).toContain('Pick a line · 1s')
+  expect(update(111,2099)).toContain('Pick a line · 1s')
+  expect(update(111,2100)).not.toContain('Pick a line')
+  expect(buttons()).toHaveLength(0)
+  await act(async()=>{key('1')})
+  expect(onChoose).not.toHaveBeenCalled()
+})
+
+test('the second player sees confirmed choices, live samples and a reveal during intermission',async()=>{
   const room = fixture()
   const game = room.game
   const onChoose = vi.fn(async()=>{})
@@ -39,7 +71,7 @@ test('the second player sees confirmed choices only, live samples and instant ne
   update()
   expect(buttons()).toHaveLength(7)
   expect(document.querySelector('.live-tip')).toBeTruthy()
-  expect(document.querySelector('.status')?.textContent).toContain('4s')
+  expect(document.querySelector('.status')?.textContent).toContain('8s')
   await act(async()=>{key('1')})
   expect(onChoose).toHaveBeenCalledWith(3,0)
   expect(buttons()[0].getAttribute('aria-pressed')).toBe('true')
@@ -65,9 +97,23 @@ test('the second player sees confirmed choices only, live samples and instant ne
   game.winners[0] = 2
   game.score = [0,1]
   game.round = 1
+  game.startTime = 6
+  game.startSlot = 600
   room.phase = 1
   update()
   expect(document.querySelector<HTMLElement>('.scene')?.dataset).toMatchObject({move:'iceberg-drop',idle:'false'})
+  expect(document.querySelector('.status')?.textContent).toContain('ROUND 2 in 6s')
+  expect(buttons()).toHaveLength(0)
+  await act(async()=>{key('5')})
+  expect(onChoose).toHaveBeenCalledTimes(1)
+  game.lastTime = 2
+  game.lastSlot = 200
+  update()
+  expect(document.querySelector('.status')?.textContent).toContain('ROUND 2 in 4s')
+  game.lastTime = 6
+  game.lastSlot = 600
+  update()
+  expect(document.querySelector('.status')?.textContent).toContain('Pick a line · 8s')
   expect(document.querySelector('table')).toBeNull()
   expect(buttons()[0].disabled).toBe(true)
   await act(async()=>{key('1');key('5')})

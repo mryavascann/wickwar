@@ -44,7 +44,7 @@ test.each([false,true])('room polling and listing lifetime (invited: %s)',async 
     })
     vi.spyOn(Duel.prototype,'enter').mockImplementation(async function(this:Match){
       this.address=MINTS[1]
-      this.seat=0
+      this.seat=invited?1:0
       room.createdAt=Math.floor(Date.now()/1000)
     })
     vi.mocked(verifiedRpc).mockResolvedValueOnce({
@@ -58,13 +58,34 @@ test.each([false,true])('room polling and listing lifetime (invited: %s)',async 
     vi.mocked(findRivals).mockResolvedValueOnce([])
     await act(async()=>root.render(<Live/>))
     await act(async()=>buttonNamed('Connect Phantom').click())
+    const advance=(ms:number)=>act(async()=>{await vi.advanceTimersByTimeAsync(ms)})
     if(invited){
       expect(buttonNamed('Join').disabled).toBe(false)
       expect(buttonNamed('Quick match')).toBeUndefined()
       expect(openRooms).not.toHaveBeenCalled()
+      await act(async()=>buttonNamed('Join').click())
+      expect(document.body.textContent).toContain('Rival found · opening the private room')
+      expect(document.body.textContent).not.toMatch(/Waiting for a rival|listed for/)
+      room.b=MINTS[0]
+      room.phase=12
+      room.ready=0
+      await advance(2000)
+      expect(document.querySelector('.slot')?.textContent).toContain('P1 PENGU')
+      expect(document.querySelector('.slot + .slot')?.textContent).toContain('P2 BONK')
+      expect(document.body.textContent).toContain('Waiting for your rival…')
+      expect(document.body.textContent).toContain('1:58')
+      room.ready=1
+      await advance(1000)
+      expect(document.body.textContent).toContain('Rival is ready')
+      const ready=vi.spyOn(Duel.prototype,'ready').mockResolvedValue(undefined)
+      await act(async()=>buttonNamed('READY').click())
+      expect(ready).toHaveBeenCalledOnce()
+      room.ready=2
+      await advance(1000)
+      expect(document.body.textContent).toContain('You are ready')
+      expect(buttonNamed('READY')).toBeUndefined()
       return
     }
-    const advance=(ms:number)=>act(async()=>{await vi.advanceTimersByTimeAsync(ms)})
     expect(document.querySelector('.roster button + button small')?.textContent).toContain('No PENGU yet · 1 rival waiting')
     expect(document.body.textContent).toContain('1 rival waiting for PENGU')
     await advance(10000)
@@ -79,8 +100,20 @@ test.each([false,true])('room polling and listing lifetime (invited: %s)',async 
     expect(document.body.textContent).toContain('Your room is listed for 15 minutes.')
     await advance(1000)
     expect(document.body.textContent).toContain('Your room is no longer listed. Cancel to get your stake back, then open a new one.')
-    room.phase=1
     room.b=MINTS[1]
+    await advance(1500)
+    expect(document.body.textContent).toContain('Rival found · opening the private room')
+    expect(document.body.textContent).not.toMatch(/Waiting for a rival|no longer listed/)
+    room.phase=12
+    room.createdAt=Math.floor(Date.now()/1000)-117
+    room.ready=2
+    await advance(1500)
+    expect(buttonNamed('READY')).toBeDefined()
+    expect(document.body.textContent).toContain('Rival is ready')
+    await advance(2000)
+    expect(buttonNamed('READY')).toBeUndefined()
+    expect(document.body.textContent).toContain('Time is up')
+    room.phase=1
     await advance(20000)
     expect(document.querySelector('.playing')).toBeTruthy()
     expect(openRooms).toHaveBeenCalledTimes(2)
@@ -102,7 +135,8 @@ test('entry distinguishes session funds from the non-refundable MagicBlock fee',
     const {default:Live}=await import('./Live')
     const {verifiedRpc}=await import('./network')
     vi.mocked(verifiedRpc).mockResolvedValueOnce({
-      getMultipleAccountsInfo:vi.fn().mockResolvedValueOnce([{},{}]).mockResolvedValue([null,null]),getMinimumBalanceForRentExemption:async()=>700000,
+      getMultipleAccountsInfo:vi.fn().mockResolvedValueOnce([{},{}]).mockResolvedValue([null,null]),
+      getMinimumBalanceForRentExemption:async(size:number)=>size===1110?700001:700000,
       getLatestBlockhash:async()=>({blockhash:PublicKey.default.toBase58(),lastValidBlockHeight:100}),
       getFeeForMessage:async()=>({value:5000})
     } as never)
@@ -113,7 +147,7 @@ test('entry distinguishes session funds from the non-refundable MagicBlock fee',
     expect([...ticket.querySelectorAll('dt')].map(label=>label.textContent)).toEqual(['Your stake','Win','SOL'])
     expect(ticket.querySelector('dl')?.textContent).toContain('1 BONK ≈ $1')
     expect(ticket.querySelector('dl')?.textContent).toContain("Your stake back + 97% of your rival's")
-    expect(ticket.querySelector('dl')?.textContent).toContain('Up to 0.01111984 back after the fight')
+    expect(ticket.querySelector('dl')?.textContent).toContain('Up to 0.011119841 back after the fight')
     expect(ticket.textContent).not.toContain('free test')
     const details=ticket.querySelector('details')!
     expect(details.open).toBe(false)
@@ -123,14 +157,14 @@ test('entry distinguishes session funds from the non-refundable MagicBlock fee',
     const lines=[...details.querySelectorAll('li')].map(item=>item.textContent)
     expect(lines).toEqual([
       'Stake 1 BONK (about $1)',
-      'Lock 0.01111984 SOL for session funds and rent. Unused SOL returns after settlement.',
+      'Lock 0.011119841 SOL for session funds and rent. Unused SOL returns after settlement.',
       'Lock 0.0014 SOL in your wallet token accounts',
       'Spend 0.0045 SOL on MagicBlock + about 0.000005 SOL in network fees',
     ])
     const lamports=(sol:string)=>Math.round(Number(sol)*1e9)
     const detailsTotal=[...lines.join(' ').matchAll(/([\d.]+) SOL/g)].reduce((sum,[,sol])=>sum+lamports(sol),0)
     const total=ticket.querySelector('.entry-ticket-total')!.textContent!
-    expect(total).toBe('0.01702484 SOL')
+    expect(total).toBe('0.017024841 SOL')
     expect(lamports(total.split(' ')[0])).toBe(detailsTotal)
     expect(document.body.textContent).toContain('No PENGU yet')
     await act(async()=>document.querySelectorAll<HTMLButtonElement>('.roster button')[1].click())

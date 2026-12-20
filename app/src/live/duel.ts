@@ -4,7 +4,7 @@ import {Keypair,PublicKey,SYSVAR_CLOCK_PUBKEY,type Connection,type TransactionIn
 import {decodeRoom,type Room} from './room'
 import * as ix from './transactions'
 import {login,quote,send,sweep,type Wallet} from './network'
-import {acceptable,action,type Stakes} from './policy'
+import {acceptable,action,selectionOpen,type Stakes} from './policy'
 
 // Covers settlement account rent and fees. Delegation is paid in the join transaction.
 export function sessionReserve(tokenRent:number){
@@ -27,6 +27,9 @@ export class Duel {
   private delegated=false
   private pending?:Step
   private submitted=false
+  private sendingReady=false
+  private readySent=false
+  private clockOffset=0
   private lastLogin=Date.now()
   constructor(readonly wallet:Wallet,private session:Keypair,readonly l1:Connection,
     public tee:Connection,public address?:PublicKey,readonly reserve=sessionReserve(0)){}
@@ -34,7 +37,11 @@ export class Duel {
   get active(){
     return this.seat!==undefined && (this.seat===0?this.room?.sessionA:this.room?.sessionB)?.equals(this.session.publicKey)
   }
-  get recovery(){return !this.active && this.seat!==undefined ? this.pending:undefined}
+  get recovery(){return !this.active && this.seat!==undefined && this.pending!=='start' ? this.pending:undefined}
+  get now(){return Math.floor((Date.now()+this.clockOffset)/1000)}
+  get isReady(){
+    return this.readySent || !!(this.room && this.seat!==undefined && (this.room.ready & (1<<this.seat)))
+  }
   get playing(){return this.submitted || this.seat!==undefined}
 
   private record(label:string,tee:boolean,sig:string){
@@ -108,8 +115,19 @@ export class Duel {
     await this.submit('Cancel',ix.cancel(this.wallet.publicKey,this.address!,this.room.mintA),false,true)
   }
 
+  async ready(){
+    if(this.sendingReady || this.isReady || this.room?.phase!==12 || this.seat===undefined) return
+    this.sendingReady=true
+    try{
+      await this.read()
+      if(this.pending!=='start' || this.seat===undefined || this.isReady || this.room.settled) return
+      await this.execute('start',!this.active)
+      this.readySent=true
+    }finally{this.sendingReady=false}
+  }
+
   async choose(line:number,round:number){
-    if(!this.active || this.room?.settled || this.room?.phase!==1 || this.room.game.round!==round)
+    if(!this.active || this.room?.settled || this.room?.phase!==1 || this.room.game.round!==round || !selectionOpen(this.room.game))
       throw Error('Selection closed')
     await this.submit('Round '+(round+1),ix.choose(this.session.publicKey,this.address!,this.seat!,line),true)
   }
@@ -151,7 +169,9 @@ export class Duel {
       this.nextBaseRead=0
       this.doneAt ||= Date.now()
     }
-    this.pending=action(r,Number(time.data.readBigInt64LE(32)),this.delegated,ready,Date.now()-this.doneAt)??undefined
+    const now=Number(time.data.readBigInt64LE(32))
+    this.clockOffset=now*1000-Date.now()
+    this.pending=action(r,now,this.delegated,ready,Date.now()-this.doneAt)??undefined
   }
 
   async tick(){
@@ -159,7 +179,7 @@ export class Duel {
     await this.read()
     const step=this.pending
     if(this.fallbackStep!==step){this.fallbackStep=step;this.fallbackAt=0}
-    if(!step) return
+    if(!step || step==='start') return
     if(step==='sweep'){
       if(this.active){
         const sig=await sweep(this.l1,this.session,this.wallet.publicKey)
@@ -172,7 +192,7 @@ export class Duel {
     // The winner pays for their record. The host leads other actions and refunds.
     const first=step==='settle' && this.room?.game.result===2 ? 1 : 0
     if(this.seat!==first){
-      this.fallbackAt ||= Date.now()+(step==='start'?1500:4000)
+      this.fallbackAt ||= Date.now()+4000
       if(Date.now()<this.fallbackAt) return
     }
     await this.execute(step,false)
@@ -188,7 +208,7 @@ export class Duel {
     const key=this.address!, r=this.room!
     switch(step){
       case 'delegate': return this.submit('Delegate',ix.delegate(payer,key),false,wallet)
-      case 'start': return this.submit('Start',ix.start(payer,key),true,wallet)
+      case 'start': return this.submit('Ready',ix.start(payer,key),true,wallet)
       case 'finish': return this.submit('Finish',ix.finish(payer,key),true,wallet)
       case 'expire': return this.submit('Expire',ix.expire(key),false,wallet)
       case 'settle': return this.submit('Settle',ix.settle(payer,key,r.a,r.b,r.createdAt,r.game.result,r.mintA),false,wallet)

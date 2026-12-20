@@ -13,7 +13,7 @@ test('a delayed reveal survives the candle transition and polling until its last
   let frame:FrameRequestCallback
   vi.stubGlobal('requestAnimationFrame',(cb:FrameRequestCallback)=>{frame=cb;return 1})
   vi.stubGlobal('cancelAnimationFrame',vi.fn())
-  const bytes=new Uint8Array(1109)
+  const bytes=new Uint8Array(1110)
   bytes.set([156,199,67,27,222,23,185,94])
   bytes[224]=1
   const room=decodeRoom(bytes)

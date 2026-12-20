@@ -12,7 +12,7 @@ function setup(){
   const wallet={name:'Phantom',publicKey:Keypair.generate().publicKey,sign:vi.fn()}
   const session=Keypair.generate()
   const addr=ix.roomAddress(wallet.publicKey,session.publicKey)
-  const bytes=Buffer.alloc(1109)
+  const bytes=Buffer.alloc(1110)
   bytes.set([156,199,67,27,222,23,185,94])
   bytes.set(wallet.publicKey.toBytes(),8)
   bytes.set(session.publicKey.toBytes(),72)
@@ -31,10 +31,10 @@ function setup(){
   }
   const l1=rpc(false), tee=rpc(true)
   const duel=new Duel(wallet,session,l1,tee,addr)
-  return {duel,bytes,wallet,session,tee,l1,addr,delegate:()=>delegated=true,restore:()=>delegated=false}
+  return {duel,bytes,wallet,session,tee,l1,addr,clock,delegate:()=>delegated=true,restore:()=>delegated=false}
 }
 
-test('creator uses session for automatic start, private choice, settlement and sweep',async()=>{
+test('creator uses session for explicit readiness, private choice, settlement and sweep',async()=>{
   vi.clearAllMocks()
   const {duel,bytes,wallet,session,tee,l1,addr,delegate,restore}=setup()
   await duel.tick()
@@ -43,9 +43,18 @@ test('creator uses session for automatic start, private choice, settlement and s
   delegate()
   bytes[224]=12
   await duel.tick()
+  expect(net.send).not.toHaveBeenCalled()
+  await Promise.all([duel.ready(),duel.ready()])
+  await duel.tick()
+  await duel.ready()
+  expect(net.send).toHaveBeenCalledOnce()
   expect(net.send).toHaveBeenCalledWith(tee,session,ix.start(session.publicKey,addr),true,expect.any(Function))
   bytes[224]=1
+  bytes.writeBigInt64LE(103n,269)
   bytes.writeBigInt64LE(100n,285)
+  await duel.tick()
+  await expect(duel.choose(1,0)).rejects.toThrow('Selection closed')
+  bytes.writeBigInt64LE(103n,285)
   await duel.tick()
   await expect(duel.choose(1,2)).rejects.toThrow()
   await duel.choose(1,0)
@@ -59,6 +68,58 @@ test('creator uses session for automatic start, private choice, settlement and s
   await duel.tick()
   expect(net.sweep).toHaveBeenCalledWith(l1,session,wallet.publicKey)
   expect(wallet.sign).not.toHaveBeenCalled()
+})
+test('guest can ready first, and a fresh client respects its on-chain bit',async()=>{
+  vi.clearAllMocks()
+  const {bytes,delegate,wallet,l1,tee,addr}=setup()
+  const guest={...wallet,publicKey:Keypair.generate().publicKey}, session=Keypair.generate()
+  bytes.set(guest.publicKey.toBytes(),40)
+  bytes.set(session.publicKey.toBytes(),104)
+  bytes[224]=12
+  delegate()
+  const d=new Duel(guest,session,l1,tee,addr)
+  await d.tick()
+  expect(net.send).not.toHaveBeenCalled()
+  await d.ready()
+  expect(net.send).toHaveBeenCalledWith(tee,session,ix.start(session.publicKey,addr),true,expect.any(Function))
+  bytes[1109]=2
+  const reload=new Duel(guest,Keypair.generate(),l1,tee,addr)
+  await reload.tick()
+  expect(reload.recovery).toBeUndefined()
+  await reload.ready()
+  expect(net.send).toHaveBeenCalledOnce()
+})
+
+test('a reloaded tab needs an explicit ready click and can retry a refused signature',async()=>{
+  vi.clearAllMocks()
+  const {wallet,l1,tee,addr,bytes,delegate}=setup()
+  bytes[224]=12
+  bytes[1109]=2
+  delegate()
+  const reload=new Duel(wallet,Keypair.generate(),l1,tee,addr)
+  await reload.tick()
+  await reload.recover()
+  expect(net.send).not.toHaveBeenCalled()
+  vi.mocked(net.send).mockRejectedValueOnce(Error('Refused'))
+  await expect(reload.ready()).rejects.toThrow('Refused')
+  expect(reload.isReady).toBe(false)
+  await reload.ready()
+  expect(net.send).toHaveBeenLastCalledWith(tee,wallet,ix.start(wallet.publicKey,addr),true,expect.any(Function))
+  expect(reload.isReady).toBe(true)
+})
+
+test('ready rechecks the deadline and leaves the refund path intact',async()=>{
+  vi.clearAllMocks()
+  const {duel,bytes,delegate,clock,tee,session,addr}=setup()
+  bytes[224]=12
+  delegate()
+  await duel.tick()
+  clock.writeBigInt64LE(220n,32)
+  await duel.ready()
+  expect(net.send).not.toHaveBeenCalled()
+  clock.writeBigInt64LE(280n,32)
+  await duel.tick()
+  expect(net.send).toHaveBeenCalledWith(tee,session,ix.finish(session.publicKey,addr),true,expect.any(Function))
 })
 test('visitor cannot join a substituted mint or oversized invitation',async()=>{
   vi.clearAllMocks()

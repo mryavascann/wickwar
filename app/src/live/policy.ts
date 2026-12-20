@@ -1,5 +1,22 @@
 import {net,decimals} from './config'
+import type {Room} from './room'
 export type Stakes = readonly [bigint,bigint]
+
+export const SELECT_SECONDS = 8
+export const SELECT_SLOTS = 800
+type RoundClock = Pick<Room['game'],'lastTime'|'startTime'|'lastSlot'|'startSlot'>
+
+// Time opens the window. Both time and slots must have elapsed to close it.
+export function selectionSeconds(game:RoundClock){
+  if(game.lastTime<game.startTime) return 0
+  const timeLeft = SELECT_SECONDS-(game.lastTime-game.startTime)
+  const slotsLeft = SELECT_SLOTS-(game.lastSlot-game.startSlot)
+  return Math.min(SELECT_SECONDS,Math.max(0,timeLeft,Math.ceil(slotsLeft*SELECT_SECONDS/SELECT_SLOTS)))
+}
+
+export function selectionOpen(game:RoundClock){
+  return selectionSeconds(game)>0
+}
 
 export function stakeFor(data:Uint8Array, decimals:number, now:number, id:Uint8Array) {
   const view=new DataView(data.buffer,data.byteOffset,data.byteLength)
@@ -32,6 +49,7 @@ export function winnings(stakes:Stakes,result:number,hostCoin:0|1=0){
   return (coin?'PENGU':'BONK')+' wins '+format(stakes[other]-stakes[other]*3n/100n,1-coin)+' + '+format(stakes[win],coin)+' returned'
 }
 
+export const READY_SECONDS=120
 type State={phase:number,createdAt:number,settled:boolean,game:{lastTime:number}}
 export function action(r:State,now:number,tee:boolean,ready:boolean,doneMs:number){
   if (!tee){
@@ -39,7 +57,7 @@ export function action(r:State,now:number,tee:boolean,ready:boolean,doneMs:numbe
     if (r.phase===11) return now>=r.createdAt+120?'expire':'delegate'
     if (r.phase===3 && ready) return 'settle'
   } else {
-    if (r.phase===12 && now<r.createdAt+120) return 'start'
+    if (r.phase===12 && now<r.createdAt+READY_SECONDS) return 'start'
     if ((r.phase===12 && now>=r.createdAt+180) ||
         ([1,2,4].includes(r.phase) && now>r.game.lastTime+15) ||
         (r.phase===3 && doneMs>=10000)) return 'finish'

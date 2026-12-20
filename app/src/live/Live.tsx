@@ -10,7 +10,7 @@ import {verifiedRpc,validateMints,login,connectWallet,quote,reason} from './netw
 import {WalletButton} from './WalletButton'
 import {findRivals,openRooms,MAX_AGE_SECONDS,type Rival} from './matchmaking'
 import {MINTS,coinIndex} from './transactions'
-import {format,winnings} from './policy'
+import {format,winnings,READY_SECONDS} from './policy'
 import {Select} from '../components/Select'
 import {Music} from '../components/Music'
 import './live.css'
@@ -20,7 +20,8 @@ const params=new URLSearchParams(location.search)
 const invite=params.get('room')
 const setup=!net.mainnet && params.has('setup')
 
-const stages:Record<number,string>={10:'Waiting for a rival',11:'Waiting for delegation',12:'Opening the private room'}
+const stages:Record<number,string>={10:'Waiting for a rival',11:'Waiting for delegation'}
+const minutes=(seconds:number)=>Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')
 
 export default function Live(){
   return params.has('pool')?<Pool/>:<Match/>
@@ -37,10 +38,27 @@ function WaitingRoom({createdAt}:{createdAt:number}){
     return ()=>clearInterval(timer)
   },[createdAt])
   return <>
-    <h2>{stages[10]} <span>{Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}</span></h2>
+    <h2>{stages[10]} <span>{minutes(seconds)}</span></h2>
     {seconds>MAX_AGE_SECONDS
       ? <p role="alert">Your room is no longer listed. Cancel to get your stake back, then open a new one.</p>
       : <p>Your room is listed for {MAX_AGE_SECONDS/60} minutes.</p>}
+  </>
+}
+
+function ReadyRoom({duel,busy,onReady}:{duel:Duel,busy:boolean,onReady:()=>void}){
+  const [,refresh]=useReducer(x=>x+1,0)
+  useEffect(()=>{
+    const timer=window.setInterval(refresh,1000)
+    return ()=>clearInterval(timer)
+  },[])
+  const room=duel.room!
+  const left=Math.min(READY_SECONDS,room.createdAt+READY_SECONDS-duel.now)
+  if(left<=0) return <h2>Time is up · Waiting for stakes to return</h2>
+  return <>
+    {duel.isReady ? <h2>You are ready</h2>
+      : <button className="primary ready" disabled={busy} onClick={onReady}>READY</button>}
+    <p role="status">{room.ready & (1<<(1-duel.seat!))?'Rival is ready':'Waiting for your rival…'}</p>
+    <small>Both players have <strong>{minutes(left)}</strong> to get ready, or stakes return.</small>
   </>
 }
 
@@ -129,6 +147,7 @@ function Match(){
   const [,refresh]=useReducer(x=>x+1,0)
   const room=duel?.room
   const playing=duel?.playing && !duel.complete
+  const looking=room?.phase===10 && duel?.seat===0 && room.b.equals(PublicKey.default)
   const address=duel?.address?.toBase58()
   const link=location.origin+location.pathname+net.live+'&room='+address
   const wallet=duel?.wallet.publicKey.toBase58()
@@ -231,7 +250,7 @@ function Match(){
       {!battle && <Select side={invite!==null && !room?null:fighters[coin]}
         cards={(invite===null || !!room) && !playing && !setup && !missing && (!address || canEnter)?{labels,disabled:!!busy || !!address}:undefined}
         onPick={side=>{pick(side==='BONK'?0:1);resetSearch()}}
-        rival={room && (!room.b.equals(PublicKey.default) || duel.seat===undefined) || rival?'found':playing?'searching':'waiting'}>
+        rival={room && !looking || rival?'found':playing?'searching':'waiting'}>
         <section className="intro">
         {!duel && <>
           <p>{invite!==null?'Connect to see your invited side.':'Choose a fighter, then use Quick match.'} Pick a line the live price will touch in 20 seconds. Each line burns after one use.</p>
@@ -258,10 +277,13 @@ function Match(){
               : duel.enter(MINTS[coin],stake),'Entry failed.')}/>
           {rival && <button className="secondary" disabled={!!busy} onClick={resetSearch}>Back to lobby</button>}
         </>}
-        {room && !canEnter && !room.settled && room.phase>=10 && (room.phase===10
-          ? <WaitingRoom createdAt={room.createdAt}/> : <h2>{stages[room.phase]}</h2>)}
+        {room && !canEnter && !room.settled && room.phase===10 && (looking
+          ? <WaitingRoom createdAt={room.createdAt}/> : <h2>Rival found · opening the private room</h2>)}
+        {room?.phase===11 && !room.settled && <h2>{stages[11]}</h2>}
+        {room?.phase===12 && !room.settled && duel?.seat!==undefined &&
+          <ReadyRoom duel={duel} busy={!!busy} onReady={()=>run('Confirming readiness…',()=>duel.ready(),'Could not confirm readiness.')}/>}
         {room?.settled && room.phase!==3 && <><h2>Room closed</h2>{duel?.complete && <a href={net.live}>New duel</a>}</>}
-        {duel?.seat===0 && room?.phase===10 && !room.settled && <>
+        {looking && !room.settled && <>
           <label>Invite your rival<input readOnly value={link} onFocus={e=>e.target.select()}/></label>
           <button className="primary" onClick={()=>navigator.clipboard.writeText(link).then(()=>setCopied(true),()=>setError('Select and copy the link above.'))}>{copied?'Copied':'Copy invite'}</button>
           <button className="secondary" disabled={!!busy} onClick={()=>run('Canceling…',()=>duel.cancel(),'Cancellation failed. Check the room status.')}>Cancel room</button>

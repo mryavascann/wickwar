@@ -6,6 +6,7 @@ import thresholds from '../data/lines.json'
 import type { Round } from '../engine/rules'
 import { Scene } from '../scene/Scene'
 import type { Room } from './room'
+import { selectionSeconds, selectionOpen } from './policy'
 import {Guide,dismiss,firstTime} from '../components/Guide'
 import './battle.css'
 
@@ -70,8 +71,8 @@ function LiveRound({room:{phase,game},history,onChoose}:Pick<Props,'room'|'onCho
   const [failed,setFailed] = useState(false)
   const sending = useRef(false)
   const spent = (line:number)=>history.some(r=>r.a===line)
-  const picking = phase===1
-  const seconds = Math.max(0,Math.ceil((400-game.lastSlot+game.startSlot)/100),4-game.lastTime+game.startTime)
+  const seconds = phase===1 ? selectionSeconds(game) : 0
+  const picking = seconds>0
   async function choose(line:number) {
     if (!picking || !onChoose || sending.current || spent(line) || line===selected) return
     sending.current=true
@@ -96,11 +97,17 @@ function LiveRound({room:{phase,game},history,onChoose}:Pick<Props,'room'|'onCho
     window.addEventListener('keydown',handle)
     return ()=>window.removeEventListener('keydown',handle)
   })
+  const wait = game.startTime-game.lastTime
+  if(phase===1 && wait>0) return <div className="status round-countdown" aria-live="polite">
+    {game.round===0
+      ? <strong className="round-opening">ROUND 1 · FIGHT <span>{wait}</span></strong>
+      : <strong>ROUND {game.round+1} in {wait}s</strong>}
+  </div>
   const count = game.count[game.round]
   return <>
     <div className="status" aria-live="polite">
       <b>{pending?'Sending…':selected===null?'Auto':label(selected)}</b>
-      <strong>{picking?'Pick a line · '+seconds+'s':phase===4?'Waiting for prices':'BONK / PENGU · '+Math.ceil((40-count)/2)+'s'}</strong>
+      <strong>{picking?'Pick a line · '+seconds+'s':phase===2?'BONK / PENGU · '+Math.ceil((40-count)/2)+'s':'Waiting for prices'}</strong>
       <b>?</b>
     </div>
     {picking && <div className="live-picks">
@@ -118,7 +125,8 @@ export function Battle(props:Props) {
   const {room,seat,onChoose} = props
   const {game,phase} = room
   const [tips]=useState(()=>firstTime('live'))
-  useEffect(()=>{if(tips && phase===1) dismiss('live')},[tips,phase])
+  const showTips = tips && phase===1 && selectionOpen(game)
+  useEffect(()=>{if(showTips) dismiss('live')},[showTips])
   const history = historyFor(props)
   const done = phase===3
   // On reconnect skip old rounds. Once mounted, consume results in order,
@@ -139,7 +147,7 @@ export function Battle(props:Props) {
       <div className="arena"><Scene {...clip} preload={!done} onEnd={reveal?finish:undefined}/></div>
       {!done && <LiveRound key={game.round} room={room} history={history} onChoose={onChoose}/>}
     </div>
-    {phase===1 && tips && <Guide live round={game.round}/>}
+    {showTips && <Guide live round={game.round}/>}
     {phase===2 && <p className="hint">Change in ppm · {game.count[game.round]} / 40 samples · {game.stale[game.round]} stale</p>}
     {done && history.length>0 && <table>
       <thead><tr><th>Round</th><th>You</th><th>Rival</th><th>Result</th></tr></thead>

@@ -1,6 +1,6 @@
 import type {Connection,PublicKey} from '@solana/web3.js'
 import bs58 from 'bs58'
-import {decodeRoom,discriminator} from './room'
+import {decodeRoom,discriminator,ROOM_SIZE} from './room'
 import {PROGRAM,roomAddress,validPair} from './transactions'
 
 export type Rival = {
@@ -19,7 +19,7 @@ export const MAX_AGE_SECONDS = 15 * 60
 export async function openRooms(l1:Pick<Connection,'getProgramAccounts'>,player:PublicKey,
   now?:number):Promise<OpenRoom[]>{
   const accounts=await l1.getProgramAccounts(PROGRAM,{filters:[
-    {dataSize:1109},
+    {dataSize:ROOM_SIZE},
     {memcmp:{offset:0,bytes:bs58.encode(Uint8Array.from(discriminator))}},
     {memcmp:{offset:224,bytes:bs58.encode(Uint8Array.of(WAITING))}},
   ]}).catch(()=>{

@@ -1,6 +1,7 @@
 import {Transaction,type AccountInfo,type Connection,type PublicKey,type TransactionInstruction} from '@solana/web3.js'
 import {MINTS,TOKEN,ata,coinIndex,emptyPda,hasEntryFaucet} from './transactions'
 import {FAUCET,format} from './policy'
+import {ROOM_SIZE} from './room'
 
 export class EntryError extends Error {}
 
@@ -58,7 +59,7 @@ async function entryPlan(rpc:Connection,wallet:PublicKey,seat:0|1,stake:bigint,
   // Vault, choice and any missing receiving ATA. Host creates the room and
   // funds the 12-account Hydra tick. Guest delegates three accounts and
   // funds two permissions. Delegation buffers close within this transaction.
-  const sizes=[165,44,...(seat===0?[1109]:[96,96,96,104,104,133])]
+  const sizes=[165,44,...(seat===0?[ROOM_SIZE]:[96,96,96,104,104,133])]
   const [{value:networkFee},rents]=await Promise.all([
     rpc.getFeeForMessage(message),
     Promise.all([...new Set(sizes)].map(async size=>{

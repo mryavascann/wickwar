@@ -89,3 +89,5 @@
 .wallets.none p{margin:0}
 button.wallet{display:inline-flex;align-items:center;gap:8px}
 button.wallet img{width:20px;height:20px;border-radius:5px}
+.lobby .intro .ready{font-size:clamp(24px,4vw,34px);letter-spacing:.08em}
+.lobby .ready~small strong,.lobby .intro h2~small strong{color:var(--lime);font-variant-numeric:tabular-nums}

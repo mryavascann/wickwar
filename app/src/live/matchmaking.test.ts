@@ -11,7 +11,7 @@ const discriminator=Uint8Array.of(156,199,67,27,222,23,185,94)
 
 function waitingRoom(host:PublicKey,createdAt:number,mintA=MINTS[0],mintB=MINTS[1],phase=10){
   const session=key(2)
-  const data=Buffer.alloc(1109)
+  const data=Buffer.alloc(1110)
   data.set(discriminator)
   data.set(host.toBytes(),8)
   data.set(session.toBytes(),72)
@@ -56,7 +56,7 @@ test('requests waiting rooms and returns only the two newest eligible rivals',as
     {address:next.pubkey,rival:key(4),rivalMint:MINTS[0],stake:12345n,guestStake:67890n,createdAt:now-40},
   ])
   expect(getProgramAccounts).toHaveBeenCalledWith(PROGRAM,{filters:[
-    {dataSize:1109},
+    {dataSize:1110},
     {memcmp:{offset:0,bytes:bs58.encode(discriminator)}},
     {memcmp:{offset:224,bytes:bs58.encode(Uint8Array.of(10))}},
   ]})
