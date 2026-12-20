@@ -66,6 +66,127 @@ fn settlement_accepts_a_fresh_destination_instead_of_a_reassigned_ata() {
     assert!(!safe_recipient(&account, owner, mint));
 }
 
+#[cfg(test)]
+#[test]
+fn settle_once_pays_to_a_non_associated_account() {
+    // Native builds cannot invoke SPL. Exercise the settlement handler and
+    // its recipient constraint separately, with real SPL account layouts.
+    fn info(
+        key: Pubkey,
+        owner: Pubkey,
+        data: Vec<u8>,
+        executable: bool,
+    ) -> &'static AccountInfo<'static> {
+        Box::leak(Box::new(AccountInfo::new(
+            Box::leak(Box::new(key)),
+            true,
+            true,
+            Box::leak(Box::new(1_000_000)),
+            data.leak(),
+            Box::leak(Box::new(owner)),
+            executable,
+        )))
+    }
+    fn state<T: AccountSerialize + AccountDeserialize + Clone + Owner>(
+        value: T,
+    ) -> Account<'static, T> {
+        let mut data = Vec::new();
+        value.try_serialize(&mut data).unwrap();
+        Account::try_from(info(Pubkey::new_unique(), ID, data, false)).unwrap()
+    }
+    let mint = |key| {
+        let mut data = vec![0; 82];
+        data[45] = 1;
+        Box::new(Account::<Mint>::try_from(info(key, token::ID, data, false)).unwrap())
+    };
+    let tokens = |key, owner: Pubkey, mint: Pubkey, amount: u64| {
+        let mut data = vec![0; 165];
+        data[..32].copy_from_slice(mint.as_ref());
+        data[32..64].copy_from_slice(owner.as_ref());
+        data[64..72].copy_from_slice(&amount.to_le_bytes());
+        data[108] = 1;
+        Box::new(Account::<TokenAccount>::try_from(info(key, token::ID, data, false)).unwrap())
+    };
+    let wallet = |key| UncheckedAccount::try_from(info(key, System::id(), vec![], false));
+    let new = Pubkey::new_unique;
+    let (a, b, x, y) = (new(), new(), new(), new());
+    let mut room = state(Room {
+        a,
+        b,
+        mint_a: x,
+        mint_b: y,
+        stake: [500_000_000, 3_000_000],
+        ready: 1,
+        ..Room::default()
+    });
+    room.close_unstarted();
+    let choice = |player, seat| {
+        state(Choice {
+            player,
+            seat,
+            pending: 0,
+            locked: 0,
+            burned: 0,
+        })
+    };
+    let old = tokens(recipient(a, y), new(), y, 0);
+    assert!(!safe_recipient(&old, a, y));
+    let mut c = Settle {
+        payer: Signer::try_from(info(new(), System::id(), vec![], false)).unwrap(),
+        vault_a: tokens(new(), room.key(), x, room.stake[0]),
+        vault_b: tokens(new(), room.key(), y, room.stake[1]),
+        room: Box::new(room),
+        mint_a: mint(x),
+        mint_b: mint(y),
+        aa: tokens(new(), a, x, 0),
+        ab: tokens(new(), a, y, 0),
+        ba: tokens(new(), b, x, 0),
+        bb: tokens(new(), b, y, 0),
+        pool_a: tokens(new(), new(), x, 0),
+        pool_b: tokens(new(), new(), y, 0),
+        league: state(League::default()),
+        pair: state(Pair { counted: false }),
+        a: wallet(a),
+        b: wallet(b),
+        player: wallet(new()),
+        choice_a: choice(a, 0),
+        choice_b: choice(b, 1),
+        token_program: Program::try_from(info(token::ID, new(), vec![], true)).unwrap(),
+        system_program: Program::try_from(info(System::id(), new(), vec![], true)).unwrap(),
+    };
+    assert_ne!(c.ab.key(), old.key());
+    assert!(safe_recipient(&c.ab, a, y));
+    let mut transfers = vec![];
+    let mut closed = vec![];
+    settle_with(
+        &mut c,
+        0,
+        |_, from, to, amount| {
+            if amount > 0 {
+                transfers.push((from.key(), to.key(), amount));
+            }
+            Ok(())
+        },
+        |_, vault, owner| {
+            closed.push((vault.key(), owner.key()));
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        transfers,
+        vec![
+            (c.vault_a.key(), c.aa.key(), 500_000_000),
+            (c.vault_b.key(), c.ab.key(), 2_910_000),
+            (c.vault_b.key(), c.pool_b.key(), 90_000)
+        ]
+    );
+    assert_eq!(closed, vec![(c.vault_a.key(), a), (c.vault_b.key(), b)]);
+    assert!(c.room.settled);
+    assert!(!c.pair.counted);
+    assert!(settle_once(&mut c, 0, 0).is_err());
+}
+
 // Both instructions have the same accounts, with session at different offsets.
 macro_rules! create_accounts {
     ($name:ident, $stakes:ident: $ty:ty) => {
@@ -371,6 +492,35 @@ pub fn recipient(owner: Pubkey, mint: Pubkey) -> Pubkey {
     Pubkey::find_program_address(&[owner.as_ref(), token::ID.as_ref(), mint.as_ref()], &ata).0
 }
 pub fn settle_once(c: &mut Settle, bump: u8, player_bump: u8) -> Result<()> {
+    let (owner, session) = (c.room.a, c.room.session_a);
+    let program = c.token_program.clone();
+    let seeds: &[&[&[u8]]] = &[&[b"room", owner.as_ref(), session.as_ref(), &[bump]]];
+
+    settle_with(
+        c,
+        player_bump,
+        |r, vault, to, amount| send(&program, vault, to, r.to_account_info(), amount, seeds),
+        |r, vault, destination| {
+            close_vault(&program, vault, destination.to_account_info(), r, bump)
+        },
+    )
+}
+
+fn settle_with<'i>(
+    c: &mut Settle<'i>,
+    player_bump: u8,
+    mut transfer: impl FnMut(
+        &Account<'i, Room>,
+        &Account<'i, TokenAccount>,
+        &Account<'i, TokenAccount>,
+        u64,
+    ) -> Result<()>,
+    mut close: impl FnMut(
+        &Account<'i, Room>,
+        &Account<'i, TokenAccount>,
+        &UncheckedAccount<'i>,
+    ) -> Result<()>,
+) -> Result<()> {
     let r = &mut c.room;
     require!(
         r.phase == engine::DONE && !r.settled,
@@ -385,8 +535,6 @@ pub fn settle_once(c: &mut Settle, bump: u8, player_bump: u8) -> Result<()> {
         MeasurementError::BadPhase
     );
     r.settled = true;
-    let seeds: &[&[&[u8]]] = &[&[b"room", r.a.as_ref(), r.session_a.as_ref(), &[bump]]];
-
     let mut fees = [0; 2];
     for (index, vault, own, other, pool, loses, destination) in [
         (
@@ -411,22 +559,9 @@ pub fn settle_once(c: &mut Settle, bump: u8, player_bump: u8) -> Result<()> {
         let (refund, prize, fee) = distribution(vault.amount, r.stake[index], loses)?;
         fees[index] = fee;
         for (to, amount) in [(own, refund), (other, prize), (pool, fee)] {
-            send(
-                &c.token_program,
-                vault,
-                to,
-                r.to_account_info(),
-                amount,
-                seeds,
-            )?;
+            transfer(r, vault, to, amount)?;
         }
-        close_vault(
-            &c.token_program,
-            vault,
-            destination.to_account_info(),
-            r,
-            bump,
-        )?;
+        close(r, vault, destination)?;
     }
     if let Some(index) = c.league.record(&mut c.pair, r)? {
         credit(
