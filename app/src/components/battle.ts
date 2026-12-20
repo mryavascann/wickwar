@@ -1,8 +1,8 @@
 import type { Round } from '../engine/rules'
 import { clips } from '../scene/timeline'
-import {byName,trial,type Side} from '../coins'
+import {byName,playable,type Side} from '../coins'
 
-export function battle(side:Side, round?:Round, rival:Side=trial.find(c=>c.name!==side)!.name) {
+export function battle(side:Side, round?:Round, rival:Side=playable.find(c=>c.name!==side)!.name) {
   const rivalWins = round?.winner === -1
   const attacker = rivalWins ? rival : side
   const line = round ? (rivalWins ? round.b : round.a) : 3

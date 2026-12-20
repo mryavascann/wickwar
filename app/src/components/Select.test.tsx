@@ -4,7 +4,7 @@ import {expect,test} from 'vitest'
 import {coins,playable} from '../coins'
 import {Select} from './Select'
 
-test.each([2,3,4,5,6])('renders %i live cards, keeping the trial and its poses unchanged',count=>{
+test.each([2,3,4,5,6])('renders %i live cards',count=>{
   const roster=playable.slice()
   playable.splice(0,playable.length,...coins.slice(0,count))
   try{
@@ -17,8 +17,8 @@ test.each([2,3,4,5,6])('renders %i live cards, keeping the trial and its poses u
     expect(locked?.previousElementSibling).toBe(buttons.at(-1))
     expect(locked?.querySelector('button, a, [tabindex]')).toBeNull()
     document.body.innerHTML=renderToStaticMarkup(<Select side={null} rival="waiting"/>)
-    expect([...document.querySelectorAll('.roster button b')].map(b=>b.textContent)).toEqual(['BONK','PENGU'])
-    expect([...document.querySelectorAll('.pose svg')].map(s=>s.getAttribute('viewBox'))).toEqual(['497 504 278 451','2 972 307 329'])
+    expect([...document.querySelectorAll('.roster button b')].map(b=>b.textContent)).toEqual(playable.map(c=>c.name))
+    expect([...document.querySelectorAll('.pose svg')].slice(0,2).map(s=>s.getAttribute('viewBox'))).toEqual(['497 504 278 451','2 972 307 329'])
   }finally{playable.splice(0,playable.length,...roster)}
 })
 
@@ -34,4 +34,15 @@ test('a searching host has no assigned opponent until a guest joins',()=>{
   document.body.innerHTML=renderToStaticMarkup(<Select side="WIF" rival="searching"><p>Waiting</p></Select>)
   expect(document.querySelector('.eyebrow')?.textContent).toContain('QUICK MATCH')
   expect(document.querySelector('.slot + .slot')?.textContent).toContain('Searching')
+})
+
+test('trial shows six cards and reveals the actual bot only when found',()=>{
+  document.body.innerHTML=renderToStaticMarkup(<Select side={null} rival="waiting"/>)
+  expect(document.querySelectorAll('.roster.expanded button')).toHaveLength(6)
+  expect(document.querySelector('.locked-fighter')?.textContent).toContain('Season 2')
+  for(const rival of ['searching','found'] as const){
+    document.body.innerHTML=renderToStaticMarkup(<Select side="MEW" otherSide="WIF" rival={rival}/>)
+    expect(document.body.textContent?.includes('WIF')).toBe(rival==='found')
+    if(rival==='found') expect(document.body.textContent).toContain('WIF / MEW')
+  }
 })

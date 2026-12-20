@@ -1,4 +1,4 @@
-import {playable,trial} from '../coins'
+import {playable} from '../coins'
 import depth from './depth.json'
 import { noise } from './effects'
 
@@ -61,8 +61,8 @@ const drawings = (holds: number[]) => holds.map((hold, idx) => ({ idx, hold }))
 const land: Point = [680, 775]
 const moon: Clip = {
   counter: false,
-  move: trial[0].moves[0], attacker: trial[0].character, defender: trial[1].character,
-  effect: elements[trial[0].character], line: 3, airborne: true,
+  move: playable[0].moves[0], attacker: playable[0].character, defender: playable[1].character,
+  effect: elements[playable[0].character], line: 3, airborne: true,
   launch: 48, dive: 84, impact: 96, close: 100, world: 118, end: 252, focus: [800, 640], land,
   drawings: drawings([24, 24, 6, 8, 8, 8, 6, 12, 34, 16, 32, 74]),
   path: {
@@ -93,8 +93,8 @@ function template(attacker: Fighter, move: string, line: number): Clip {
   }
   return {
     ...moon, move, line, attacker, airborne,
-    // Trial and standalone preview default. Live duels supply the room opponent.
-    defender: trial.find(c => c.character !== attacker)!.character, effect: elements[attacker],
+    // Standalone preview default. Matches supply the actual opponent.
+    defender: playable.find(c => c.character !== attacker)!.character, effect: elements[attacker],
     drawings: drawings([18, 18, 12, 9, 9, 9, 9, 12, 34, 16, 32, 74]),
     path: { ...moon.path, control: [550, airborne ? apexY - 70 : 870], apex },
     camera: [

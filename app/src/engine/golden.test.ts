@@ -43,7 +43,7 @@ test.each(thresholds)('replay truncates both signs toward zero at %i ppm', (limi
       pengu[i] /= 2
       bonk[i] = 10_000_000 + (i === 9 ? 1 : -1) * (limit * 10 + offset)
     }
-    const game = choose(start({ bonk, pengu, source: 'boundary', start: 0 }, 1), line)
+    const game = choose(start({ bonk, pengu, source: 'boundary', start: 0 }, 1, 'BONK', 'PENGU'), line)
     const path = pathFor(game)
     const magnitude = offset < 0 ? limit - 1 : limit
     expect([path[1], path[40]]).toEqual([magnitude, -magnitude])

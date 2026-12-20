@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { statSync } from 'node:fs'
 import table from '../data/lines.json'
 const lines=table['0-1']
 import replays from '../data/replays.json'
@@ -63,7 +64,7 @@ describe('calibration', () => {
     expect(lines[1]).toBeGreaterThan(lines[0]!)
     expect(lines[2]).toBeGreaterThan(lines[1]!)
     expect(replays.length).toBeGreaterThanOrEqual(30)
-    expect(new TextEncoder().encode(JSON.stringify(replays)).length).toBeLessThan(600000)
+    expect(statSync(new URL('../data/replays.json', import.meta.url)).size).toBeLessThan(600000)
     const lastStart = new Map<string, number>()
     for (const { source, start, bonk, pengu } of replays) {
       expect(start - (lastStart.get(source) ?? -Infinity)).toBeGreaterThanOrEqual(100)
@@ -72,6 +73,24 @@ describe('calibration', () => {
       expect(pengu).toHaveLength(200)
       expect([...bonk, ...pengu].every((price) => Number.isSafeInteger(price) && price > 0)).toBe(true)
       expect(bonk.some((price) => price !== bonk[0]) || pengu.some((price) => price !== pengu[0])).toBe(true)
+    }
+  })
+
+  it('keeps the original pair and ships active six-coin recordings from both TEE windows', () => {
+    const characters = ['bonk', 'pengu', 'wif', 'popcat', 'fartcoin', 'mew']
+    expect(replays.filter(r => !('wif' in r))).toHaveLength(33)
+    for (const source of ['tee-1220-1437', 'tee-1220-1634']) {
+      const window = replays.filter(r => r.source === source)
+      expect(window.length).toBeGreaterThan(0)
+      for (const { start, source: _, ...prices } of window) {
+        expect(Number.isInteger(start * 2)).toBe(true)
+        expect(Object.keys(prices).sort()).toEqual([...characters].sort())
+        for (const series of Object.values(prices)) {
+          expect(series).toHaveLength(200)
+          expect(series.every((p: number) => Number.isSafeInteger(p) && p > 0)).toBe(true)
+          expect(new Set(series).size).toBeGreaterThan(1)
+        }
+      }
     }
   })
 })

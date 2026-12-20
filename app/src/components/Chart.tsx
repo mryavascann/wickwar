@@ -1,13 +1,12 @@
 import { lines } from '../engine/rules'
 import { pathFor, remaining, type Match } from '../engine/match'
 import { rate } from '../engine/bots'
-import {pairLines,trialPair} from '../coins'
-const q=pairLines(0,1)
 
 export const label = (line:number) => line>0 ? '+'+line : String(line)
 export const keys = [...lines].reverse()
 
 export function Chart({game,selected,onPick,paused}:{game:Match,paused?:boolean,selected:number|null,onPick:(d:number)=>void}) {
+  const q=game.thresholds
   const count = game.phase==='pick'?1:game.phase==='candle'?1+Math.floor(game.elapsed/500):41
   const path = pathFor(game).slice(0,count)
   const available = remaining(game)
@@ -21,7 +20,7 @@ export function Chart({game,selected,onPick,paused}:{game:Match,paused?:boolean,
   const points = path.map((v,i)=>[i*2.5,y(v)].join(',')).join(' ')
   return <div className="chart">
     <div className="plot">
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-label={trialPair+' relative price path'}>
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-label={game.pair+' relative price path'}>
         <polyline points={points} fill="none" stroke="#fff" strokeWidth="2.5" vectorEffect="non-scaling-stroke"/>
       </svg>
       <i style={{left:(count-1)*2.5+'%',top:y(path[count-1])+'%'}}/>

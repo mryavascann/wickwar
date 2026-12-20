@@ -1,10 +1,9 @@
 ﻿import {useEffect,useState} from 'react'
 import type {Side} from './Fighter'
-import {trialPair} from '../coins'
 import {Pose} from './Select'
 
-const steps=[
-  'Watch the '+trialPair+' chart. Each round is one 20-second candle from a recorded market.',
+const steps=(pair:string)=>[
+  'Watch the '+pair+' chart. Each round is one 20-second candle from a recorded market.',
   'Pick a line. The farther it is, the harder you hit and the harder it is to reach.',
   'Each line burns after one use. Save a strong move for the next round.',
   'If the price touches your line, you hit. Both hit? The farther line wins.',
@@ -20,15 +19,16 @@ export function dismiss(mode:'trial'|'live'){
   try{localStorage.setItem('wickwar.guide.'+mode,'1')}catch{/* Storage may be blocked. */}
 }
 
-type Props={live:true,round:number}|{live?:false,side:Side,step:number,next:()=>void,skip:()=>void}
+type Props={live:true,round:number}|{live?:false,pair:string,side:Side,step:number,next:()=>void,skip:()=>void}
 export function Guide(props:Props){
   if(props.live) return <div className="live-tip">{tips[props.round]}</div>
   return <Dialogue {...props} key={props.step}/>
 }
 
-function Dialogue({side,step,next,skip}:Extract<Props,{side:Side}>){
+function Dialogue({pair,side,step,next,skip}:Extract<Props,{side:Side}>){
   const [fallback,setFallback]=useState(false)
-  const line=steps[step]
+  const lines=steps(pair)
+  const line=lines[step]
   const [count,setCount]=useState(()=>window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?line.length:0)
   useEffect(()=>{
     if(count>=line.length) return
@@ -37,7 +37,7 @@ function Dialogue({side,step,next,skip}:Extract<Props,{side:Side}>){
   },[count>=line.length])
   return <section className="guide" role="dialog" aria-label="How to play">
     {fallback?<Pose side={side}/>:<img src={import.meta.env.BASE_URL+'art/portrait/'+side.toLowerCase()+'.webp'} onError={()=>setFallback(true)} alt=""/>}
-    <strong>{side}　{step+1} / {steps.length}</strong>
+    <strong>{side}　{step+1} / {lines.length}</strong>
     <button onClick={skip}>Skip</button>
     <p aria-label={line}>{line.slice(0,count)}</p>
     <button autoFocus aria-label="Next" onClick={next}>▶</button>

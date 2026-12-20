@@ -16,11 +16,6 @@
 .network{position:fixed;background:#0b1021cd;color:var(--lime);padding:4px;inset:0 auto auto 50%;translate:-50% 0;white-space:nowrap;font-size:11px}
 .duel.game nav strong{display:none}
 .duel.game nav a{font-size:12px}
-.game.lobby{overflow-y:auto}
-.lobby .city{position:fixed}
-.lobby .logo{position:relative;margin-top:9dvh;top:auto}
-.lobby .logo h1{font-size:min(13vw,11dvh)}
-.lobby .slots{top:34%;padding:0 2%;pointer-events:none}
 .lobby .intro{position:relative;margin:4dvh auto 0;width:min(48%,520px);background:#080f20dc;padding:12px}
 .lobby .intro p{margin:10px auto;color:white}
 .lobby footer,.lobby .receipts,.lobby>.hint,.lobby [role=status]:not(:empty),.lobby [role=alert]{background:#090f20d9;color:white;padding:6px;width:fit-content;margin:10px auto}
@@ -37,7 +32,6 @@
 .live-battle table{top:45%;max-height:38dvh}
 .live-battle :is(td,th){padding:1dvh 0}
 @media(max-width:800px){
- .lobby .slots{position:relative;top:auto;height:21dvh;justify-content:space-around;margin-top:2dvh}
  .lobby .intro{width:94%}
  .network{left:auto;right:0;translate:none;font-size:10px;white-space:normal;max-width:100%}
  .duel.game .music{top:24px}
@@ -53,7 +47,6 @@
 .duel.playing:has(.live-stage.reveal) :is(.results,table){visibility:hidden}
 @media(max-width:480px){
  .duel.playing{--top:64px;--hud:134px}
- .lobby .logo{margin-top:68px}
  .duel.playing nav{max-width:65%}
  .duel.playing .hint{font-size:10px}
 }
@@ -62,7 +55,6 @@
  .duel.playing .live-picks button{padding-block:0}
 }
 
-.lobby .roster{position:relative;bottom:auto;margin:2dvh auto 0;width:min(48%,520px)}
 .lobby .roster button{width:44%;height:clamp(110px,16dvh,158px);vertical-align:top}
 .lobby .roster button[aria-pressed=true]{border-color:var(--lime);box-shadow:0 0 0 2px var(--lime)}
 .lobby .roster button:disabled[aria-pressed=true]{opacity:1}
@@ -77,12 +69,6 @@
 .entry-actions + small{display:block;margin:6px auto;color:var(--muted);line-height:1.4}
 .lobby .intro h2 span{color:var(--lime);font-variant-numeric:tabular-nums}
 .lobby .intro p[role=alert]{color:#ffab90}
-@media(max-width:800px){
- .lobby .roster{width:94%}
- .lobby .slots{height:17dvh}
- .lobby .slot{width:44%}
- .lobby .slot .pose{min-height:0}
-}
 .wallets{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center}
 .wallets small{width:100%;text-align:center;opacity:.75;letter-spacing:.08em;text-transform:uppercase}
 .wallets.none{flex-direction:column}
@@ -91,17 +77,3 @@ button.wallet{display:inline-flex;align-items:center;gap:8px}
 button.wallet img{width:20px;height:20px;border-radius:5px}
 .lobby .intro .ready{font-size:clamp(24px,4vw,34px);letter-spacing:.08em}
 .lobby .ready~small strong,.lobby .intro h2~small strong{color:var(--lime);font-variant-numeric:tabular-nums}
-
-.lobby .roster.expanded{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.lobby .roster.expanded h2{grid-column:1/-1}
-.lobby .roster.expanded button{margin:0;padding:0;width:100%;min-width:0;transform:skew(-3deg);display:flex;flex-direction:column;height:auto;min-height:0}
-.lobby .roster.expanded :is(.turntable-card,.pose){position:static;width:100%;height:clamp(76px,11dvh,112px);transform:skew(3deg)}
-.lobby .roster.expanded b{position:static;width:100%;margin-top:auto;font-size:clamp(13px,1.4vw,18px)}
-.lobby .roster.expanded small{line-height:1.2}
-.lobby .locked-fighter{grid-column:1/-1;display:flex;align-items:center;justify-content:center;gap:10px;
-  min-width:0;padding:8px;background:#11182bea;border:1px dashed #79829a;border-radius:3px;color:#c8d2e5}
-.lobby .locked-fighter span{font:400 24px/1 var(--display-font)}
-.lobby .roster .locked-fighter b{position:static;width:auto;margin:0;padding:0;background:none;font-size:13px}
-@media(min-width:801px){
- .lobby .roster.expanded{grid-template-columns:repeat(3,minmax(0,1fr))}
-}

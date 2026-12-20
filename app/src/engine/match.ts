@@ -1,12 +1,27 @@
 import { lines, outcome, play, score, type Round } from './rules'
 import { pick, seeded } from './bots'
-import {pairLines} from '../coins'
-const q=pairLines(0,1)
+import {byName, pairLines, playable, type Side} from '../coins'
 
-type Recording = {bonk:number[], pengu:number[], source:string, start:number}
+type Character = Lowercase<Side>
+export type Recording = Partial<Record<Character,number[]>> & {source:string, start:number}
+
+export function opponentFor(side:Side, random=Math.random):Side {
+  const others=playable.filter(c=>c.name!==side)
+  return others[Math.floor(random()*others.length)].name
+}
+
+export function recordingFor(tapes:Recording[], side:Side, rival:Side, random=Math.random) {
+  const a=byName(side).character, b=byName(rival).character
+  const eligible=tapes.filter(t=>t[a] && t[b])
+  if(!eligible.length) throw Error('No recording for this pair')
+  return eligible[Math.floor(random()*eligible.length)]
+}
+
 export const duration = {pick:4000, candle:20000, reveal:2000, done:0}
 export type Match = {
-  recording: Recording
+  prices: [number[],number[]]
+  pair: string
+  thresholds: number[]
   seed: number
   history: Round[]
   phase: keyof typeof duration
@@ -16,8 +31,16 @@ export type Match = {
   excluded?: number
 }
 
-export function start(recording:Recording, seed:number):Match {
-  return { recording, seed, history:[], phase:'pick', elapsed:0, line:null, bot:null }
+export function start(recording:Recording, seed:number, side:Side, rival:Side):Match {
+  const [a,b]=[byName(side),byName(rival)].sort((x,y)=>x.index-y.index)
+  const first=recording[a.character], second=recording[b.character]
+  if(!first || !second) throw Error('Missing pair prices')
+  return {prices:[first,second], pair:a.name+' / '+b.name, thresholds:pairLines(a.index,b.index),
+    seed, history:[], phase:'pick', elapsed:0, line:null, bot:null}
+}
+
+function nextPick(g:Match, history:Round[]):Match {
+  return {...g,history,phase:'pick',elapsed:0,line:null,bot:null,excluded:undefined}
 }
 
 export function roundIndex(g:Match) {
@@ -25,15 +48,15 @@ export function roundIndex(g:Match) {
 }
 
 export function pathFor(g:Match) {
-  const {bonk,pengu} = g.recording
+  const [a,b] = g.prices
   // Four seconds for picks before each candle. Reveals pause the tape.
   const first = 48 * roundIndex(g) + 8
   // Match Rust's signed integer division, including exact threshold touches.
-  const b0 = BigInt(bonk[first])
-  const p0 = BigInt(pengu[first])
+  const a0 = BigInt(a[first])
+  const b0 = BigInt(b[first])
   return Array.from({length:41}, (_,i)=>{
-    const current = BigInt(bonk[first+i]) * p0
-    const base = b0 * BigInt(pengu[first+i])
+    const current = BigInt(a[first+i]) * b0
+    const base = a0 * BigInt(b[first+i])
     return Number((current - base) * 1_000_000n / base)
   })
 }
@@ -61,12 +84,12 @@ function transition(g:Match):Match {
       return {...g, phase:'candle', elapsed:0, line:g.line ?? suggested(g), bot}
     }
     case 'candle': {
-      const round = play(history,g.line!,g.bot!,pathFor(g),q)
+      const round = play(history,g.line!,g.bot!,pathFor(g),g.thresholds)
       return {...g, phase:'reveal', elapsed:0, history:[...history,round]}
     }
     case 'reveal':
       return outcome(history)===null
-        ? {...start(g.recording,g.seed),history}
+        ? nextPick(g,history)
         : {...g, phase:'done', elapsed:0}
     case 'done': return g
   }
@@ -85,5 +108,5 @@ export function advance(game:Match, ms:number):Match {
 
 export function retry(g:Match):Match {
   if (g.phase!=='done') return g
-  return {...start(g.recording,g.seed),history:g.history.slice(0,-1),bot:g.bot,excluded:g.line!}
+  return {...nextPick(g,g.history.slice(0,-1)),bot:g.bot,excluded:g.line!}
 }

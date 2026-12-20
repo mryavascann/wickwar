@@ -1,15 +1,14 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import {coins,trial,trialPair} from './coins'
+import {coins} from './coins'
 import { Fighter, type Side } from './components/Fighter'
 import { Chart, keys, label } from './components/Chart'
 import { battle } from './components/battle'
 import { RoundBanner } from './components/RoundBanner'
 import { Scene } from './scene/Scene'
 import { clips } from './scene/timeline'
-import { advance, choose, duration, remaining, retry, roundIndex, start, suggested, type Match } from './engine/match'
+import { advance, choose, duration, remaining, retry, roundIndex, opponentFor, recordingFor, start, suggested, type Match } from './engine/match'
 import { score, outcome } from './engine/rules'
-import recordings from './data/replays.json'
 import '@fontsource/bangers/latin-400.css'
 import '@fontsource/reggae-one/latin-400.css'
 import './style.css'
@@ -25,9 +24,18 @@ const preview = params.get('scene')
 const previewDefender = coins.find(c => c.playable && c.character === params.get('defender'))?.character
 const debug = params.get('debug')==='1'
 const Live=lazy(()=>import('./live/Live'))
+// The recorded prices are large: keep them out of the main bundle and fetch
+// them as soon as the free trial page opens, while the player picks a fighter.
+type Tape = Parameters<typeof recordingFor>[0][number]
+let tapes: Tape[] | null = null
+let pending: Promise<Tape[]> | null = null
+const loadTapes = () => pending ??= import('./data/replays.json').then(m => (tapes = m.default as Tape[]))
+if(!params.has('live') && !preview) void loadTapes()
 
 function App(){
-  const [side,setSide] = useState<Side|null>(null)
+  const [fighters,setFighters] = useState<{side:Side,opponent:Side}|null>(null)
+  const side=fighters?.side ?? null
+  const opponent=fighters?.opponent
   const [game,setGame] = useState<Match|null>(null)
   const [auto,setAuto] = useState(true)
   const [speed,setSpeed] = useState(2)
@@ -37,17 +45,21 @@ function App(){
   const teaching=step!==null
   function skip(){dismiss('trial');setStep(null)}
   useEffect(()=>{
-    if(!side || game) return
+    if(!side || !opponent || game) return
+    let live=true
     const foundId=setTimeout(()=>setFound(true),1200)
-    const fightId=setTimeout(()=>begin(side),2100)
-    return ()=>{clearTimeout(foundId);clearTimeout(fightId)}
-  },[side,game,help])
+    const fightId=setTimeout(()=>{
+      if(tapes) begin(side,opponent,tapes)
+      else void loadTapes().then(list=>{ if(live) begin(side,opponent,list) })
+    },2100)
+    return ()=>{live=false;clearTimeout(foundId);clearTimeout(fightId)}
+  },[side,opponent,game,help])
   const [ready,setReady] = useState<string|null>(null)
   const phase = game?.phase
   const playing = !!game && phase!=='done'
   const rounds = game?.history ?? []
   const last = rounds.at(-1)
-  const clip = playing && side ? battle(side,phase==='reveal' ? last : undefined) : null
+  const clip = playing && side ? battle(side,phase==='reveal' ? last : undefined,opponent) : null
   const sceneId = clip ? rounds.length + (clip.idle ? '-idle' : '-reveal') : null
   const onReady = useCallback(()=>setReady(sceneId),[sceneId])
   const loaded = playing && !teaching && ready===sceneId
@@ -85,19 +97,17 @@ function App(){
     window.addEventListener('keydown',key)
     return ()=>window.removeEventListener('keydown',key)
   },[game,auto,teaching])
-  function begin(s:Side){
+  function begin(s:Side,rival:Side,list:Tape[]){
     setReady(null)
-    setSide(s)
     if(firstTime('trial') || help) setStep(0)
     setHelp(false)
-    setGame(start(recordings[Math.floor(Math.random()*recordings.length)],Math.floor(Math.random()*2**32)))
+    setGame(start(recordingFor(list,s,rival),Math.floor(Math.random()*2**32),s,rival))
   }
-  const opponent = trial.find(c=>c.name!==side)!.name
   const [a,b] = score(rounds)
   const shown = phase==='reveal'||phase==='done'
   const selected = game && phase==='pick' && auto ? suggested(game) : game?.line ?? null
   const result=phase==='done'?outcome(rounds):null
-  return <main className={'game '+(playing?'playing':'')} data-step={step??undefined}>
+  return <main className={'game '+(playing?'playing':!side?'lobby':'')} data-step={step??undefined}>
       <Music track={!game?'menu':playing?'battle':result===1?'win':result===-1?'lose':'menu'}/>
       <nav>
         {!game ? <><a className="live-link" href="?live">Live duel</a>
@@ -105,7 +115,7 @@ function App(){
           <small>Free trial · Bot · Recorded prices</small>}
         <div className="speed">{[1,2].map(s=><button key={s} aria-pressed={speed===s} onClick={()=>setSpeed(s)}>{s}x</button>)}</div>
       </nav>
-      {!game || !side ? <Select side={side} rival={found?'found':side?'searching':'waiting'} onPick={setSide} help={help}/> : <>
+      {!game || !side || !opponent ? <Select otherSide={opponent} side={side} rival={found?'found':side?'searching':'waiting'} onPick={side=>setFighters({side,opponent:opponentFor(side)})} help={help}/> : <>
         <div className="board">
           <div><Fighter side={side}/><b>You · {side}</b></div>
           <div><small>{phase==='done'?'FINAL':roundIndex(game)===3?'OVERTIME':'ROUND '+(roundIndex(game)+1)+' / 3'}</small>
@@ -118,12 +128,12 @@ function App(){
           <table><thead><tr><th>Round</th><th>You</th><th>Bot</th><th>Result</th></tr></thead>
             <tbody>{rounds.map((r,i)=><tr key={i}><td>{i===3?'OT':i+1}</td><td>{label(r.a)} · {hit(r.hitA)}</td><td>{label(r.b)} · {hit(r.hitB)}</td><td>{verdict(r.winner)}</td></tr>)}</tbody>
           </table>
-          <button className="primary" onClick={()=>{setFound(false);setSide(null);setGame(null);setAuto(true)}}>Play again</button>
+          <button className="primary" onClick={()=>{setFound(false);setFighters(null);setGame(null);setAuto(true)}}>Play again</button>
           <button className="secondary" onClick={()=>{setAuto(false);setGame(retry(game))}}>Replay last round with a different line</button>
         </section> : <>
           <div className="status" aria-live="polite">
             <b className={shown && last?.hitA?'hit':''}>{selected===null?'—':label(selected)} {shown && hit(last!.hitA)}</b>
-            <strong>{shown?verdict(last!.winner):phase==='pick'?'Pick a line':trialPair} {!shown && Math.ceil((duration[game.phase]-game.elapsed)/1000)+'s'}</strong>
+            <strong>{shown?verdict(last!.winner):phase==='pick'?'Pick a line':game.pair} {!shown && Math.ceil((duration[game.phase]-game.elapsed)/1000)+'s'}</strong>
             <b className={shown && last?.hitB?'hit':''}>{shown?label(game.bot!)+' '+hit(last!.hitB):'?'}</b>
           </div>
           <div className={shown?'arena reveal':'arena'}>
@@ -135,7 +145,7 @@ function App(){
             setAuto(e.target.checked)
             if(game.phase==='pick') setGame({...game,line:null})
           }}/> Pick for me</label><small>Click a line or press 1–7</small></div>
-          {step!==null && <Guide side={side} step={step} skip={skip} next={()=>step===5?skip():setStep(step+1)}/>}
+          {step!==null && <Guide pair={game.pair} side={side} step={step} skip={skip} next={()=>step===5?skip():setStep(step+1)}/>}
         </>}
       </>}
     </main>

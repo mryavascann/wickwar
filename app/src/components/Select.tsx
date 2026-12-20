@@ -2,7 +2,7 @@ import {useState,type ReactNode} from 'react'
 import type {Side} from './Fighter'
 import {Turntable} from './Turntable'
 
-import {byName,playable,trial} from '../coins'
+import {byName,playable} from '../coins'
 
 // Clip a single idle pose or front view from its sheet.
 export function Pose({side}:{side:Side}){
@@ -30,15 +30,13 @@ type Props={
   children?:ReactNode
 }
 export function Select({side,otherSide,rival,onPick,children,help,cards}:Props){
-  const rosterCoins=cards?playable:trial
-  const quick=!!(cards || children) && !otherSide
-  const other=otherSide??(quick?null:trial.find(c=>c.name!==side)!.name)
-  const pair=side && other?[byName(side),byName(other)].sort((a,b)=>a.index-b.index):trial
+  const other=otherSide && (children || cards || rival==='found') ? otherSide : null
+  const pair=side && other?[byName(side),byName(other)].sort((a,b)=>a.index-b.index):null
   const [pick,setPick]=useState<{side:Side,count:number}>()
   const [showHint,setShowHint]=useState(true)
-  const roster=<div className={'roster'+(rosterCoins.length>2?' expanded':'')}>
+  const roster=<div className={'roster'+(playable.length>2?' expanded':'')}>
     <h2>{help?'Pick your guide':'Choose your fighter'}</h2>
-    {rosterCoins.map(({name:s,index:i,color})=><button key={s}
+    {playable.map(({name:s,index:i,color})=><button key={s}
       style={i<2?undefined:{background:'linear-gradient(120deg,#222941,'+color+')',borderColor:side===s?undefined:color}} disabled={cards?.disabled}
       aria-pressed={cards?side===s:undefined} onClick={()=>{
         setPick(previous=>({side:s,count:(previous?.count??0)+1}))
@@ -46,16 +44,16 @@ export function Select({side,otherSide,rival,onPick,children,help,cards}:Props){
       }}>
       <Turntable side={s} fallback={<Pose side={s}/>}/><b>{s}{cards?.labels && <small>{cards.labels[i]}</small>}</b>
     </button>)}
-    {cards && <div className="locked-fighter">
+    <div className="locked-fighter">
       <span aria-hidden="true">?</span><b>Season 2 fighter · community vote</b>
-    </div>}
+    </div>
     {!cards && <p>Free trial · Hit the farthest line in 20 seconds.</p>}
   </div>
   return <section className="select">
     <div className="city"/>
     <div className="logo">
       <h1>WICK<em>WAR</em></h1>
-      <div className="eyebrow">{quick?'QUICK MATCH':pair.map(c=>c.name).join(' / ')} · BEST OF THREE</div>
+      <div className="eyebrow">{pair?pair.map(c=>c.name).join(' / '):children || cards?'QUICK MATCH':'FREE TRIAL'} · BEST OF THREE</div>
     </div>
     <div className="slots" aria-live="polite">
       {[side,rival==='found'?other:null].map((fighter,i)=>

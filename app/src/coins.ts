@@ -5,7 +5,7 @@ const minimums=[500_000_000n,3_000_000n,100_000n,400_000_000n,150_000n,4_000_000
 export type Side=typeof names[number]
 function coin(index:number,mint:string,decimals:number,feed:string,color:string,faucet:bigint,
   playable=false,moves?:string[],pose?:readonly [string,number,number],poseSheet=moves?.[0]){
-  const name=names[index], character=name.toLowerCase()
+  const name=names[index], character=name.toLowerCase() as Lowercase<Side>
   return {index,minStake:minimums[index],name,character,mint,decimals,feed,color,playable,pose,poseSheet,
     faucet:faucet*10n**BigInt(decimals),
     moves:moves??['up3','up2','up1','center','down1','down2','down3'].map(move=>character+'-'+move)}
@@ -25,8 +25,6 @@ export const coins=[
     ['moon-claw','rising-scratch','scarf-flip','mew-tap','tail-sweep','shadow-step','nine-lives'],['50 15 283 442',1672,941],'turn'),
 ]
 export const playable=coins.filter(c=>c.playable)
-export const trial=coins.slice(0,2)
-export const trialPair=trial.map(c=>c.name).join(' / ')
 export const byName=(side:Side)=>coins.find(c=>c.name===side)!
 export function pairLines(a:number,b:number){
   const key=[Math.min(a,b),Math.max(a,b)].join('-')
