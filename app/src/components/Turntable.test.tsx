@@ -121,3 +121,55 @@ test.each([false,true])('picking P1 ends facing forward with reduced motion set 
   act(()=>vi.advanceTimersByTime(525))
   expect(angle()).toBe(0)
 })
+
+function withMouse(fine=true){
+  vi.stubGlobal('matchMedia',(query:string)=>({matches:fine && query.includes('hover'),media:query,
+    addEventListener(){},removeEventListener(){}}))
+  vi.stubGlobal('innerWidth',1000)
+}
+function centerAt(element:HTMLElement,x:number){
+  element.getBoundingClientRect=()=>({left:x-50,right:x+50,top:0,bottom:100,width:100,height:100,x:x-50,y:0,toJSON(){}}) as DOMRect
+}
+function look(x:number){
+  const event=new MouseEvent('pointermove',{clientX:x,clientY:300})
+  Object.defineProperty(event,'pointerType',{value:'mouse'})
+  act(()=>window.dispatchEvent(event))
+}
+
+test('the fighter looks toward the mouse and faces you when it is near',()=>{
+  withMouse()
+  render()
+  load(host.querySelectorAll('.slot')[0])
+  centerAt(control(),500)
+  look(500); expect(angle()).toBe(0)
+  look(400); expect(angle()).toBe(45)
+  look(40); expect(angle()).toBe(90)
+  look(600); expect(angle()).toBe(315)
+  look(990); expect(angle()).toBe(270)
+})
+
+test('a drag wins over the mouse for a moment, then the fighter follows again',()=>{
+  vi.useFakeTimers()
+  withMouse()
+  render()
+  load(host.querySelectorAll('.slot')[0])
+  const element=control()
+  centerAt(element,500)
+  pointer(element,'pointerdown',500)
+  pointer(element,'pointermove',660)
+  pointer(element,'pointerup',660)
+  const dragged=angle()
+  expect(dragged).toBe(180)
+  look(990); expect(angle()).toBe(dragged)
+  act(()=>vi.advanceTimersByTime(3000))
+  look(990); expect(angle()).toBe(270)
+})
+
+test('touch screens keep drag only',()=>{
+  withMouse(false)
+  render()
+  load(host.querySelectorAll('.slot')[0])
+  centerAt(control(),500)
+  look(40)
+  expect(angle()).toBe(0)
+})

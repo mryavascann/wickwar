@@ -6,6 +6,7 @@ const columns=4
 const rows=2
 const frames=columns*rows
 const step=40
+const pause=2500
 const wrap=(frame:number)=>(frame%frames+frames)%frames
 
 type Props={
@@ -22,6 +23,9 @@ export function Turntable({side,fallback,interactive=false,spin,onDrag}:Props){
   const [frame,setFrame]=useState(0)
   const drag=useRef<{id:number,x:number}|null>(null)
   const timer=useRef<number|undefined>(undefined)
+  const slot=useRef<HTMLDivElement>(null)
+  const held=useRef(false)
+  const release=useRef<number|undefined>(undefined)
   const available=ratio>0 && !failed
   const active=interactive && available
 
@@ -29,6 +33,31 @@ export function Turntable({side,fallback,interactive=false,spin,onDrag}:Props){
     window.clearInterval(timer.current)
     timer.current=undefined
   }
+
+  // After a drag or a key press the fighter keeps the chosen angle for a moment.
+  function hold(){
+    held.current=true
+    window.clearTimeout(release.current)
+    release.current=window.setTimeout(()=>{held.current=false},pause)
+  }
+  useEffect(()=>()=>window.clearTimeout(release.current),[])
+
+  // With a mouse, the fighter turns its face toward the cursor: front when the
+  // cursor is over it, a three-quarter view nearby and its side further away.
+  useEffect(()=>{
+    if(!active || !window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) return
+    function follow(event:globalThis.PointerEvent){
+      if(event.pointerType!=='mouse' || drag.current || held.current || timer.current!==undefined) return
+      const box=slot.current?.getBoundingClientRect()
+      if(!box?.width) return
+      const offset=event.clientX-(box.left+box.width/2)
+      const distance=Math.abs(offset)
+      const near=distance<box.width*2.5
+      setFrame(distance<box.width/2?0:offset<0?(near?1:2):(near?7:6))
+    }
+    window.addEventListener('pointermove',follow)
+    return ()=>window.removeEventListener('pointermove',follow)
+  },[active])
 
   useEffect(()=>{
     if(!active || !spin) return
@@ -46,6 +75,7 @@ export function Turntable({side,fallback,interactive=false,spin,onDrag}:Props){
   function startDrag(event:PointerEvent<HTMLDivElement>){
     if(event.button!==0 || drag.current) return
     stopSpin()
+    hold()
     drag.current={id:event.pointerId,x:event.clientX}
     event.currentTarget.setPointerCapture?.(event.pointerId)
   }
@@ -61,20 +91,23 @@ export function Turntable({side,fallback,interactive=false,spin,onDrag}:Props){
   }
 
   function endDrag(event:PointerEvent<HTMLDivElement>){
-    if(drag.current?.id===event.pointerId) drag.current=null
+    if(drag.current?.id!==event.pointerId) return
+    drag.current=null
+    hold()
   }
 
   function turnWithKey(event:KeyboardEvent<HTMLDivElement>){
     if(event.key!=='ArrowLeft' && event.key!=='ArrowRight') return
     event.preventDefault()
     stopSpin()
+    hold()
     const direction=event.key==='ArrowRight'?1:-1
     setFrame(previous=>wrap(previous+direction))
   }
 
   return <>
     {!available && fallback}
-    {!failed && <div className={interactive?'turntable-slot':'turntable-card'} hidden={!available}
+    {!failed && <div ref={slot} className={interactive?'turntable-slot':'turntable-card'} hidden={!available}
       {...(active && {
         role:'slider',tabIndex:0,'aria-label':`Turn ${side}`,
         'aria-valuemin':0,'aria-valuemax':315,'aria-valuenow':frame*45,'aria-valuetext':`${frame*45} degrees`,
