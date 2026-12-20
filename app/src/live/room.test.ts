@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { decodeRoom } from './room'
 
 test('reads the Anchor room at a non-zero offset with exact stakes and signed samples', () => {
-  const bytes = new Uint8Array(1129).subarray(11)
+  const bytes = new Uint8Array(1145).subarray(11)
   const view = new DataView(bytes.buffer, bytes.byteOffset)
   bytes.set([156,199,67,27,222,23,185,94])
   bytes[8] = 12
@@ -28,9 +28,12 @@ test('reads the Anchor room at a non-zero offset with exact stakes and signed sa
   view.setUint16(1062, 61, true)
   bytes[1108] = 22
   view.setBigInt64(1109, 1520n, true)
-  bytes[1117] = 3
+  view.setBigInt64(1117, 1529n, true)
+  view.setBigInt64(1125, 1530n, true)
+  bytes[1133] = 3
   const room = decodeRoom(bytes)
   expect(room.game.lockTime).toBe(1520)
+  expect(room.game.lastPublished).toEqual([1529,1530])
   expect(room.ready).toBe(3)
   expect([room.a,room.sessionB,room.mintB,room.crank].map(k=>k.toBytes()[0])).toEqual([12,54,61,32])
   expect(room).toMatchObject({stake:[2n**63n + 7n,31n], createdAt:1234, phase:2, settled:false})
@@ -46,7 +49,7 @@ test('reads the Anchor room at a non-zero offset with exact stakes and signed sa
 })
 
 test('refuses unrelated, truncated and out-of-range room accounts', () => {
-  const bytes = new Uint8Array(1118)
+  const bytes = new Uint8Array(1134)
   bytes[224] = 10
   expect(()=>decodeRoom(bytes)).toThrow()
   bytes.set([156,199,67,27,222,23,185,94])

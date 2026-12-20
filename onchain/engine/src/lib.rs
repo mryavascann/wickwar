@@ -94,6 +94,7 @@ pub struct Game {
     pub tick_count: u16,
     pub fresh_bits: [u8; 45],
     pub lock_time: i64,
+    pub last_published: [i64; 2],
 }
 
 impl Default for Game {
@@ -121,6 +122,7 @@ impl Default for Game {
             tick_count: 0,
             fresh_bits: [0; 45],
             lock_time: 0,
+            last_published: [0; 2],
         }
     }
 }
@@ -180,13 +182,22 @@ impl Game {
         pair: Option<OraclePair>,
         lines: [i32; 3],
     ) -> bool {
+        let pair = pair.filter(|p| {
+            p.published[0] >= self.last_published[0] && p.published[1] >= self.last_published[1]
+        });
         let prices = pair.filter(|p| match self.phase {
             // Future publications are invalid, so the locking tick cannot open.
             SELECT => !self.expired(slot, time),
             OPENING => p.published.iter().all(|&t| t > self.lock_time),
             _ => true,
         });
-        self.tick_with_thresholds(choices, slot, time, prices.map(|p| p.prices), lines, lines)
+        if !self.tick_with_thresholds(choices, slot, time, prices.map(|p| p.prices), lines, lines) {
+            return false;
+        }
+        if let Some(p) = prices {
+            self.last_published = p.published;
+        }
+        true
     }
 
     /// Replay prevalidated prices. None denotes a failed oracle validation.

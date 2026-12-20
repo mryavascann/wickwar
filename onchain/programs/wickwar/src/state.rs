@@ -151,6 +151,7 @@ pub struct Board {
     pub tick_count: u16,
     pub fresh_bits: [u8; 45],
     pub lock_time: i64,
+    pub last_published: [i64; 2],
 }
 impl Default for Board {
     fn default() -> Self {
@@ -182,6 +183,7 @@ impl From<engine::Game> for Board {
             tick_count: g.tick_count,
             fresh_bits: g.fresh_bits,
             lock_time: g.lock_time,
+            last_published: g.last_published,
         }
     }
 }
@@ -210,6 +212,7 @@ impl From<&Board> for engine::Game {
             tick_count: g.tick_count,
             fresh_bits: g.fresh_bits,
             lock_time: g.lock_time,
+            last_published: g.last_published,
         }
     }
 }

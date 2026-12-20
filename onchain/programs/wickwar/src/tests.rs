@@ -561,7 +561,7 @@ fn claim_boundary_and_sizes() {
         [League::INIT_SPACE, Player::INIT_SPACE, Pair::INIT_SPACE],
         [33, 8, 1]
     );
-    assert_eq!([Room::INIT_SPACE + 8, Choice::INIT_SPACE + 8], [1118, 44]);
+    assert_eq!([Room::INIT_SPACE + 8, Choice::INIT_SPACE + 8], [1134, 44]);
 }
 
 #[test]
@@ -696,6 +696,10 @@ fn wrong_feed_cannot_advance_the_tick_and_fresh_prices_follow_coin_order() {
     assert!(advance_tick(&mut room, &mut seats, &next, [&wif, &popcat]).unwrap());
     assert_eq!(room.phase, engine::CANDLE);
     assert_eq!(room.game.open[0], [1_250_000, 250_000]);
+    assert_eq!(
+        engine::Game::from(&room.game).last_published,
+        [next.unix_timestamp; 2]
+    );
 }
 
 #[test]
