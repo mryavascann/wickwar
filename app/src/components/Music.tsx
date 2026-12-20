@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Start } from './Start'
+import { muteEffects, unlockEffects } from './sfx'
 
 type Track = 'menu' | 'battle' | 'win' | 'lose'
 const preference = 'wickwar.music'
@@ -67,13 +68,17 @@ export function Music({ track, skipStart=false }: { track: Track, skipStart?:boo
     catch { return enabled }
   })
   const button = useRef<HTMLButtonElement>(null)
-  useEffect(() => player.stop, [player])
+  useEffect(() => () => {
+    player.stop()
+    muteEffects()
+  }, [player])
   useEffect(() => {
     if (!enabled) return
     if (unlocked.current) return player.start(track)
     function unlock(event: Event) {
       if (event.target instanceof Node && button.current?.contains(event.target)) return
       unlocked.current = true
+      unlockEffects()
       player.start(track)
       try { sessionStorage.setItem(startedKey, '1') } catch { /* Storage may be blocked. */ }
       setOpening(false)
@@ -88,8 +93,13 @@ export function Music({ track, skipStart=false }: { track: Track, skipStart?:boo
 
   function toggle() {
     unlocked.current = true
-    if (enabled) player.stop()
-    else player.start(track)
+    if (enabled) {
+      muteEffects()
+      player.stop()
+    } else {
+      unlockEffects()
+      player.start(track)
+    }
     setEnabled(!enabled)
     try { localStorage.setItem(preference, enabled ? 'off' : 'on') }
     catch { /* Keep the in-memory setting when storage is unavailable. */ }

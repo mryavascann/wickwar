@@ -3,6 +3,8 @@ import {act} from 'react'
 import {createRoot,type Root} from 'react-dom/client'
 import {afterEach,beforeEach,expect,test,vi} from 'vitest'
 import {Scene} from './Scene'
+import {Music} from '../components/Music'
+import {clips} from './timeline'
 
 const created=vi.hoisted(()=>[] as {load:ReturnType<typeof vi.fn>,draw:ReturnType<typeof vi.fn>,
   preload:ReturnType<typeof vi.fn>,destroy:ReturnType<typeof vi.fn>}[])
@@ -45,6 +47,87 @@ async function render(){
 async function settle(ms=0){
   await act(async()=>{await vi.advanceTimersByTimeAsync(ms)})
 }
+
+function mockSound(){
+  vi.useFakeTimers()
+  plan.failures=0
+  vi.stubGlobal('Audio',class {
+    canPlayType(){return 'probably'}
+    play=async()=>{}
+    pause=vi.fn()
+  })
+  const start=vi.fn(), stop=vi.fn(), disconnect=vi.fn(), opened=vi.fn()
+  const param=()=>({value:0,setValueAtTime:vi.fn(),linearRampToValueAtTime:vi.fn(),exponentialRampToValueAtTime:vi.fn()})
+  const node=()=>({connect:vi.fn(),disconnect,start,stop,frequency:param(),gain:param(),Q:param()})
+  vi.stubGlobal('AudioContext',class {
+    constructor(){opened()}
+    state='running'
+    currentTime=7
+    sampleRate=48000
+    destination={}
+    createGain=node
+    createBufferSource=node
+    createOscillator=node
+    createBiquadFilter=node
+    createBuffer=()=>({getChannelData:()=>new Float32Array(48000)})
+    createDynamicsCompressor=()=>({...node(),threshold:param(),knee:param(),ratio:param(),attack:param(),release:param()})
+  })
+  async function show(move='moon-bonk',idle=false,miss=false){
+    await act(async()=>root.render(<><Music track="battle" skipStart/>
+      <Scene move={move} idle={idle} miss={miss}/></>))
+  }
+  const toggle=()=>act(()=>host.querySelector<HTMLButtonElement>('.music')!.click())
+  return {start,stop,opened,disconnect,show,toggle}
+}
+
+afterEach(()=>{
+  history.replaceState(null,'','/')
+  localStorage.clear()
+  sessionStorage.clear()
+})
+
+test.each(['?mute','saved','unsupported'])('hit still renders silently: %s',async mode=>{
+  const {show,opened,start}=mockSound()
+  if(mode==='saved') localStorage.setItem('wickwar.music','off')
+  if(mode==='?mute') history.replaceState(null,'','?mute')
+  if(mode==='unsupported') vi.stubGlobal('AudioContext',undefined)
+  await show()
+  act(()=>document.body.click())
+  await settle(100)
+  expect(created[0].draw).toHaveBeenCalled()
+  expect(opened).not.toHaveBeenCalled()
+  expect(start).not.toHaveBeenCalled()
+})
+
+test('first hit frame starts the charge with the scene, lands on contact once, Off cancels and On reuses audio',async()=>{
+  const {show,opened,start,stop,disconnect,toggle}=mockSound()
+  await show('moon-bonk',true)
+  await settle(100)
+  expect(opened).not.toHaveBeenCalled()
+  act(()=>document.body.click())
+  await settle(100)
+  await show('moon-bonk',false,true)
+  await settle(100)
+  await show()
+  expect(start).not.toHaveBeenCalled()
+  await settle(250)
+  const hit=7+clips['moon-bonk'].impact/60
+  // The charge starts with the scene and builds up to the contact frame.
+  expect(start.mock.calls.map(([t])=>t).sort((a,b)=>a-b)).toEqual([7,7,hit,hit])
+  toggle()
+  expect(disconnect).toHaveBeenCalled()
+  await show('pengu-counter-2')
+  await settle(100)
+  expect(start).toHaveBeenCalledTimes(4)
+  toggle()
+  await show('dig-strike')
+  await settle(100)
+  expect(start).toHaveBeenCalledTimes(8)
+  stop.mockClear()
+  await show('dig-strike',true)
+  expect(stop).toHaveBeenCalledTimes(4)
+  expect(opened).toHaveBeenCalledOnce()
+})
 
 test('warms the actual pair once, then refreshes on a new opponent',async()=>{
   vi.useFakeTimers()

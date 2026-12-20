@@ -4,6 +4,7 @@ import {clips} from './timeline'
 import {frameAt} from './effects'
 import type {Stage} from './stage'
 import {Pose} from '../components/Select'
+import {playHit} from '../components/sfx'
 
 // A lost graphics context or a failed load rebuilds the stage this many times
 // before the arena falls back to still fighters.
@@ -51,6 +52,7 @@ export function Scene({move,defender,miss,idle,loop,debug,onReady,preload,onEnd}
   },[build])
   useEffect(()=>{
     let stopped=false,id=0
+    let cancelHit:(()=>void)|undefined
     const clip=defender?{...clips[move],defender}:clips[move]
     const pair=[clip.attacker,clip.defender].sort().join('/')
     function fail(error:unknown){
@@ -72,6 +74,7 @@ export function Scene({move,defender,miss,idle,loop,debug,onReady,preload,onEnd}
         if(f!==prev){
           try {stage.draw(clip,f,miss,idle)} catch(error){fail(error);return}
           if(prev<0){
+            if(!idle && !miss && !loop) cancelHit=playHit(clip.impact/60)
             tries.current=0
             setFailed(false)
             onReady?.()
@@ -96,7 +99,7 @@ export function Scene({move,defender,miss,idle,loop,debug,onReady,preload,onEnd}
       }
       id=requestAnimationFrame(tick)
     }).catch(fail)
-    return ()=>{stopped=true;cancelAnimationFrame(id)}
+    return ()=>{stopped=true;cancelAnimationFrame(id);cancelHit?.()}
   },[move,defender,miss,idle,loop,onReady,onEnd,preload,build])
   const fighters=[clips[move].attacker,defender??clips[move].defender].map(f=>coins.find(c=>c.character===f)!.name)
   return <div className="scene"><div ref={host} style={{width:'100%',height:'100%'}}/>
