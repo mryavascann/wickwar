@@ -307,8 +307,9 @@ async function run(plan, payer, program, rpc) {
     }
     const rent = await rpc.getMinimumBalanceForRentExemption(ACCOUNT_SIZE);
     const roomRent = await rpc.getMinimumBalanceForRentExemption(program.account.room.size);
-    // Room top-up (host share, crank, permissions), plus a small TEE fee margin.
-    const amounts = [roomRent + rent + 2600000 + (third ? rent : 0) + (tee ? 1000000 : 0),
+    // Room top-up (host share, crank, private rent) and a fee margin. Every
+    // create needs the margin, even when the match never reaches the TEE.
+    const amounts = [roomRent + rent + 3600000 + (third ? rent : 0),
       id === "S11" ? rent-1 : rent + (guest ? 1000000 : 0), rent];
     await tx("fund players",wallets.map(([owner],i) => SystemProgram.transfer({
       fromPubkey: c.payer, toPubkey: owner.publicKey, lamports: amounts[i],
