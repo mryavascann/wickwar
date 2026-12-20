@@ -1,6 +1,7 @@
 import {coins,playable} from '../coins'
 import {guestAmount} from './matchmaking'
 import {net,explorer} from './config'
+import {loadSession,saveSession,removeSession} from './session'
 import {sendSwap} from './swapBatch'
 import {checkEntry,estimateEntry,EntryError,type Ticket} from './entry'
 import {Keypair,PublicKey,SYSVAR_CLOCK_PUBKEY,type AccountInfo,type Connection,type TransactionInstruction} from '@solana/web3.js'
@@ -49,6 +50,14 @@ export class Duel {
   private readySent=false
   private clockOffset=0
   private lastLogin=Date.now()
+  private sessionConfirmed?:boolean
+  static async open(wallet:Wallet,l1:Connection,address?:PublicKey,reserve?:number){
+    const saved=address && loadSession(address,wallet.publicKey)
+    const session=saved?.session??Keypair.generate()
+    const duel=new Duel(wallet,session,l1,await login(session),address,reserve)
+    duel.sessionConfirmed=saved?.confirmed
+    return duel
+  }
   constructor(readonly wallet:Wallet,private session:Keypair,readonly l1:Connection,
     public tee:Connection,public address?:PublicKey,readonly reserve=sessionReserve(0)){}
 
@@ -78,6 +87,9 @@ export class Duel {
       if(entry){
         this.submitted=true
         this.address??=ix.roomAddress(this.wallet.publicKey,this.session.publicKey)
+        // Keep the key even if confirmation times out after submission.
+        this.sessionConfirmed=false
+        saveSession(this.address,this.wallet.publicKey,this.session,false)
       }
     }
     if(net.mainnet && entry && this.approved?.swap){
@@ -168,6 +180,12 @@ export class Duel {
       this.address=ix.roomAddress(wallet,key)
     }
     this.submitted=true
+    this.confirmSession()
+  }
+
+  private confirmSession(){
+    this.sessionConfirmed=true
+    saveSession(this.address!,this.wallet.publicKey,this.session,true)
   }
 
   async cancel(){
@@ -253,7 +271,15 @@ export class Duel {
       const base=await this.l1.getMultipleAccountsInfo([key,clock])
       if(!base[0] || ix.emptyPda(base[0])){
         // Only a previously observed participant can finish from a closed PDA.
-        if(!this.room || this.seat===undefined) throw Error('Missing room')
+        if(!this.room || this.seat===undefined){
+          // An unconfirmed create may still be invisible with a zero balance.
+          if(this.sessionConfirmed && await this.l1.getBalance(this.session.publicKey)===0){
+            removeSession(key,this.wallet.publicKey,this.session)
+            this.complete=true
+            return
+          }
+          throw Error('Missing room')
+        }
         this.room.settled=true
         this.pending='sweep'
         return
@@ -295,6 +321,7 @@ export class Duel {
     offer[ix.coinIndex(r.mintA)]=r.stake[0]
     offer[ix.coinIndex(r.mintB)]=r.stake[1]
     this.seat=seat
+    if(this.sessionConfirmed===false && this.active) this.confirmSession()
     this.privatePick=r.phase===1 && this.active && seat!==undefined?this.pendingLine(choice,seat):undefined
     if(this.seat===0 && r.phase===10 && r.b.equals(PublicKey.default)){
       for(const {index} of playable){
@@ -322,6 +349,7 @@ export class Duel {
       if(this.active){
         const sig=await sweep(this.l1,this.session,this.wallet.publicKey)
         if(sig) this.record('SOL returned',false,sig)
+        removeSession(this.address,this.wallet.publicKey,this.session)
       }
       this.complete=true
       return

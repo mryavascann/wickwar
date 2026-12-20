@@ -1,5 +1,5 @@
 import {ROOM_SIZE} from './room'
-import {expect,test,vi} from 'vitest'
+import {afterEach,describe,expect,test,vi} from 'vitest'
 vi.hoisted(()=>{vi.stubGlobal('location',{search:'?live&net=devnet'})})
 import {Keypair,type Connection,SYSVAR_CLOCK_PUBKEY,SystemProgram} from '@solana/web3.js'
 import {Duel,sessionReserve} from './duel'
@@ -7,7 +7,7 @@ import * as ix from './transactions'
 import * as net from './network'
 
 vi.mock('./network',async load=>({
-  ...await load<typeof net>(),send:vi.fn(async()=> 'tx'), sweep:vi.fn(), quote:vi.fn(async()=>[1000000000n,200000000n,3000000n,400000000n,500000n,5000000n])
+  ...await load<typeof net>(),login:vi.fn(),send:vi.fn(async()=> 'tx'), sweep:vi.fn(), quote:vi.fn(async()=>[1000000000n,200000000n,3000000n,400000000n,500000n,5000000n])
 }))
 
 function setup(){
@@ -458,4 +458,135 @@ test('a pick refused by a rate limit is sent once more while the window is open'
   await expect(duel.choose(3,0)).rejects.toThrow('0x1774')
   expect(net.send).toHaveBeenCalledOnce()
   restore()
+})
+
+describe('persistent duel sessions',()=>{
+  afterEach(()=>{vi.unstubAllGlobals()})
+  function setupStorage(){
+    const values=new Map<string,string>()
+    vi.stubGlobal('localStorage',{
+      get length(){return values.size},key:(i:number)=>[...values.keys()][i],
+      getItem:(k:string)=>values.get(k)??null,setItem:(k:string,v:string)=>values.set(k,v),
+      removeItem:(k:string)=>values.delete(k)
+    })
+    return values
+  }
+  async function create(game=setup()){
+    const {duel,tee,addr,wallet}=game
+    vi.mocked(net.login).mockResolvedValue(tee)
+    duel.address=undefined
+    duel.stakes=await net.quote(tee)
+    vi.mocked(net.send).mockImplementationOnce(async(_rpc,_payer,_items,_tee,submitted)=>{
+      submitted!('tx')
+      return 'tx'
+    })
+    await duel.enter()
+    return {...game,key:'wickwar:session:devnet:'+addr+':'+wallet.publicKey}
+  }
+  test('reload authenticates with the original session and can choose',async()=>{
+    setupStorage()
+    const {wallet,l1,tee,session,addr,delegate,bytes}=await create()
+    const d=await Duel.open(wallet,l1,addr)
+    expect(net.login).toHaveBeenLastCalledWith(session)
+    delegate()
+    bytes[224]=1
+    bytes.writeBigInt64LE(103n,269)
+    bytes.writeBigInt64LE(103n,285)
+    await d.tick()
+    expect(d.active).toBe(true)
+    await d.choose(1,0)
+    expect(net.send).toHaveBeenLastCalledWith(tee,session,ix.choose(session.publicKey,addr,0,1),true,expect.any(Function))
+  })
+  test('guest reloads only with the same wallet, room and network',async()=>{
+    const values=setupStorage()
+    const {wallet,l1,tee,addr,bytes}=setup()
+    const guest={...wallet,publicKey:Keypair.generate().publicKey},session=Keypair.generate()
+    vi.mocked(net.login).mockResolvedValue(tee)
+    vi.mocked(net.send).mockImplementationOnce(async(_rpc,_payer,_items,_tee,submitted)=>{
+      submitted!('tx')
+      throw Error('Confirmation timeout')
+    })
+    await expect(new Duel(guest,session,l1,tee,addr).enter()).rejects.toThrow('Confirmation timeout')
+    bytes.set(guest.publicKey.toBytes(),40)
+    bytes.set(session.publicKey.toBytes(),104)
+    const d=await Duel.open(guest,l1,addr)
+    await d.tick()
+    expect(d.active).toBe(true)
+    await Duel.open(wallet,l1,addr)
+    expect(net.login).not.toHaveBeenLastCalledWith(session)
+    await Duel.open(guest,l1,Keypair.generate().publicKey)
+    expect(net.login).not.toHaveBeenLastCalledWith(session)
+    const [[key,value]]=[...values]
+    values.clear()
+    values.set(key.replace('devnet','mainnet'),value)
+    await Duel.open(guest,l1,addr)
+    expect(net.login).not.toHaveBeenLastCalledWith(session)
+  })
+  test.each(['signature',undefined])('removes only after sweep succeeds (%s)',async sig=>{
+    const values=setupStorage()
+    const {wallet,l1,addr,bytes,key}=await create()
+    const d=await Duel.open(wallet,l1,addr)
+    bytes[257]=1
+    vi.mocked(net.sweep).mockRejectedValueOnce(Error('offline')).mockResolvedValueOnce(sig)
+    await expect(d.tick()).rejects.toThrow('offline')
+    expect(values.has(key)).toBe(true)
+    await d.tick()
+    expect(d.complete).toBe(true)
+    expect(values.has(key)).toBe(false)
+  })
+  test('keeps a pending create until the room is observed, then clears it after closure',async()=>{
+    const values=setupStorage()
+    const {wallet,l1,addr,duel,tee}=setup()
+    vi.mocked(net.login).mockResolvedValue(tee)
+    duel.address=undefined
+    duel.stakes=await net.quote(tee)
+    vi.mocked(net.send).mockImplementationOnce(async(_rpc,_payer,_items,_tee,submitted)=>{
+      submitted!('tx')
+      throw Error('Confirmation timeout')
+    })
+    await expect(duel.enter()).rejects.toThrow('Confirmation timeout')
+    const rpc=vi.spyOn(l1,'getMultipleAccountsInfo').mockResolvedValueOnce([null,null])
+    Object.assign(l1,{getBalance:async()=>0})
+    const d=await Duel.open(wallet,l1,addr)
+    await expect(d.tick()).rejects.toThrow('Missing room')
+    expect(values.size).toBe(1)
+    await d.tick()
+    expect(d.active).toBe(true)
+    rpc.mockResolvedValueOnce([null,null])
+    await (await Duel.open(wallet,l1,addr)).tick()
+    expect(values.size).toBe(0)
+  })
+  test('reload after closure clears a confirmed empty session',async()=>{
+    const values=setupStorage()
+    const {wallet,l1,addr,key}=await create()
+    vi.spyOn(l1,'getMultipleAccountsInfo').mockResolvedValue([null,null])
+    Object.assign(l1,{getBalance:async()=>0})
+    const d=await Duel.open(wallet,l1,addr)
+    await d.tick()
+    expect(d.complete).toBe(true)
+    expect(values.has(key)).toBe(false)
+  })
+  test('prunes only old rooms for this network and wallet',async()=>{
+    const values=setupStorage()
+    const game=setup()
+    const old=JSON.stringify({timestamp:Date.now()-86400001})
+    const key='wickwar:session:devnet:'+Keypair.generate().publicKey+':'+game.wallet.publicKey
+    values.set(key,old)
+    values.set(key.replace('devnet','mainnet'),old)
+    values.set(key.replace(String(game.wallet.publicKey),String(game.addr)),old)
+    values.set(key.replace('devnet:', 'devnet:1'),JSON.stringify({timestamp:Date.now()}))
+    await create(game)
+    expect(values.has(key)).toBe(false)
+    expect(values.size).toBe(4)
+  })
+  test('blocked storage still allows opening and playing in memory',async()=>{
+    const blocked=()=>{throw Error('blocked')}
+    vi.stubGlobal('localStorage',{getItem:blocked,setItem:blocked,removeItem:blocked})
+    const {duel,wallet,l1,addr}=await create()
+    await duel.tick()
+    expect(duel.active).toBe(true)
+    const reload=await Duel.open(wallet,l1,addr)
+    await reload.tick()
+    expect(reload.active).toBe(false)
+  })
 })

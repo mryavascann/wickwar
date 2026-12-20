@@ -3,13 +3,13 @@ import {coins as catalog,playable,byName} from '../coins'
 import {useEffect,useReducer,useState,type CSSProperties} from 'react'
 import {preload} from 'react-dom'
 import {portraitUrl} from '../components/Fighter'
-import {Keypair,PublicKey} from '@solana/web3.js'
+import {PublicKey} from '@solana/web3.js'
 import {Battle} from './Battle'
 import {Duel,sessionReserve} from './duel'
 import {Pool} from './Pool'
 import {net,explorer,devnetPaused} from './config'
 import {EntryError,formatSol,purchaseLines,readWalletCoins,receiptLines} from './entry'
-import {verifiedRpc,validateMints,login,connectWallet,quote,reason} from './network'
+import {verifiedRpc,validateMints,connectWallet,quote,reason} from './network'
 import {WalletButton} from './WalletButton'
 import {openRooms,MAX_AGE_SECONDS,type Rival,type OpenRoom} from './matchmaking'
 import {MINTS,coinIndex} from './transactions'
@@ -238,10 +238,8 @@ function Match(){
   }
 
   async function startSession(owner:Duel['wallet'],l1:Duel['l1'],reserve:number,roomId:string|null){
-    const session=Keypair.generate()
-    const tee=await login(session)
-    const d=new Duel(owner,session,l1,tee,roomId===null?undefined:new PublicKey(roomId),reserve)
-    if(!d.address && !setup) d.stakes=await quote(tee)
+    const d=await Duel.open(owner,l1,roomId===null?undefined:new PublicKey(roomId),reserve)
+    if(!d.address && !setup) d.stakes=await quote(d.tee)
     return d
   }
 
