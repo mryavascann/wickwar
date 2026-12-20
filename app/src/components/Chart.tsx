@@ -6,7 +6,7 @@ import q from '../data/lines.json'
 export const label = (line:number) => line>0 ? '+'+line : String(line)
 export const keys = [...lines].reverse()
 
-export function Chart({game,selected,onPick}:{game:Match,selected:number|null,onPick:(d:number)=>void}) {
+export function Chart({game,selected,onPick,paused}:{game:Match,paused?:boolean,selected:number|null,onPick:(d:number)=>void}) {
   const count = game.phase==='pick'?1:game.phase==='candle'?1+Math.floor(game.elapsed/500):41
   const path = pathFor(game).slice(0,count)
   const available = remaining(game)
@@ -30,7 +30,7 @@ export function Chart({game,selected,onPick}:{game:Match,selected:number|null,on
       const burnt = !available.includes(d) && !active
       const top = d===0?50:y(Math.sign(d)*q[Math.abs(d)-1])
       return <button key={d} style={{top:top+'%'}} className={'level '+(active?'active':burnt?'spent':'')}
-        disabled={game.phase!=='pick'||burnt} aria-pressed={active} onClick={()=>onPick(d)}>
+        disabled={paused||game.phase!=='pick'||burnt} aria-pressed={active} onClick={()=>onPick(d)}>
         <kbd>{i+1}</kbd><b>{label(d)}</b><span/><small>{d===0?'always':rate(d)*100+'%'}</small>
       </button>
     })}

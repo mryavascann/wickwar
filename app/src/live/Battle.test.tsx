@@ -12,6 +12,7 @@ vi.mock('../scene/Scene',()=>({
 let root: ReturnType<typeof createRoot>
 beforeEach(()=>{
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+  localStorage.removeItem('wickwar.guide.live')
   document.body.innerHTML = '<div id="root"></div>'
   root = createRoot(document.getElementById('root')!)
 })
@@ -37,6 +38,7 @@ test('the second player sees confirmed choices only, live samples and instant ne
   const update = ()=>act(()=>root.render(<Battle room={room} seat={1} onChoose={onChoose}/>))
   update()
   expect(buttons()).toHaveLength(7)
+  expect(document.querySelector('.live-tip')).toBeTruthy()
   expect(document.querySelector('.status')?.textContent).toContain('4s')
   await act(async()=>{key('1')})
   expect(onChoose).toHaveBeenCalledWith(3,0)
@@ -66,7 +68,7 @@ test('the second player sees confirmed choices only, live samples and instant ne
   room.phase = 1
   update()
   expect(document.querySelector<HTMLElement>('.scene')?.dataset).toMatchObject({move:'iceberg-drop',idle:'false'})
-  expect(document.querySelector('tbody')?.textContent).toContain('+3 Hit')
+  expect(document.querySelector('table')).toBeNull()
   expect(buttons()[0].disabled).toBe(true)
   await act(async()=>{key('1');key('5')})
   expect(onChoose).toHaveBeenCalledTimes(2)
@@ -74,6 +76,7 @@ test('the second player sees confirmed choices only, live samples and instant ne
   room.phase = 3
   game.result = 4
   update()
+  expect(document.querySelector('tbody')?.textContent).toContain('+3 Hit')
   expect(document.querySelectorAll('tbody tr')).toHaveLength(1)
   expect(buttons().every(b=>b.disabled)).toBe(true)
 })
@@ -95,4 +98,11 @@ test('a refused choice allows retry and the final clip uses the winner even for 
   update()
   expect(document.querySelector<HTMLElement>('.scene')?.dataset.move).toBe('moon-bonk')
   expect(document.querySelector('tbody')?.textContent).toContain('-1 Miss')
+})
+
+test('later live duels keep the pick window interactive without tips',()=>{
+  localStorage.setItem('wickwar.guide.live','1')
+  act(()=>root.render(<Battle room={fixture()} seat={0} onChoose={async()=>{}}/>))
+  expect(document.querySelector('.live-tip')).toBeNull()
+  expect(buttons().filter(button=>!button.disabled)).toHaveLength(7)
 })

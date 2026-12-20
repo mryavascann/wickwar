@@ -12,3 +12,52 @@
 .duel nav{flex-wrap:wrap;gap:8px}
 .duel .claim{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:16px auto;border-top:1px solid var(--edge);text-align:left;overflow-wrap:anywhere}
 .duel .claim button{width:auto;margin:12px 0}
+
+.network{position:fixed;background:#0b1021cd;color:var(--lime);padding:4px;inset:0 auto auto 50%;translate:-50% 0;white-space:nowrap;font-size:11px}
+.duel.game nav strong{display:none}
+.duel.game nav a{font-size:12px}
+.lobby{overflow-y:auto}
+.lobby .city{position:fixed}
+.lobby .logo{position:relative;margin-top:9dvh;top:auto}
+.lobby .logo h1{font-size:min(13vw,11dvh)}
+.lobby .slots{top:34%;padding:0 2%;pointer-events:none}
+.lobby .intro{position:relative;margin:4dvh auto 0;width:min(48%,520px);background:#080f20dc;padding:12px}
+.lobby .intro p{margin:10px auto;color:white}
+.lobby footer,.lobby .receipts,.lobby>.hint,.lobby [role=status]:not(:empty),.lobby [role=alert]{background:#090f20d9;color:white;padding:6px;width:fit-content;margin:10px auto}
+.duel.playing footer{display:none}
+.duel.playing>.hint,.duel.playing .receipts,.duel.playing>[role=status],.duel.playing>[role=alert],.duel.playing>button:not(.music){position:absolute;bottom:0;left:0;background:#070d1cef;margin:0;font-size:11px;max-width:72%;padding:3px}
+.duel.playing .receipts{left:auto;right:0;max-width:28%;max-height:7dvh;overflow:auto}
+.duel.playing .receipts a{font-size:11px}
+.duel.playing>[role=status]:empty,.duel.playing .receipts:empty{display:none}
+.duel.playing>[role=status]{bottom:6%}
+.duel.playing>[role=alert]{bottom:10%}
+.duel.playing>button:not(.music){bottom:15%}
+.duel.playing .results{top:auto;bottom:8%;translate:-50% 0;padding:8px}
+.duel.playing .results p{margin:5px}
+.live-battle table{top:45%;max-height:38dvh}
+.live-battle :is(td,th){padding:1dvh 0}
+@media(max-width:800px){
+ .lobby .slots{position:relative;top:auto;height:21dvh;justify-content:space-around;margin-top:2dvh}
+ .lobby .intro{width:94%}
+ .network{left:auto;right:0;translate:none;font-size:10px}
+ .duel.game .music{top:24px}
+ .duel.game nav{gap:4px;max-width:69%}
+ .duel.game nav small{font-size:10px}
+}
+@media(max-height:540px){
+ .duel.game .music{top:2px}
+ .network{right:15%;left:auto;translate:none}
+ .duel.playing .results{width:45%;right:2%;left:auto;translate:none;bottom:28%}
+ .live-battle table{left:2%;width:49%;translate:0 -50%;top:55%}
+}
+.duel.playing:has(.live-stage.reveal) :is(.results,table){visibility:hidden}
+@media(max-width:480px){
+ .duel.playing{--top:64px;--hud:134px}
+ .lobby .logo{margin-top:68px}
+ .duel.playing nav{max-width:65%}
+ .duel.playing .hint{font-size:10px}
+}
+@media(max-height:540px){
+ .duel.playing .live-picks{bottom:14dvh}
+ .duel.playing .live-picks button{padding-block:0}
+}

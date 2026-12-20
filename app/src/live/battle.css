@@ -1,20 +1,15 @@
-.live-stage{display:grid;grid-template-columns:minmax(0,1fr);position:relative;isolation:isolate}
-.live-stage .arena,.live-stage .live-chart{grid-row:4;grid-column:1}
-.live-stage .status{grid-row:1}
-.live-stage [role=alert]{grid-row:3;font-size:13px;padding:6px;color:#ffb198}
-.live-picks{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;grid-row:2;background:#262c36;padding:0 6px 7px}
-.live-picks button{padding:12px 0;border:1px solid #5f697b;background:#151a23;border-radius:7px}
+﻿.live-picks{position:absolute;inset:calc(var(--hud) + 5dvh) auto 11dvh 2%;display:grid;width:68px;gap:4px}
+.live-picks button{border:1px solid #ffffff60;background:#10182edd;border-radius:3px}
 .live-picks kbd{color:var(--muted);margin-right:4px}
 .live-picks button[aria-pressed=true],.live-picks button:enabled:hover{background:var(--lime);color:#141820}
 .live-picks button[aria-pressed=true] kbd,.live-picks button:enabled:hover kbd{color:#34451d}
-.live-picks .spent{opacity:.4;text-decoration:line-through}
-.live-chart{z-index:1;overflow:hidden;border-radius:0 0 12px 12px}
+.live-picks .spent{text-decoration:line-through}
 .live-chart .plot{inset-inline:52px 65px}
 .live-stage.reveal .plot{inset-inline:6px}
 .live-chart .level{font:600 13px monospace}
-@media(max-width:540px){
-  .live-picks kbd{display:none}
-  .live-battle .arena{min-height:0}
-  .live-chart .level{font-size:11px}
-  .live-chart .level b{padding-block:2px}
+.live-tip,.live-battle .hint{top:calc(var(--hud) + 5px);bottom:auto;font-size:12px}
+.live-stage [role=alert]{position:absolute;bottom:14%;left:25%;background:#090f20;padding:6px}
+@media(max-height:540px){
+ .live-picks{top:90px;gap:1px}
+ .live-tip,.live-battle .hint{font-size:11px}
 }

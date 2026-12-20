@@ -6,6 +6,7 @@ import thresholds from '../data/lines.json'
 import type { Round } from '../engine/rules'
 import { Scene } from '../scene/Scene'
 import type { Room } from './room'
+import {Guide,dismiss,firstTime} from '../components/Guide'
 import './battle.css'
 
 type Props = {
@@ -115,6 +116,8 @@ function LiveRound({room:{phase,game},history,onChoose}:Pick<Props,'room'|'onCho
 export function Battle(props:Props) {
   const {room,seat,onChoose} = props
   const {game,phase} = room
+  const [tips]=useState(()=>firstTime('live'))
+  useEffect(()=>{if(tips && phase===1) dismiss('live')},[tips,phase])
   const history = historyFor(props)
   const done = phase===3
   // On reconnect skip old rounds. Once mounted, consume results in order,
@@ -134,9 +137,9 @@ export function Battle(props:Props) {
       <div className="arena"><Scene {...clip} preload={!done} onEnd={reveal?finish:undefined}/></div>
       {!done && <LiveRound key={game.round} room={room} history={history} onChoose={onChoose}/>}
     </div>
-    {phase===1 && <p className="hint">Tap a line or press 1–7. Unused lines only. No pick? The game chooses for you.</p>}
+    {phase===1 && tips && <Guide live round={game.round}/>}
     {phase===2 && <p className="hint">Change in ppm · {game.count[game.round]} / 40 samples · {game.stale[game.round]} stale</p>}
-    {history.length>0 && <table>
+    {done && history.length>0 && <table>
       <thead><tr><th>Round</th><th>You</th><th>Rival</th><th>Result</th></tr></thead>
       <tbody>{history.map((r,i)=><tr key={i}>
         <td>{i===3?'OT':i+1}</td><td>{describe(r.a,r.hitA)}</td><td>{describe(r.b,r.hitB)}</td><td>{verdict(r.winner)}</td>
