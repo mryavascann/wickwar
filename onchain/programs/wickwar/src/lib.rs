@@ -69,6 +69,21 @@ pub mod wickwar {
     pub fn expire(ctx: Context<Expire>) -> Result<()> {
         ctx.accounts.room.expire(Clock::get()?.unix_timestamp)
     }
+    /// Records a player's Ready. It touches only the room: the private
+    /// rollup refuses transactions that list the not yet created crank as
+    /// writable, so the first player cannot use start_match.
+    pub fn get_ready(ctx: Context<GetReady>) -> Result<()> {
+        let c = ctx.accounts;
+        let r = &mut c.room;
+        require!(
+            r.can_start(c.signer.key(), Clock::get()?.unix_timestamp),
+            MeasurementError::BadPhase
+        );
+        r.mark_ready(c.signer.key());
+        Ok(())
+    }
+    /// Sent by the second player to press Ready, or by either client once
+    /// both are ready.
     pub fn start_match(ctx: Context<StartMatch>) -> Result<()> {
         let c = ctx.accounts;
         let clock = Clock::get()?;
@@ -77,11 +92,7 @@ pub mod wickwar {
             r.can_start(c.payer.key(), clock.unix_timestamp),
             MeasurementError::BadPhase
         );
-        // Each player sends this once when they press Ready. The match starts
-        // with the second call; the first only records its seat.
-        if !r.mark_ready(c.payer.key()) {
-            return Ok(());
-        }
+        require!(r.mark_ready(c.payer.key()), MeasurementError::BadPhase);
         let (expected, _) = find_ephemeral_crank_pda(&r.key().to_bytes(), &SEED);
         require_keys_eq!(c.crank.key(), Pubkey::new_from_array(expected.to_bytes()));
         per::init_permissions(
@@ -190,12 +201,16 @@ pub mod wickwar {
         let now = Clock::get()?.unix_timestamp;
         if r.phase != engine::DONE {
             require!(
-                (r.phase == DELEGATED && now >= r.created_at + 180)
+                (r.phase == DELEGATED && now >= r.created_at + crate::state::READY_SECONDS)
                     || (matches!(r.phase, engine::SELECT | engine::OPENING | engine::CANDLE)
                         && now > r.game.last_time + 15),
                 MeasurementError::BadPhase
             );
-            r.invalidate(engine::TIMEOUT);
+            if r.phase == DELEGATED {
+                r.close_unstarted();
+            } else {
+                r.invalidate(engine::TIMEOUT);
+            }
         }
         require!(!r.settled, MeasurementError::BadPhase);
         finalize(
@@ -207,8 +222,10 @@ pub mod wickwar {
             &c.magic_context,
             &c.magic_program,
             ctx.bumps.room,
-            Some(c.payer.to_account_info()),
+            // The room pays for the commit, as in tick: the payer is not
+            // delegated and the rollup refuses changes to it.
             None,
+            Some(c.magic_fee_vault.to_account_info()),
         )
     }
 }
@@ -317,6 +334,12 @@ pub struct StartMatch<'info> {
     pub permission_program: UncheckedAccount<'info>,
 }
 #[derive(Accounts)]
+pub struct GetReady<'info> {
+    pub signer: Signer<'info>,
+    #[account(mut,seeds=[b"room",room.a.as_ref(),room.session_a.as_ref()],bump)]
+    pub room: Box<Account<'info, Room>>,
+}
+#[derive(Accounts)]
 pub struct Choose<'info> {
     pub signer: Signer<'info>,
     pub room: Box<Account<'info, Room>>,
@@ -369,8 +392,8 @@ pub struct Finish<'info> {
     pub choice_a: Account<'info, Choice>,
     #[account(mut,seeds=[b"choice",room.key().as_ref(),&[1]],bump)]
     pub choice_b: Account<'info, Choice>,
-    /// CHECK: PDA checked by the instruction handler.
-    #[account(mut)]
+    /// CHECK: Checked against the room by finalize. Writable only when the
+    /// match started and the crank exists.
     pub crank: UncheckedAccount<'info>,
     /// CHECK: Pinned program or account address.
     #[account(mut,address=EPHEMERAL_VAULT_ID)]
@@ -384,6 +407,9 @@ pub struct Finish<'info> {
     /// CHECK: Pinned program or account address.
     #[account(mut,address=MAGIC_CONTEXT_ID)]
     pub magic_context: UncheckedAccount<'info>,
+    /// CHECK: Pinned program or account address.
+    #[account(mut,address=FEE_VAULT)]
+    pub magic_fee_vault: UncheckedAccount<'info>,
 }
 
 #[error_code]

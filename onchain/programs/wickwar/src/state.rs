@@ -1,4 +1,7 @@
 use super::*;
+
+/// After joining, both players have this long to press Ready.
+pub const READY_SECONDS: i64 = 120;
 pub const WAITING: u8 = 10;
 pub const JOINED: u8 = 11;
 pub const DELEGATED: u8 = 12;
@@ -33,7 +36,7 @@ impl Room {
 
     pub fn can_start(&self, signer: Pubkey, now: i64) -> bool {
         self.phase == DELEGATED
-            && now < self.created_at + 120
+            && now < self.created_at + READY_SECONDS
             && (self.authorized(0, signer) || self.authorized(1, signer))
     }
 
@@ -56,6 +59,18 @@ impl Room {
     }
     pub fn week(&self) -> i64 {
         self.created_at.div_euclid(PERIOD)
+    }
+    /// Ends a room whose match never started once the Ready window is over.
+    /// A lone Ready wins as in a normal match; otherwise both stakes return.
+    pub fn close_unstarted(&mut self) {
+        let result = match self.ready {
+            1 => engine::A,
+            2 => engine::B,
+            _ => return self.invalidate(engine::TIMEOUT),
+        };
+        self.phase = engine::DONE;
+        self.game.phase = self.phase;
+        self.game.result = result;
     }
     pub fn invalidate(&mut self, reason: u8) {
         self.game.invalid_reason = reason;

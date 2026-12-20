@@ -148,6 +148,29 @@ fn the_match_starts_once_both_players_are_ready() {
     assert!(host_first.mark_ready(host_first.b));
 }
 
+#[test]
+fn a_player_who_never_presses_ready_loses_to_the_one_who_did() {
+    for (ready, result) in [(1, engine::A), (2, engine::B), (0, engine::INVALID), (3, engine::INVALID)] {
+        let mut room = Room {
+            a: Pubkey::new_unique(),
+            b: Pubkey::new_unique(),
+            phase: DELEGATED,
+            ready,
+            ..Room::default()
+        };
+        room.close_unstarted();
+        assert_eq!((room.phase, room.game.phase, room.game.result), (engine::DONE, engine::DONE, result));
+        let reason = if result == engine::INVALID { engine::TIMEOUT } else { 0 };
+        assert_eq!(room.game.invalid_reason, reason);
+    }
+}
+
+#[test]
+fn get_ready_discriminator_matches_the_client() {
+    use anchor_lang::Discriminator;
+    assert_eq!(instruction::GetReady::DISCRIMINATOR, [1, 199, 37, 96, 77, 105, 46, 215]);
+}
+
 const FAUCET: [u8; 8] = [0, 98, 59, 30, 144, 142, 113, 12];
 const INIT_TEST_MINTS: [u8; 8] = [98, 134, 132, 253, 65, 197, 247, 16];
 

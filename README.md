@@ -12,15 +12,16 @@ Devnet program [`B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ`](https://explorer
 ## How to try
 1. Use two browser profiles with separate Phantom wallets. In each, enable Testnet Mode and select Solana Devnet.
 2. Get Devnet SOL for both wallets from the [Solana faucet](https://faucet.solana.com).
-3. Open the live duel in both profiles. Create a room in one and join it from the other.
+3. Open the live duel in both profiles and press Quick match in each, picking different fighters. When the private room opens, both press Ready.
 4. Both wallets receive test tokens automatically on entry.
 
 ## How a match works
 
-1. You have 4 seconds to secretly pick one of seven lines (−3 to +3), and you can’t reuse a line.
-2. You hit if the price touches your line during the 20-second candle, and if you both hit, the line farther from the opening price wins the round.
-3. Whoever leads after three rounds keeps their coins and takes 97% of the opponent’s stake.
-4. A tie triggers one extra round, then the greater total distance of successful hits wins, and a remaining tie refunds both players.
+1. Once your rival joins, both of you press Ready within 2 minutes. If only one player does, that player wins as if they had won the match, and if neither does, both stakes return.
+2. You have 8 seconds to secretly pick one of seven lines (−3 to +3), and you can’t reuse a line. The next pick opens after the hit replay.
+3. You hit if the price touches your line during the 20-second candle, and if you both hit, the line farther from the opening price wins the round.
+4. Whoever leads after three rounds keeps their coins and takes 97% of the opponent’s stake.
+5. A tie triggers one extra round, then the greater total distance of successful hits wins, and a remaining tie refunds both players.
 
 ## Stakes
 
