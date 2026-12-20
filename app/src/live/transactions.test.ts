@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { ComputeBudgetProgram, PublicKey, SystemInstruction, Transaction, type TransactionInstruction } from '@solana/web3.js'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
+vi.hoisted(()=>{vi.stubGlobal('location',{search:'?live&net=devnet'})})
 import {
   PROGRAM, MINTS, roomAddress, choiceAddress, ata, setupMints, create, join, delegate,
   getReady, start, choose, cancel, finish, expire, settle, claim, periodAccounts,

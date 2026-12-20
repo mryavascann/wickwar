@@ -1,4 +1,5 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
+vi.hoisted(()=>{vi.stubGlobal('location',{search:'?live&net=devnet'})})
 import { action, stakeFor, winnings, acceptable, format } from './policy'
 import {roomTier,scaleStakes} from './policy'
 

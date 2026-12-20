@@ -7,7 +7,7 @@ import {Keypair,PublicKey,SYSVAR_CLOCK_PUBKEY,type Connection,type TransactionIn
 import {decodeRoom,type Room} from './room'
 import * as ix from './transactions'
 import {login,quote,send,sweep,wait,type Wallet} from './network'
-import {acceptable,action,READY_SECONDS,selectionOpen,roomTier,scaleStakes,type Tier} from './policy'
+import {acceptable,action,READY_SECONDS,canSendPick,roomTier,scaleStakes,type Tier} from './policy'
 
 // Covers settlement account rent and fees. Delegation is paid in the join transaction.
 export function sessionReserve(tokenRent:number){
@@ -200,7 +200,7 @@ export class Duel {
   }
 
   async choose(line:number,round:number){
-    if(!this.active || this.room?.settled || this.room?.phase!==1 || this.room.game.round!==round || !selectionOpen(this.room.game))
+    if(!this.active || this.room?.settled || this.room?.phase!==1 || this.room.game.round!==round || !canSendPick(this.room.game))
       throw Error('Selection closed')
     await this.submit('Round '+(round+1),ix.choose(this.session.publicKey,this.address!,this.seat!,line),true)
   }

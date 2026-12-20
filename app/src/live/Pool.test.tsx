@@ -2,6 +2,7 @@
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {expect,test,vi} from 'vitest'
+vi.hoisted(()=>{history.replaceState(null,'','?live&net=devnet&pool')})
 import {Pool} from './Pool'
 import {MINTS,PROGRAM,claim} from './transactions'
 import {connectWallet,send} from './network'

@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto'
 import {PublicKey,SYSVAR_CLOCK_PUBKEY,SystemProgram,type Connection} from '@solana/web3.js'
-import {expect,test} from 'vitest'
+import {expect,test,vi} from 'vitest'
+vi.hoisted(()=>{vi.stubGlobal('location',{search:'?live&net=devnet'})})
 import {MINTS,PROGRAM,periodAccounts,TOKEN,poolRules} from './transactions'
 import {readPools,readPool,share} from './poolData'
 

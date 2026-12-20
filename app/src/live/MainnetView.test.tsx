@@ -25,6 +25,11 @@ vi.mock('./transactions',async importOriginal=>{
     create:()=>[{keys:[],programId:MINTS[0],data:Buffer.alloc(0)}]}
 })
 const buttonNamed=(name:string)=>[...document.querySelectorAll('button')].find(b=>b.textContent===name)!
+function expectPortraits(...fighters:string[]){
+  expect(document.querySelector('.playing')).toBeNull()
+  for(const fighter of fighters)
+    expect(document.head.querySelector(`link[rel="preload"][as="image"][href="/art/${fighter}/face.webp"]`)).toBeTruthy()
+}
 afterEach(()=>localStorage.clear())
 
 test.each(['&mute=1',''])('three duels return to the same connected lobby from an invitation %s',async mute=>{
@@ -69,9 +74,10 @@ test.each(['&mute=1',''])('three duels return to the same connected lobby from a
     })
     await act(async()=>root.render(<Live/>))
     if(!mute) await act(async()=>document.querySelector('dialog')!.click())
+    expectPortraits('bonk','pengu')
     for(let i=0;i<3;i++){
       await act(async()=>buttonNamed(i?'Quick match':'Join').click())
-      expect(location.search).toContain('room=')
+      expect(location.search).toContain(lobby+'&room=')
       expect(document.querySelector('.playing')).toBeTruthy()
       phase=i===1?12:3
       await act(async()=>vi.advanceTimersByTimeAsync(500))
@@ -357,6 +363,7 @@ test('entry distinguishes session funds from the non-refundable MagicBlock fee',
     await act(async()=>buttonNamed('Quick match').click())
     expect(document.querySelector('.slot')?.textContent).toContain('P1 WIF')
     expect(document.querySelector('.slot + .slot')?.textContent).toContain('P2 POPCAT')
+    expectPortraits('wif','popcat')
     expect(document.querySelector('.entry-ticket dl')?.textContent).toContain('3.01 WIF')
     await act(async()=>buttonNamed('Join').click())
     expect(join).toHaveBeenLastCalledWith(MINTS[1],MINTS[2],3010000n)
@@ -424,7 +431,7 @@ test('mainnet tier changes the ticket, filters both sides before choosing a riva
 
 test('devnet prints a test token ticket after a fee preview retry',async()=>{
   vi.resetModules()
-  history.replaceState(null,'','?live')
+  history.replaceState(null,'','?live&net=devnet')
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
   const root=createRoot(document.body)
   try{
@@ -444,6 +451,8 @@ test('devnet prints a test token ticket after a fee preview retry',async()=>{
     } as never)
     await act(async()=>root.render(<Live/>))
     await act(async()=>buttonNamed('Connect Phantom').click())
+    expect(document.querySelector('nav a')?.getAttribute('href')).toBe('?live&net=devnet&pool')
+    expect(document.querySelector('a[href="?net=devnet"]')?.textContent).toBe('Free trial')
     expect(buttonNamed('$5')).toBeUndefined()
     expect(buttonNamed('$1')).toBeUndefined()
     expect(document.body.textContent).toContain('Printing your ticket…')
@@ -476,6 +485,7 @@ test.each(['setup','pool'])('mainnet %s warns before connection and preserves ne
     expect(document.body.textContent?.split('Real tokens. $1 or $5 per side.')).toHaveLength(2)
     expect(document.body.textContent).not.toMatch(/devnet|test mints|test tokens/i)
     expect(document.querySelector('nav a')?.getAttribute('href')).toBe(page==='pool'?'?live&net=mainnet':'?live&net=mainnet&pool')
+    if(page==='setup') expect(document.querySelector('a[href="?net=mainnet"]')?.textContent).toBe('Free trial')
     const button=buttonNamed('Connect Phantom')
     expect(button.textContent).toBe('Connect Phantom')
     await act(async()=>button.click())

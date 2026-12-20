@@ -1,5 +1,6 @@
 import {ROOM_SIZE} from './room'
 import {expect,test,vi} from 'vitest'
+vi.hoisted(()=>{vi.stubGlobal('location',{search:'?live&net=devnet'})})
 import {Keypair,type Connection,SYSVAR_CLOCK_PUBKEY,SystemProgram} from '@solana/web3.js'
 import {Duel,sessionReserve} from './duel'
 import * as ix from './transactions'
@@ -58,6 +59,10 @@ test('creator uses session for explicit readiness, private choice, settlement an
   bytes.writeBigInt64LE(103n,285)
   await duel.tick()
   await expect(duel.choose(1,2)).rejects.toThrow()
+  Object.assign(duel.room!.game,{lastTime:109,lastSlot:600})
+  await expect(duel.choose(1,0)).rejects.toThrow('Selection closed')
+  expect(net.send).toHaveBeenCalledOnce()
+  Object.assign(duel.room!.game,{lastTime:108,lastSlot:500})
   await duel.choose(1,0)
   expect(net.send).toHaveBeenCalledWith(tee,session,ix.choose(session.publicKey,addr,0,1),true,expect.any(Function))
   bytes[224]=3

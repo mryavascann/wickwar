@@ -111,10 +111,9 @@ function App(){
   const selected = game && phase==='pick' && auto ? suggested(game) : game?.line ?? null
   const result=game?.phase==='done'?outcome(game.history):null
   return <main className={'game '+(playing?'playing':!side?'lobby':'')} data-step={step??undefined}>
-      <Music track={!game?'menu':playing?'battle':result===1?'win':result===-1?'lose':'menu'}/>
+      <Music skipStart track={!game?'menu':playing?'battle':result===1?'win':result===-1?'lose':'menu'}/>
       <nav>
-        {!game ? <><a className="live-link" href="?live">Live duel</a>
-          <button disabled={!!side} aria-pressed={help} onClick={()=>setHelp(!help)}>{help?'Guide on':'How to play'}</button></> :
+        {!game ? <button disabled={!!side} aria-pressed={help} onClick={()=>setHelp(!help)}>{help?'Guide on':'How to play'}</button> :
           <small>Free trial · Bot · Recorded prices</small>}
         <div className="speed">{[1,2].map(s=><button key={s} aria-pressed={speed===s} onClick={()=>setSpeed(s)}>{s}x</button>)}</div>
       </nav>

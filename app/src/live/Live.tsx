@@ -1,6 +1,8 @@
 import './buffer'
 import {coins as catalog,playable,byName} from '../coins'
 import {useEffect,useReducer,useState,type CSSProperties} from 'react'
+import {preload} from 'react-dom'
+import {portraitUrl} from '../components/Fighter'
 import {Keypair,PublicKey} from '@solana/web3.js'
 import {Battle} from './Battle'
 import {Duel,sessionReserve} from './duel'
@@ -285,6 +287,8 @@ function Match(){
   const guestCoin=room?coinIndex(room.mintB):undefined
   const opponent=looking?undefined:rival?coinIndex(rival.rivalMint):room?(duel.seat===0?guestCoin:hostCoin):undefined
   const coin=room?coinIndex(duel.seat===0?room.mintA:room.mintB):picked
+  const pair=guestCoin!==undefined?[hostCoin,guestCoin]:opponent!==undefined?[coin,opponent]:[]
+  for(const index of pair) preload(portraitUrl(fighters[index]),{as:'image',fetchPriority:'high'})
   const newDuel=duel?.complete && <button className="primary" disabled={!!busy} onClick={()=>run('Opening lobby…',async()=>{
     const next=await startSession(duel.wallet,duel.l1,duel.reserve,null)
     history.replaceState(null,'',lobby)
@@ -307,7 +311,7 @@ function Match(){
       <nav><strong>WICK<em>WAR</em></strong>
         {wallet && <small>{wallet.slice(0,4)}…{wallet.slice(-4)}</small>}
         {!playing && <a href={net.live+'&pool'}>Pool</a>}
-        <a href={location.pathname}>Free trial</a>
+        <a href={'?net='+net.name}>Free trial</a>
       </nav>
       {!battle && <Select otherSide={opponent===undefined?undefined:fighters[opponent]} side={invite!==null && !room?null:fighters[coin]}
         cards={(invite===null || !!room) && !playing && !setup && !missing && (!address || canEnter)?{labels,disabled:!!busy || !!address}:undefined}

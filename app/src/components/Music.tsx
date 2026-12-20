@@ -53,7 +53,7 @@ function createPlayer() {
   return { start, stop }
 }
 
-export function Music({ track }: { track: Track }) {
+export function Music({ track, skipStart=false }: { track: Track, skipStart?:boolean }) {
   const [player] = useState(createPlayer)
   const [muted] = useState(() => new URLSearchParams(location.search).has('mute'))
   const [enabled, setEnabled] = useState(() => {
@@ -96,7 +96,7 @@ export function Music({ track }: { track: Track }) {
   }
 
   return <>
-    {enabled && <Start opening={opening}/>}
+    {enabled && !skipStart && <Start opening={opening}/>}
     <button ref={button} type="button" className="music" disabled={muted} onClick={toggle}
       aria-label="Music" aria-pressed={enabled}>{enabled ? '♫ On' : '♫ Off'}</button>
   </>

@@ -1,0 +1,14 @@
+.play-modes{
+  display:grid;grid-template-columns:1fr 1fr;gap:10px;
+  width:min(94%,560px);margin:0 auto 10px;text-shadow:none;
+}
+.play-modes > *{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+  padding:10px 4px;border-radius:5px;border:2px solid #92e6ff;background:#101b32;
+  font:400 clamp(20px,3dvh,28px)/1.1 var(--display-font);text-decoration:none;
+}
+.play-modes a{background:var(--lime);border-color:var(--lime);color:#101921}
+.play-modes small{color:inherit;font:700 clamp(11px,2vw,14px)/1.3 Arial}
+.play-modes > :is(:hover,:focus-visible){outline:2px solid white;outline-offset:2px}
+.play-modes + .live-link{color:#d8e5f7;font-size:12px}
+.lobby:not(.duel) .roster button:focus{outline:3px solid var(--lime);outline-offset:2px}

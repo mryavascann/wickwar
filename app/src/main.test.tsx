@@ -62,12 +62,15 @@ test('free match, hidden pick, keyboard, speed change, replay and restart', asyn
   }
   try {
     await act(async()=>{await import('./main')})
-    expect(document.querySelector('a[href="?live"]')?.textContent).toBe('Live duel')
-    const start = document.querySelector<HTMLElement>('[role="dialog"]')!
-    expect(start.textContent).toContain('PRESS START')
-    act(()=>start.click())
-    wait(260)
-    expect(document.activeElement).toBe(document.querySelector('main'))
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.querySelector('.play-modes a')?.getAttribute('href')).toBe('?live&net=mainnet')
+    expect(read('.play-modes a')).toBe('Live duelMainnet · Real tokens · $1 or $5')
+    expect(document.querySelector('.live-link')?.getAttribute('href')).toBe('?live&net=devnet')
+    expect(read('.live-link')).toBe('Devnet duel · Test tokens only')
+    const trial=document.querySelector<HTMLButtonElement>('.play-modes button')!
+    expect(trial.textContent).toBe('Free trialBot · Recorded prices')
+    act(()=>trial.click())
+    expect(document.activeElement).toBe(document.querySelector('.roster button'))
     expect(read('.slots')).toContain('P1')
     click('How to play')
     expect(read('.roster')).toContain('Pick your guide')

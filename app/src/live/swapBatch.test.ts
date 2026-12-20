@@ -1,4 +1,5 @@
 import {afterEach,expect,test,vi} from 'vitest'
+vi.hoisted(()=>{vi.stubGlobal('location',{search:'?live&net=devnet'})})
 import {AddressLookupTableAccount,ComputeBudgetProgram,PublicKey,TransactionInstruction,VersionedTransaction,type Connection} from '@solana/web3.js'
 import bs58 from 'bs58'
 import nacl from 'tweetnacl'

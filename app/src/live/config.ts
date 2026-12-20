@@ -6,11 +6,12 @@ export function poolRules(mainnet:boolean){
 }
 export const decimals=coins.map(c=>c.decimals)
 export function selectNetwork(search:string,override?:string){
-  const mainnet=new URLSearchParams(search).get('net')==='mainnet'
+  const requested=new URLSearchParams(search).get('net')
+  const mainnet=requested===null || requested==='mainnet'
   const name=mainnet?'mainnet':'devnet'
   return {
     mainnet,name,chain:'solana:'+name,period:poolRules(mainnet),
-    live:mainnet?'?live&net=mainnet':'?live',
+    live:'?live&net='+name,
     header:mainnet?'Solana mainnet · Real '+new Intl.ListFormat('en').format(playable.map(c=>c.name)):'Solana devnet · Test tokens only · No real coins',
     rpc:mainnet?(override?.trim() || new URL('/api/rpc',globalThis.location?.origin || 'http://localhost').href):'https://api.devnet.solana.com',
     tee:'https://'+name+'-tee.magicblock.app',

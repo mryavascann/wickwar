@@ -70,12 +70,56 @@ test('the opening counts down before the full eight-second selection and both cl
   expect(update(103,1300)).toContain('Pick a line · 8s')
   expect(buttons()).toHaveLength(7)
   expect(update(107,1700)).toContain('Pick a line · 4s')
-  expect(update(110,2100)).toContain('Pick a line · 1s')
-  expect(update(111,2099)).toContain('Pick a line · 1s')
+  expect(update(108,1800)).toContain('Pick a line · 3s')
+  expect(buttons().every(b=>!b.disabled)).toBe(true)
+  for(const [time,slot] of [[109,1900],[110,2100],[111,2099]]){
+    expect(update(time,slot)).toContain('Too late for this round. If no pick was accepted, the game picks an unused line.')
+    expect(buttons()).toHaveLength(7)
+    expect(buttons().every(b=>b.disabled)).toBe(true)
+    await act(async()=>{buttons()[1].click();key('3')})
+  }
   expect(update(111,2100)).not.toContain('Pick a line')
   expect(buttons()).toHaveLength(0)
   await act(async()=>{key('1')})
   expect(onChoose).not.toHaveBeenCalled()
+})
+
+test('a pick sent at three seconds can confirm after the cutoff',async()=>{
+  const room=fixture()
+  let confirm!:()=>void
+  const onChoose=vi.fn(()=>new Promise<void>(resolve=>{confirm=resolve}))
+  const render=()=>act(()=>root.render(<Battle hostCoin={0} guestCoin={1} room={room} seat={0} onChoose={onChoose}/>))
+  Object.assign(room.game,{lastTime:5,lastSlot:500})
+  render()
+  act(()=>key('3'))
+  Object.assign(room.game,{lastTime:6,lastSlot:600})
+  render()
+  expect(document.body.textContent).toContain('Sending…')
+  expect(document.body.textContent).not.toContain('Too late')
+  await act(async()=>confirm())
+  expect(buttons()[2].getAttribute('aria-pressed')).toBe('true')
+  expect(document.body.textContent).not.toContain('Too late')
+  act(()=>key('1'))
+  expect(onChoose).toHaveBeenCalledOnce()
+})
+
+test.each([false,true])('an unconfirmed pick after the cutoff, previous confirmation: %s',async previous=>{
+  const room=fixture()
+  const onChoose=vi.fn(async()=>{}).mockRejectedValue(Error())
+  if(previous) onChoose.mockResolvedValueOnce(undefined)
+  const render=()=>act(()=>root.render(<Battle hostCoin={0} guestCoin={1} room={room} seat={0} onChoose={onChoose}/>))
+  render()
+  if(previous) await act(async()=>key('1'))
+  await act(async()=>key('2'))
+  expect(document.body.textContent).toContain('Try again')
+  Object.assign(room.game,{lastTime:6,lastSlot:600})
+  for(const phase of [1,4,2]){
+    room.phase=phase
+    render()
+    expect(document.querySelector('[role=alert]')?.textContent).toBe('We couldn’t confirm your last pick. '+
+      (previous?'The last accepted pick counts.':'If no pick was accepted, the game picks an unused line.'))
+    expect(document.body.textContent).not.toContain('Try again')
+  }
 })
 
 test('the second player sees confirmed choices, live samples and a reveal during intermission',async()=>{

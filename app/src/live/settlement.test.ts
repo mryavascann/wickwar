@@ -1,4 +1,5 @@
 import {expect,test,vi} from 'vitest'
+vi.hoisted(()=>{vi.stubGlobal('location',{search:'?live&net=devnet'})})
 import {Keypair,SystemInstruction,Transaction,type Connection} from '@solana/web3.js'
 import bs58 from 'bs58'
 import {ata,MINTS,prepareSettlement,PROGRAM,TOKEN} from './transactions'

@@ -1,6 +1,7 @@
 import {ROOM_SIZE} from './room'
 import {PublicKey,SystemInstruction,type AccountInfo,type Connection} from '@solana/web3.js'
 import {expect,test,vi} from 'vitest'
+vi.hoisted(()=>{vi.stubGlobal('location',{search:'?live&net=devnet'})})
 import {checkEntry,estimateEntry,readWalletCoins,receiptLines} from './entry'
 import {MINTS,PROGRAM,TOKEN,ata,create,join,roomAddress} from './transactions'
 

@@ -15,8 +15,9 @@ export function selectionSeconds(game:RoundClock){
   return Math.min(SELECT_SECONDS,Math.max(0,timeLeft,Math.ceil(slotsLeft*SELECT_SECONDS/SELECT_SLOTS)))
 }
 
-export function selectionOpen(game:RoundClock){
-  return selectionSeconds(game)>0
+// Leave time for a new pick to reach the TEE before the engine locks.
+export function canSendPick(game:RoundClock){
+  return selectionSeconds(game)>2
 }
 
 export function stakeFor(data:Uint8Array, decimals:number, now:number, id:Uint8Array) {

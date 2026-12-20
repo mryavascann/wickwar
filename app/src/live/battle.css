@@ -11,7 +11,9 @@
 .live-stage.reveal .plot{inset-inline:6px}
 .live-chart .level{font:600 13px monospace}
 .live-tip,.live-battle .hint{top:calc(var(--hud) + 5px);bottom:auto;font-size:12px}
-.live-stage [role=alert]{position:absolute;bottom:14%;left:25%;background:#090f20;padding:6px}
+.live-stage .pick-note{margin:auto;text-align:center;font-size:clamp(12px,1.7dvh,18px)}
+.live-stage [role=alert]{position:absolute;bottom:16%;left:max(25%,82px);right:3%;margin:auto;width:fit-content;background:#090f20;padding:6px}
+.live-picks button:disabled{cursor:not-allowed}
 @media(max-height:540px){
  .live-picks{top:90px;gap:1px}
  .live-tip,.live-battle .hint{font-size:11px}

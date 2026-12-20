@@ -9,7 +9,7 @@ import {coins,pairLines} from '../coins'
 import type { Round } from '../engine/rules'
 import { Scene } from '../scene/Scene'
 import type { Room } from './room'
-import { selectionSeconds, selectionOpen } from './policy'
+import { selectionSeconds, canSendPick } from './policy'
 import { readyOutcome } from './readyOutcome'
 import {Guide,dismiss,firstTime} from '../components/Guide'
 import './battle.css'
@@ -58,7 +58,9 @@ function LiveRound({room:{phase,game},history,onChoose,view,thresholds}:Market &
   const sending = useRef(false)
   const spent = (line:number)=>history.some(r=>r.a===line)
   const seconds = phase===1 ? selectionSeconds(game) : 0
-  const picking = seconds>0
+  const picking = phase===1 && canSendPick(game)
+  const late = seconds>0 && !picking && !pending && !failed && selected===null
+  const fallback = 'If no pick was accepted, the game picks an unused line.'
   async function choose(line:number) {
     if (!picking || !onChoose || sending.current || spent(line) || line===selected) return
     sending.current=true
@@ -90,19 +92,25 @@ function LiveRound({room:{phase,game},history,onChoose,view,thresholds}:Market &
       : <strong>ROUND {game.round+1} in {wait}s</strong>}
   </div>
   const count = game.count[game.round]
+  const status = picking ? 'Pick a line · '+seconds+'s'
+    : seconds>0 ? 'Picks closed'
+    : phase===2 ? view.pair+' · '+Math.ceil((40-count)/2)+'s'
+    : 'Waiting for prices'
   return <>
     <div className="status" aria-live="polite">
-      <b>{pending?'Sending…':selected===null?'Auto':label(selected)}</b>
-      <strong>{picking?'Pick a line · '+seconds+'s':phase===2?view.pair+' · '+Math.ceil((40-count)/2)+'s':'Waiting for prices'}</strong>
+      {late ? <strong className="pick-note">Too late for this round. {fallback}</strong> : <>
+      <b>{pending?'Sending…':failed?'?':selected===null?'Auto':label(selected)}</b>
+      <strong>{status}</strong>
       <b>?</b>
+      </>}
     </div>
-    {picking && <div className="live-picks">
-      {keys.map((d,i)=><button key={d} aria-pressed={selected===d} disabled={!onChoose || spent(d) || pending}
+    {seconds>0 && <div className="live-picks">
+      {keys.map((d,i)=><button key={d} aria-pressed={selected===d} disabled={!picking || !onChoose || spent(d) || pending}
         className={spent(d)?'spent':''} onClick={()=>void choose(d)}>
         <kbd>{i+1}</kbd> {label(d)}<Direction view={view} line={d}/>
       </button>)}
     </div>}
-    {failed && <div role="alert">Choice unconfirmed. {picking?'Try again before the lock.':'Check the reveal.'}</div>}
+    {failed && <div role="alert">We couldn’t confirm your last pick. {picking?'Try again.':selected===null?fallback:'The last accepted pick counts.'}</div>}
     {phase===2 && <Candle view={view} thresholds={thresholds} game={game} selected={selected}/>}
   </>
 }
@@ -111,7 +119,7 @@ export function Battle(props:Props) {
   const {room,seat,onChoose} = props
   const {game,phase} = room
   const [tips]=useState(()=>firstTime('live'))
-  const showTips = tips && phase===1 && selectionOpen(game)
+  const showTips = tips && phase===1 && canSendPick(game)
   useEffect(()=>{if(showTips) dismiss('live')},[showTips])
   const done = phase===3
   const noShow = done && (game.result===1 || game.result===2) && game.round===0 &&

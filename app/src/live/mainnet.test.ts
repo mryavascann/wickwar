@@ -26,8 +26,9 @@ test('loads the mainnet override from Vite and supports tests without location',
   }
 })
 
-test('only explicit mainnet selects real tokens and weekly settlement',()=>{
-  expect(selectNetwork('?live').chain).toBe('solana:devnet')
+test('live defaults to mainnet and always generates an explicit network',()=>{
+  expect(selectNetwork('?live')).toMatchObject({chain:'solana:mainnet',live:'?live&net=mainnet'})
+  expect(selectNetwork('?live&net=devnet')).toMatchObject({chain:'solana:devnet',live:'?live&net=devnet'})
   expect(selectNetwork('?live&net=other').mainnet).toBe(false)
   expect(selectNetwork('?live&pool&net=mainnet').mainnet).toBe(true)
   expect(selectNetwork('?live&net=mainnet','https://rpc.example').rpc).toBe('https://rpc.example')
