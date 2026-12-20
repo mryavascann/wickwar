@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import matches from '../../../spec/golden-matches.json'
 import table from '../../../spec/lines.json'
 import shipped from '../data/lines.json'
-import { advance, choose, pathFor, start } from './match'
+import { advance, duration, choose, pathFor, start } from './match'
 import { outcome, play, score, type Round } from './rules'
 
 const thresholds=table['0-1']
@@ -47,7 +47,7 @@ test.each(thresholds)('replay truncates both signs toward zero at %i ppm', (limi
     const path = pathFor(game)
     const magnitude = offset < 0 ? limit - 1 : limit
     expect([path[1], path[40]]).toEqual([magnitude, -magnitude])
-    const round = advance({ ...game, bot: -line }, 24000).history[0]
+    const round = advance({ ...game, bot: -line }, duration.pick + duration.candle).history[0]
     expect([round.hitA, round.hitB]).toEqual([offset >= 0, offset >= 0])
   }
 })

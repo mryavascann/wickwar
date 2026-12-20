@@ -1,14 +1,22 @@
 import { expect, test } from 'vitest'
 import { playable, pairLines } from "../coins"
-import { opponentFor, recordingFor, start, advance, choose, remaining, pathFor, retry } from './match'
+import { opponentFor, recordingFor, start, advance, choose, remaining, pathFor, retry, suggested, duration } from './match'
 import { outcome, score } from './rules'
 import { pick, seeded } from './bots'
 import recordings from '../data/replays.json'
 
+const roundMs = duration.pick + duration.candle + duration.reveal
+
+test('no manual pick locks the suggestion after ten seconds',()=>{
+  const game=start(recordings[0],42,'BONK','PENGU')
+  expect(advance(game,9999)).toMatchObject({phase:'pick',line:null})
+  expect(advance(game,10000)).toMatchObject({phase:'candle',line:suggested(game)})
+})
+
 test('selection locks, candle reveals, used lines stay spent, retry keeps the path', () => {
   let game = choose(start(recordings[0], 42,"BONK","PENGU"), 3)
-  expect(advance(game, 3999).phase).toBe('pick')
-  game = advance(game, 4000)
+  expect(advance(game, 9999).phase).toBe('pick')
+  game = advance(game, 10000)
   expect(game.phase).toBe('candle')
   expect(choose(game, 1)).toBe(game)
   expect(pathFor(game)[0]).toBe(0)
@@ -18,13 +26,13 @@ test('selection locks, candle reveals, used lines stay spent, retry keeps the pa
   expect(game.history[0].a).toBe(3)
   game = advance(game, 2000)
   expect(choose(game, 3)).toBe(game)
-  game = advance(game, 78000)
+  game = advance(game, 3*roundMs)
   expect(game.phase).toBe('done')
   expect(game.history.length).toBe(score(game.history.slice(0,3))[0] === score(game.history.slice(0,3))[1] ? 4 : 3)
   const redo = retry(game)
   expect(pathFor(redo)).toEqual(pathFor(game))
   expect(choose(redo, game.line!)).toBe(redo)
-  const next = advance(redo, 26000)
+  const next = advance(redo, roundMs)
   expect(next.phase).toBe('done')
   expect(next.line).not.toBe(game.line)
   expect(next.bot).toBe(game.bot)
@@ -39,7 +47,7 @@ test('10,000 seeded bot matches', () => {
     let g = start(original[Math.floor(rng()*original.length)],i+1,"BONK","PENGU")
     for(let n=0;n<4 && g.phase!=='done';n++){
       const [a,b] = score(g.history)
-      g = advance(choose(g,pick(remaining(g),a-b,rng)),26000)
+      g = advance(choose(g,pick(remaining(g),a-b,rng)),roundMs)
     }
     const result = outcome(g.history)
     const [a,b] = score(g.history.slice(0,3))
@@ -71,7 +79,7 @@ test.each(pairs)('plays $0.name against $1.name through retry',(a,b)=>{
   expect(game.pair).toBe(a.name+' / '+b.name)
   expect(game.thresholds).toEqual(pairLines(a.index,b.index))
   expect(pathFor(game)).toHaveLength(41)
-  const done=advance(game,104000)
+  const done=advance(game,4*roundMs)
   expect(done.phase).toBe('done')
   expect(pathFor(retry(done))).toEqual(pathFor(done))
 })
@@ -81,6 +89,6 @@ test('WIF / POPCAT rises by 100 ppm even when the player is POPCAT',()=>{
   wif[9]=10001
   const game=start({wif,popcat,source:'fixture',start:0},1,'POPCAT','WIF')
   expect(pathFor(game)[1]).toBe(100)
-  expect(advance(choose(game,1),24000).history[0].hitA).toBe(true)
+  expect(advance(choose(game,1),duration.pick+duration.candle).history[0].hitA).toBe(true)
   expect(()=>start(recordings[0],1,'BONK','WIF')).toThrow()
 })

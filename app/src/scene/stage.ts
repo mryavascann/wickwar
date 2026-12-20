@@ -38,7 +38,7 @@ export async function createStage(host:HTMLDivElement){
     image('arena/synthetic'),image('arena/neon')
   ])
   const app=new Application()
-  const width=Math.min(1920,Math.ceil((host.clientWidth||1280)*devicePixelRatio/16)*16)
+  const width=Math.min(2560,Math.ceil((host.clientWidth||1280)*devicePixelRatio/16)*16)
   const ratio=width/1920
   await app.init({width,height:width*9/16,preference:'webgl',autoStart:false,backgroundAlpha:1})
   host.appendChild(app.canvas)

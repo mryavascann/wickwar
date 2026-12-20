@@ -192,6 +192,7 @@ button.level small{position:absolute;left:calc(97.2vw - 62px);padding:4px;backgr
  .controls{font-size:12px;gap:10px}
  .guide{min-height:168px}
  .game[data-step] .chart{bottom:210px}
+ .game[data-step] .level b{padding-block:1px}
 }
 @media(max-height:540px){
  .game{--top:34px;--hud:85px}

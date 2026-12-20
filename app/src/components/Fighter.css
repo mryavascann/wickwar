@@ -1,0 +1,10 @@
+.board .fighter {
+  aspect-ratio: 1;
+  background: #090e20;
+  border: 2px solid var(--lime);
+  border-radius: 22%;
+}
+
+.board > div:last-child .fighter {
+  border-color: #89d7ff;
+}

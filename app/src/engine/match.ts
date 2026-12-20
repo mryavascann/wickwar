@@ -17,7 +17,7 @@ export function recordingFor(tapes:Recording[], side:Side, rival:Side, random=Ma
   return eligible[Math.floor(random()*eligible.length)]
 }
 
-export const duration = {pick:4000, candle:20000, reveal:2000, done:0}
+export const duration = {pick:10000, candle:20000, reveal:2000, done:0}
 export type Match = {
   prices: [number[],number[]]
   pair: string
@@ -49,7 +49,7 @@ export function roundIndex(g:Match) {
 
 export function pathFor(g:Match) {
   const [a,b] = g.prices
-  // Four seconds for picks before each candle. Reveals pause the tape.
+  // Each recorded round starts with eight half-second samples, independent of the UI clock.
   const first = 48 * roundIndex(g) + 8
   // Match Rust's signed integer division, including exact threshold touches.
   const a0 = BigInt(a[first])

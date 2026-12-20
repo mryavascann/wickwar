@@ -37,7 +37,7 @@ function App(){
   const side=fighters?.side ?? null
   const opponent=fighters?.opponent
   const [game,setGame] = useState<Match|null>(null)
-  const [auto,setAuto] = useState(true)
+  const [auto,setAuto] = useState(false)
   const [speed,setSpeed] = useState(2)
   const [found,setFound]=useState(false)
   const [help,setHelp]=useState(false)
@@ -56,6 +56,7 @@ function App(){
   },[side,opponent,game,help])
   const [ready,setReady] = useState<string|null>(null)
   const phase = game?.phase
+  const clockRate = phase==='candle' ? speed : 1
   const playing = !!game && phase!=='done'
   const rounds = game?.history ?? []
   const last = rounds.at(-1)
@@ -81,7 +82,7 @@ function App(){
     let last = performance.now()
     const id = setInterval(()=>{
       const now = performance.now()
-      const delta = (now-last)*speed
+      const delta = (now-last)*clockRate
       last = now
       // A throttled tab must not skip a reveal before its first frame.
       setGame(prev=>prev && prev.phase===phase
@@ -89,7 +90,7 @@ function App(){
         : prev)
     },40)
     return ()=>clearInterval(id)
-  },[loaded,phase,speed])
+  },[loaded,phase,clockRate])
   useEffect(()=>{
     function key(e:KeyboardEvent){
       if(!e.repeat && !e.altKey && !e.metaKey && !e.ctrlKey && /^[1-7]$/.test(e.key)) manual(keys[Number(e.key)-1])
@@ -128,7 +129,7 @@ function App(){
           <table><thead><tr><th>Round</th><th>You</th><th>Bot</th><th>Result</th></tr></thead>
             <tbody>{rounds.map((r,i)=><tr key={i}><td>{i===3?'OT':i+1}</td><td>{label(r.a)} · {hit(r.hitA)}</td><td>{label(r.b)} · {hit(r.hitB)}</td><td>{verdict(r.winner)}</td></tr>)}</tbody>
           </table>
-          <button className="primary" onClick={()=>{setFound(false);setFighters(null);setGame(null);setAuto(true)}}>Play again</button>
+          <button className="primary" onClick={()=>{setFound(false);setFighters(null);setGame(null);setAuto(false)}}>Play again</button>
           <button className="secondary" onClick={()=>{setAuto(false);setGame(retry(game))}}>Replay last round with a different line</button>
         </section> : <>
           <div className="status" aria-live="polite">

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Fighter } from '../components/Fighter'
 import { battle } from '../components/battle'
 import { RoundBanner } from '../components/RoundBanner'
-import { keys, label } from '../components/Chart'
+import { keys, label, PricePlot } from '../components/Chart'
+import { levelY } from '../engine/scale'
 import {coins,pairLines} from '../coins'
 import type { Round } from '../engine/rules'
 import { Scene } from '../scene/Scene'
@@ -38,31 +39,11 @@ function historyFor({room:{game,phase},seat}:Props):Round[] {
 function Candle({game,selected,pair,thresholds}:Market & {game:Room['game'],selected:number|null}) {
   const r = game.round
   const path = [0,...game.samples[r].slice(0,game.count[r])]
-  const end = path.at(-1)!
-  // Use the trial chart's fixed line spacing even for unusually long wicks.
-  const limit = thresholds[2]
-  const peak = Math.max(...path.map(Math.abs))
-  function y(ppm:number) {
-    const distance = Math.abs(ppm)
-    const height = distance<=limit ? 38*distance/limit : 38+10*(distance-limit)/(peak-limit)
-    return 50-Math.sign(ppm)*height
-  }
-  const x = (path.length-1)*2.3
-  const color = end>=0?'#c1fc63':'#ff9976'
   return <div className="chart live-chart">
-    <div className="plot">
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-label={'Live '+pair+' candle'}>
-        <polyline points={path.map((v,i)=>[i*2.3,y(v)].join(',')).join(' ')}
-          fill="none" stroke="white" strokeWidth="2.5" vectorEffect="non-scaling-stroke"/>
-        <line x1="97" x2="97" y1={y(Math.max(...path))} y2={y(Math.min(...path))}
-          stroke={color} strokeWidth="2" vectorEffect="non-scaling-stroke"/>
-        <rect x="95" width="4" y={Math.min(y(end),50)} height={Math.max(.35,Math.abs(y(end)-50))} fill={color}/>
-      </svg>
-      <i style={{left:x+'%',top:y(end)+'%'}}/>
-    </div>
+    <PricePlot path={path} thresholds={thresholds} title={'Live '+pair+' candle'}/>
     {keys.map(d=>{
       const value = d===0 ? 0 : Math.sign(d)*thresholds[Math.abs(d)-1]
-      return <div key={d} className={'level '+(d===selected?'active':'')} style={{top:y(value)+'%'}}>
+      return <div key={d} className={'level '+(d===selected?'active':'')} style={{top:levelY(d)+'%'}}>
         <b>{label(d)}</b><span/><small>{label(value)}</small>
       </div>
     })}

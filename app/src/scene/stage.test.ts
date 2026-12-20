@@ -23,6 +23,21 @@ it('assembles hits, misses and counters with the generated atlas and real Pixi s
       if(String(url).endsWith('index.json')) return index
       return new pixi.Texture({source:new pixi.TextureSource({width:4096,height:4096})})
     })
+    const host=document.createElement('div')
+    vi.stubGlobal('devicePixelRatio',1.25)
+    for(const [clientWidth,width] of [[1905,2384],[2560,2560]]){
+      Object.defineProperty(host,'clientWidth',{value:clientWidth,configurable:true})
+      const preview=await createStage(host)
+      const size={width,height:width*9/16}
+      expect(pixi.Application.prototype.init).toHaveBeenLastCalledWith(expect.objectContaining(size))
+      await preview.load(clips['moon-bonk'])
+      const {container,target}=render.mock.calls[0][0]
+      expect(target).toMatchObject(size)
+      expect(container.scale.x).toBeCloseTo(width/1920)
+      expect(container.scale.y).toBeCloseTo(width/1920)
+      preview.destroy()
+      render.mockClear()
+    }
     const stage=await createStage(document.createElement('div'))
     const effects=['fire','ice','yarn','pop','gas','claw']
     for(const a of playable) for(const b of playable){
@@ -50,6 +65,6 @@ it('assembles hits, misses and counters with the generated atlas and real Pixi s
     }
     expect(render).toHaveBeenCalledTimes(matchups.length*(252*2+1+9)*3) // 9 warm-up draws per load
     stage.destroy()
-  }finally{vi.restoreAllMocks()}
+  }finally{vi.unstubAllGlobals();vi.restoreAllMocks()}
 },20000)
 
