@@ -3,7 +3,25 @@ use core::cmp::Ordering;
 pub const UP: [i32; 3] = [138, 263, 443];
 pub const DOWN: [i32; 3] = UP;
 // Packed upper triangle in coin-index order. Each row supplies both directions.
-const PAIR_LINES: [[i32; 3]; 15] = [UP; 15];
+// BONK/PENGU keeps its calibrated lines. Every other pair is that row scaled per line by the
+// pair's touch-quantile ratio to BONK/PENGU over the same 90 minutes of TEE prices (20 Dec 2026).
+const PAIR_LINES: [[i32; 3]; 15] = [
+    [138, 263, 443], // 0-1
+    [122, 267, 538], // 0-2
+    [137, 276, 526], // 0-3
+    [280, 500, 786], // 0-4
+    [139, 276, 476], // 0-5
+    [62, 201, 464], // 1-2
+    [69, 231, 444], // 1-3
+    [238, 451, 725], // 1-4
+    [104, 221, 413], // 1-5
+    [21, 172, 558], // 2-3
+    [257, 504, 849], // 2-4
+    [63, 197, 502], // 2-5
+    [232, 480, 832], // 3-4
+    [82, 211, 460], // 3-5
+    [259, 486, 804], // 4-5
+];
 
 pub fn pair_lines(i: usize, j: usize) -> [i32; 3] {
     let offset = i * (11 - i) / 2 + j - i - 1;

@@ -14,10 +14,18 @@ test('six canonical mints, feeds and fifteen unordered pairs',()=>{
     expect(FEEDS[i]).toEqual(PublicKey.findProgramAddressSync(['price_feed','pyth-lazer',String([9,97,10,130,182,137][i])].map(s=>Buffer.from(s)),oracle)[0])
     for(const [j,n] of MINTS.entries()){
       expect(validPair(m,n)).toBe(i!==j)
-      if(i!==j) expect(pairLines(i,j)).toEqual([138,263,443])
+      if(i===j) continue
+      const [near,mid,far]=pairLines(i,j)
+      expect(pairLines(j,i)).toEqual([near,mid,far])
+      expect(near).toBeGreaterThan(0)
+      expect(mid).toBeGreaterThan(near!)
+      expect(far).toBeGreaterThan(mid!)
+      // FARTCOIN moves about twice as far as BONK/PENGU in 20 seconds.
+      if(i===4 || j===4) expect(far).toBeGreaterThan(700)
     }
     expect(validPair(m,PublicKey.default)).toBe(false)
   }
+  expect(pairLines(0,1)).toEqual([138,263,443])
 })
 test('WIF and POPCAT settle and claim against their own league in either order',()=>{
   const [a,b,r]=Array.from({length:3},()=>Keypair.generate().publicKey)
