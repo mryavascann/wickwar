@@ -25,11 +25,11 @@ Devnet program [`B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ`](https://explorer
 
 ## Stakes
 
-Each player pays about 0.0045 SOL per live match in MagicBlock fees. Match account rent is returned.
+Each player pays 0.0015 SOL per live match in MagicBlock fees. Match account rent is returned.
 
 | Outcome | Where the coins go |
 |---|---|
-| Entry | Each player stakes about $1 in their own memecoin. |
+| Entry | Each player stakes $1 or $5 in their own memecoin. |
 | Winner | All of their own stake plus 97% of the loser’s stake. |
 | Weekly pool | 3% of the loser’s stake, rounded down in the loser’s token. |
 | Draw or invalid match | Both players get a full refund. |
@@ -44,7 +44,7 @@ Mainnet periods last seven days from the Unix epoch. Claims open one hour after 
 
 Open **Pool** in a live duel to see both coin totals, both token balances and your counted wins. **Claim** signs one transaction per eligible period from the last four completed periods. It pays both tokens and closes your win record, returning its SOL rent even if your share is zero. The program also accepts older claims.
 
-Settlement returns each player's vault and choice rent and the creator's room rent. Cancelling before anyone joins returns the stake and all three account balances to the creator.
+Settlement returns each player's vault rent and the creator's room rent. Picks never touch Solana's base layer: they live only inside the TEE and are closed there when the match ends. Cancelling before anyone joins returns the stake and both account balances to the creator.
 
 ## Why MagicBlock
 
