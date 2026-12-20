@@ -5,7 +5,7 @@ import {Battle} from './Battle'
 import {Duel,sessionReserve} from './duel'
 import {Pool} from './Pool'
 import {net,explorer} from './config'
-import {EntryError,readWalletCoins,receiptLines} from './entry'
+import {EntryError,formatSol,readWalletCoins,receiptLines} from './entry'
 import {verifiedRpc,validateMints,login,connectWallet,quote,reason} from './network'
 import {WalletButton} from './WalletButton'
 import {findRivals,type Rival} from './matchmaking'
@@ -14,6 +14,7 @@ import {format,winnings} from './policy'
 import {Select} from '../components/Select'
 import {Music} from '../components/Music'
 import './live.css'
+import './ticket.css'
 
 const params=new URLSearchParams(location.search)
 const invite=params.get('room')
@@ -31,23 +32,45 @@ const short=(key:PublicKey)=>key.toBase58().slice(0,4)+'…'+key.toBase58().slic
 function Entry({duel,coin,stake,target,busy,onConfirm,onFind}:{
   duel:Duel,coin:0|1,stake:bigint,target?:PublicKey,busy:boolean,onConfirm:()=>void,onFind?:()=>void
 }){
-  const [lines,setLines]=useState<string[]>()
+  const [ticket,setTicket]=useState<Awaited<ReturnType<Duel['preview']>>|null>()
   const [retry,refresh]=useReducer(x=>x+1,0)
   useEffect(()=>{
     let stopped=false
-    duel.preview(MINTS[coin],stake,target).then(({receipt})=>{
-      if(!stopped) setLines(receiptLines(receipt))
-    },()=>{if(!stopped) setLines([])})
+    duel.preview(MINTS[coin],stake,target).then(preview=>{
+      if(!stopped) setTicket(preview)
+    },()=>{if(!stopped) setTicket(null)})
     return ()=>{stopped=true}
   },[duel,coin,stake,target,retry])
   return <>
-    {lines?.length ? <div className="entry-summary">
-      <strong>Before you sign · {net.name}</strong>
-      {lines.map(line=><div key={line}>{line}</div>)}
-    </div> : lines ? <button className="secondary" onClick={()=>{setLines(undefined);refresh()}}>Fees unavailable · Retry</button>
-      : <p>Checking fees…</p>}
+    {ticket ? <section className="entry-ticket" data-coin={fighters[ticket.receipt.coin]}>
+      <h2>ENTRY TICKET</h2>
+      <dl>
+        <div>
+          <dt>Your stake</dt>
+          <dd><strong>{format(ticket.receipt.stake,ticket.receipt.coin)}</strong> <small>≈ $1</small></dd>
+        </div>
+        <div>
+          <dt>Win</dt>
+          <dd>Your stake back + <strong>97%</strong> of your rival's</dd>
+        </div>
+        <div>
+          <dt>SOL</dt>
+          <dd><strong className="entry-ticket-total">{formatSol(ticket.requiredLamports)} SOL</strong>
+            <small className="entry-ticket-return">Up to {formatSol(ticket.receipt.matchLock)} back after the fight</small>
+          </dd>
+        </div>
+      </dl>
+      {!net.mainnet && ticket.receipt.testTokens>0n && <small className="entry-ticket-test">
+        +{format(ticket.receipt.testTokens,ticket.receipt.coin).replace(' ',' free test ')}
+      </small>}
+      <details>
+        <summary>Details</summary>
+        <ul>{receiptLines(ticket.receipt).map(line=><li key={line}>{line}</li>)}</ul>
+      </details>
+    </section> : ticket===null ? <button className="secondary" onClick={()=>{setTicket(undefined);refresh()}}>Ticket unavailable · Retry</button>
+      : <p role="status">Printing your ticket…</p>}
     <div className="entry-actions">
-      <button className="primary" disabled={busy || !lines?.length} onClick={onConfirm}>{target?'Join':'Create duel'}</button>
+      <button className="primary" disabled={busy || !ticket} onClick={onConfirm}>{target?'Join':'Create duel'}</button>
       {onFind && <button className="secondary" disabled={busy} onClick={onFind}>Find rival</button>}
     </div>
   </>

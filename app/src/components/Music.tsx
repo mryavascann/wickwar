@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Start } from './Start'
 
 type Track = 'menu' | 'battle' | 'win' | 'lose'
 const preference = 'wickwar.music'
@@ -29,7 +30,9 @@ function createPlayer() {
     next.volume = outgoing.length ? 0 : volume
     playing.add(next)
     next.onended = () => playing.delete(next)
-    void next.play().catch(() => playing.delete(next))
+    void next.play().catch(() => {
+      if (playing.delete(next) && current === track) current = undefined
+    })
     if (!outgoing.length) return
 
     const started = performance.now()
@@ -56,18 +59,24 @@ export function Music({ track }: { track: Track }) {
     catch { return true }
   })
   const unlocked = useRef(false)
+  const [opening, setOpening] = useState(enabled)
   const button = useRef<HTMLButtonElement>(null)
   useEffect(() => player.stop, [player])
   useEffect(() => {
     if (!enabled) return
     if (unlocked.current) return player.start(track)
-    function unlock(event: MouseEvent) {
-      if (button.current?.contains(event.target as Node)) return
+    function unlock(event: Event) {
+      if (event.target instanceof Node && button.current?.contains(event.target)) return
       unlocked.current = true
       player.start(track)
+      setOpening(false)
     }
-    window.addEventListener('click', unlock, { once: true, capture: true })
-    return () => window.removeEventListener('click', unlock, true)
+    // Touch browsers may only grant playback on pointerup or click.
+    const gestures = ['pointerdown', 'pointerup', 'click', 'keydown']
+    for (const name of gestures) window.addEventListener(name, unlock, { once: true, capture: true })
+    return () => {
+      for (const name of gestures) window.removeEventListener(name, unlock, true)
+    }
   }, [enabled, player, track])
 
   function toggle() {
@@ -79,6 +88,9 @@ export function Music({ track }: { track: Track }) {
     catch { /* Keep the in-memory setting when storage is unavailable. */ }
   }
 
-  return <button ref={button} type="button" className="music" onClick={toggle}
-    aria-label="Music" aria-pressed={enabled}>{enabled ? '♫ On' : '♫ Off'}</button>
+  return <>
+    {enabled && <Start opening={opening}/>}
+    <button ref={button} type="button" className="music" onClick={toggle}
+      aria-label="Music" aria-pressed={enabled}>{enabled ? '♫ On' : '♫ Off'}</button>
+  </>
 }

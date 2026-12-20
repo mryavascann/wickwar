@@ -1,5 +1,6 @@
-﻿import type {ReactNode} from 'react'
+import {useState,type ReactNode} from 'react'
 import type {Side} from './Fighter'
+import {Turntable} from './Turntable'
 
 const frames = {
   BONK: ['bonk/moon-bonk', '497 504 278 451',1909,1375],
@@ -27,11 +28,16 @@ type Props={
 }
 export function Select({side,rival,onPick,children,help,cards}:Props){
   const other:Side=side==='BONK'?'PENGU':'BONK'
+  const [pick,setPick]=useState<{side:Side,count:number}>()
+  const [showHint,setShowHint]=useState(true)
   const roster=<div className="roster">
     <h2>{help?'Pick your guide':'Choose your fighter'}</h2>
     {(['BONK','PENGU'] as const).map((s,i)=><button key={s} disabled={cards?.disabled}
-      aria-pressed={cards?side===s:undefined} onClick={()=>onPick?.(s)}>
-      <Pose side={s}/><b>{s}{cards?.labels && <small>{cards.labels[i]}</small>}</b>
+      aria-pressed={cards?side===s:undefined} onClick={()=>{
+        setPick(previous=>({side:s,count:(previous?.count??0)+1}))
+        onPick?.(s)
+      }}>
+      <Turntable side={s} fallback={<Pose side={s}/>}/><b>{s}{cards?.labels && <small>{cards.labels[i]}</small>}</b>
     </button>)}
     {!cards && <p>Free trial · Hit the farthest line in 20 seconds.</p>}
   </div>
@@ -44,8 +50,10 @@ export function Select({side,rival,onPick,children,help,cards}:Props){
     <div className="slots" aria-live="polite">
       {[side,rival==='found'?other:null].map((fighter,i)=>
         <div key={i} className="slot">
-          {fighter?<Pose side={fighter}/>:<i>?</i>}
+          {fighter?<Turntable key={fighter} side={fighter} fallback={<Pose side={fighter}/>} interactive
+            spin={i===0 && pick?.side===fighter?pick.count:undefined} onDrag={()=>setShowHint(false)}/>:<i>?</i>}
           <strong><em>P{i+1}</em> {fighter || (!i?'Select':rival==='searching'?'Searching…':'Waiting')}</strong>
+          {i===0 && fighter && showHint && <small className="turntable-hint">Drag to turn</small>}
         </div>)}
     </div>
     {cards && roster}

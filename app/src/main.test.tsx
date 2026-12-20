@@ -22,6 +22,7 @@ test('the clip browser loops a valid move with optional dodge and frame counter'
       move:'belly-slide',idle:'false',loop:'true',debug:'true',miss:'true'
     })
     expect(document.querySelector('header')).toBeNull()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
   } finally {
     history.replaceState(null,'','/')
     vi.resetModules()
@@ -53,6 +54,11 @@ test('free match, hidden pick, keyboard, speed change, replay and restart', asyn
   try {
     await act(async()=>{await import('./main')})
     expect(document.querySelector('a[href="?live"]')?.textContent).toBe('Live duel')
+    const start = document.querySelector<HTMLElement>('[role="dialog"]')!
+    expect(start.textContent).toContain('PRESS START')
+    act(()=>start.click())
+    wait(260)
+    expect(document.activeElement).toBe(document.querySelector('main'))
     expect(read('.slots')).toContain('P1')
     click('How to play')
     expect(read('.roster')).toContain('Pick your guide')

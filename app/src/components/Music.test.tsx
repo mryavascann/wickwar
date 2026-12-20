@@ -27,6 +27,7 @@ beforeEach(() => {
   root = createRoot(document.body.firstElementChild!)
 })
 afterEach(() => {
+  if (location.search) history.replaceState(null, '', '/')
   act(() => root.unmount())
   localStorage.clear()
   clips.length = 0
@@ -34,10 +35,60 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+test.each(['click', 'pointerdown', 'Enter', 'Escape', 'k'])('live start screen unlocks on %s', input => {
+  vi.useFakeTimers()
+  history.replaceState(null, '', '?live')
+  show('menu')
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+  expect(dialog).toBe(document.activeElement)
+  expect(dialog.textContent).toContain('Click, tap or press any key')
+  expect(dialog.getAttribute('aria-label')).toBeTruthy()
+  act(() => {
+    if (input === 'click') dialog.click()
+    else if (input === 'pointerdown') dialog.dispatchEvent(new PointerEvent(input, { bubbles: true, pointerType: 'touch' }))
+    else dialog.dispatchEvent(new KeyboardEvent('keydown', { key: input, bubbles: true }))
+  })
+  expect(clips[0].src).toBe('/audio/menu.mp3')
+  expect(clips[0].play).toHaveBeenCalledOnce()
+  expect(dialog.isConnected).toBe(true)
+  act(() => vi.advanceTimersByTime(300))
+  expect(dialog.isConnected).toBe(false)
+  expect(clips).toHaveLength(1)
+})
+
+test('a saved mute skips the start screen even after re-enabling music', () => {
+  localStorage.setItem('wickwar.music', 'off')
+  show('menu')
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  toggle()
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  expect(clips[0].play).toHaveBeenCalledOnce()
+})
+
+test('touch release retries playback if the browser blocked pointerdown', async () => {
+  vi.stubGlobal('Audio', class extends Clip {
+    constructor(src: string) {
+      super(src)
+      if (clips.length === 1) this.play.mockRejectedValue(new DOMException('Blocked', 'NotAllowedError'))
+    }
+  })
+  show('menu')
+  const dialog = document.querySelector('dialog')!
+  await act(async () => {
+    dialog.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }))
+  })
+  act(() => {
+    dialog.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }))
+    dialog.click()
+  })
+  expect(clips).toHaveLength(2)
+  expect(clips[1].play).toHaveBeenCalledOnce()
+})
+
 test('first click starts music, crossfade takes 600 ms, results play once', () => {
   show('menu')
   expect(clips).toHaveLength(0)
-  document.body.click()
+  act(() => document.body.click())
   expect(clips[0]).toMatchObject({ src: '/audio/menu.mp3', loop: true, volume: 0.35 })
   show('battle')
   vi.advanceTimersByTime(300)
@@ -48,7 +99,7 @@ test('first click starts music, crossfade takes 600 ms, results play once', () =
   expect(clips[1].volume).toBeCloseTo(0.35)
   for (const track of ['win', 'lose'] as const) {
     show(track)
-    document.body.click()
+    act(() => document.body.click())
     show(track)
     expect(clips.at(-1)).toMatchObject({ src: '/audio/' + track + '.mp3', loop: false })
     expect(clips.at(-1)!.play).toHaveBeenCalledOnce()
@@ -58,7 +109,7 @@ test('first click starts music, crossfade takes 600 ms, results play once', () =
 
 test('mute cancels overlapping fades and persists across remounts', () => {
   show('menu')
-  document.body.click()
+  act(() => document.body.click())
   show('battle')
   vi.advanceTimersByTime(100)
   toggle()
@@ -66,7 +117,7 @@ test('mute cancels overlapping fades and persists across remounts', () => {
   for (const clip of clips) expect(clip.pause).toHaveBeenCalled()
   act(() => root.render(null))
   show('battle')
-  document.body.click()
+  act(() => document.body.click())
   expect(clips).toHaveLength(2)
   toggle()
   expect(clips[2].play).toHaveBeenCalledOnce()
@@ -80,7 +131,7 @@ test('missing music is skipped without blocking subsequent tracks', async () => 
     }
   })
   show('menu')
-  document.body.click()
+  act(() => document.body.click())
   await Promise.resolve()
   show('battle')
   expect(clips[1].play).toHaveBeenCalledOnce()

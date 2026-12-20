@@ -70,9 +70,6 @@
 .lobby .roster+.intro{margin-top:2dvh}
 .lobby .stakes{margin:0 auto 12px;gap:6px}
 .lobby .stakes>div{padding:8px;min-width:0}
-.entry-summary{text-align:left;font-size:14px;line-height:1.45;padding:12px;background:#111b2b;border-left:3px solid var(--lime)}
-.entry-summary strong{color:var(--lime)}
-.entry-summary div{margin-top:4px;overflow-wrap:anywhere}
 .entry-actions{display:flex;gap:10px;align-items:stretch}
 .entry-actions button{padding:12px 6px}
 .entry-actions .secondary{border-color:#92e6ff;font-size:16px}

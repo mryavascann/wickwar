@@ -1,0 +1,46 @@
+.entry-ticket {
+  --ticket-accent:#ff952e;
+  padding:14px 16px 0;
+  border:1px solid var(--ticket-accent);
+  border-radius:6px;
+  background:#111b2b;
+  text-align:left;
+  line-height:1.4;
+}
+.entry-ticket[data-coin="PENGU"] {--ticket-accent:#6ee4ff}
+.entry-ticket h2 {
+  margin:0 0 10px;
+  color:var(--ticket-accent);
+  font-size:clamp(22px,5vw,30px);
+  letter-spacing:.025em;
+}
+.entry-ticket dl {margin:0}
+.entry-ticket dl div {
+  display:grid;
+  grid-template-columns:minmax(74px,1fr) minmax(0,3fr);
+  gap:8px;
+  padding:5px 0;
+  font-size:14px;
+}
+.entry-ticket dt {color:var(--muted)}
+.entry-ticket dd {margin:0;overflow-wrap:anywhere}
+.entry-ticket strong {font-weight:900;font-variant-numeric:tabular-nums}
+.entry-ticket-total {color:var(--ticket-accent);font-size:16px}
+.entry-ticket-return {display:block;color:var(--muted)}
+.entry-ticket-test {
+  display:inline-block;
+  margin:8px 0 0;
+  padding:2px 6px;
+  border:1px solid currentColor;
+  border-radius:4px;
+  color:var(--ticket-accent);
+}
+.entry-ticket details {
+  margin:12px -16px 0;
+  padding:0 16px;
+  border-top:1px dashed var(--ticket-accent);
+  font-size:13px;
+}
+.entry-ticket summary {padding:9px 0;color:var(--ticket-accent);cursor:pointer}
+.entry-ticket ul {margin:0 0 12px;padding-left:18px}
+.entry-ticket li + li {margin-top:5px}

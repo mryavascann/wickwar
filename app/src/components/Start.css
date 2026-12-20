@@ -1,0 +1,22 @@
+.start-screen {
+  position:fixed; inset:0; margin:0; padding:0; border:0; outline:0;
+  width:100%; height:100%; max-width:none; max-height:none; overflow:hidden;
+  color:white; background:#090f20; isolation:isolate; cursor:pointer; user-select:none;
+  text-align:center; text-shadow:0 4px #080c1f,0 6px 30px #050718;
+  transition:opacity 240ms ease-out;
+}
+.start-screen[open] {display:grid; justify-items:center; align-content:center}
+.start-screen::backdrop {background:transparent}
+.start-screen.closing {opacity:0}
+.start-screen .city {position:absolute; opacity:.74}
+.start-screen strong {
+  font:italic 1000 min(17vw,20dvh,185px)/1 Arial,sans-serif;
+  letter-spacing:-.065em; transform:skew(-5deg); margin-bottom:10dvh;
+}
+.start-screen b {
+  color:var(--lime); font:900 clamp(20px,5vw,42px)/1.4 monospace;
+  letter-spacing:.12em; padding-left:.12em; animation:press-start .85s ease-in-out infinite alternate;
+}
+.start-screen small {color:white; margin-top:10px; text-shadow:0 2px 5px black}
+@keyframes press-start {to {opacity:.42}}
+@media(prefers-reduced-motion:reduce) {.start-screen b {animation:none}}

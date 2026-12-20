@@ -36,7 +36,7 @@ export type EntryReceipt = {
   networkFee:number
 }
 
-const sol=(lamports:number)=>(lamports/1e9).toFixed(9).replace(/\.?0+$/,'')+' SOL'
+export const formatSol=(lamports:number)=>(lamports/1e9).toFixed(9).replace(/\.?0+$/,'')
 
 export function receiptLines(receipt:EntryReceipt){
   const {coin,stake,testTokens,matchLock,walletRent,magicBlockFee,networkFee}=receipt
@@ -44,9 +44,9 @@ export function receiptLines(receipt:EntryReceipt){
   return [
     'Stake '+format(stake,coin)+' (about $1)',
     ...(testTokens ? ['Receive '+format(testTokens,coin)+' in test tokens.'+delta] : []),
-    'Lock '+sol(matchLock)+' for session funds and rent. Unused SOL returns after settlement.',
-    ...(walletRent ? ['Lock '+sol(walletRent)+' in your wallet token accounts'] : []),
-    'Spend '+sol(magicBlockFee)+' on MagicBlock + about '+sol(networkFee)+' in network fees',
+    'Lock '+formatSol(matchLock)+' SOL for session funds and rent. Unused SOL returns after settlement.',
+    ...(walletRent ? ['Lock '+formatSol(walletRent)+' SOL in your wallet token accounts'] : []),
+    'Spend '+formatSol(magicBlockFee)+' SOL on MagicBlock + about '+formatSol(networkFee)+' SOL in network fees',
   ]
 }
 
