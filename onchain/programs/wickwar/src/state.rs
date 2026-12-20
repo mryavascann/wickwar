@@ -218,7 +218,7 @@ impl From<&Board> for engine::Game {
 }
 
 #[account]
-#[derive(InitSpace)]
+#[derive(Default, InitSpace)]
 pub struct Choice {
     pub player: Pubkey,
     pub seat: u8,
@@ -227,10 +227,14 @@ pub struct Choice {
     pub burned: u8,
 }
 impl Choice {
-    pub fn init(&mut self, key: Pubkey, seat: u8) {
-        self.player = key;
-        self.seat = seat;
-        self.save(Default::default());
+    pub fn new(player: Pubkey, seat: u8) -> Self {
+        let mut choice = Self {
+            player,
+            seat,
+            ..Self::default()
+        };
+        choice.save(Default::default());
+        choice
     }
     pub fn load(&self) -> engine::ChoiceState {
         engine::ChoiceState {

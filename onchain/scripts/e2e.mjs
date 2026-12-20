@@ -24,7 +24,9 @@ const MINIMUMS = [500_000_000, 3_000_000, 100_000, 400_000_000, 150_000, 4_000_0
 const STAKE = MINIMUMS.slice(0, 2);
 const STRATEGIES = [[1, 2, 3, 0], [-2, -1, 0, -3]];
 const FUND = 25_000_000; // Per player, in lamports.
-const HOST_SHARE = 4_500_000;
+const HOST_SHARE = 1_500_000;
+const CHOICE_AND_PERMISSION_RENT = 19_072;
+const NO_CHOICE = 9; // engine::NONE
 const RESULTS = new URL("../results/", import.meta.url);
 const IDL = new URL("../target-out/wickwar.json", import.meta.url);
 const key = kp => kp instanceof PublicKey ? kp : kp.publicKey;
@@ -73,7 +75,7 @@ async function teeLogin(player) {
   return connection(url);
 }
 
-// Only store aggregate results from offline fixtures, never raw private data.
+// The report keeps aggregate observations without private account data.
 export function privacySummary(observation) {
   const flag = value => typeof value === "boolean" ? value : null;
   const choiceVisible = flag(observation?.choiceVisible);
@@ -83,17 +85,36 @@ export function privacySummary(observation) {
   return { choiceVisible, readOnlyAccepted, status };
 }
 
-export async function privacyProbe(readA, readB, valid) {
-  const out = { aReadsChoiceA: false, bReadsChoiceA: "inconclusive", passed: false };
-  const [alice, bob] = await Promise.allSettled([readA(), readB()]);
-  try {
-    out.aReadsChoiceA = Boolean(alice.value && valid(alice.value));
-  } catch { /* No successful positive control. */ }
-  if (bob.status === "fulfilled") out.bReadsChoiceA = bob.value === null ? "hidden" : "visible";
-  else if (/permission denied|access denied|not authorized|forbidden|not permitted|unauthorized/i.test(bob.reason?.message))
-    out.bReadsChoiceA = "denied";
-  out.passed = out.aReadsChoiceA && ["hidden", "denied"].includes(out.bReadsChoiceA);
-  return out;
+const accessDenied = error => /permission denied|access denied|not authorized to access (?:this |the )?account/i
+  .test(error?.message);
+
+export async function privacyProbe({ readOwner, readRival, readPublic, readRivalOwn, readPublicRoom, roundOpen, validPending }) {
+  const observe = async read => {
+    try { return await read() === null ? "hidden" : "visible"; }
+    catch (error) { return accessDenied(error) ? "denied" : "inconclusive"; }
+  };
+  const control = async read => {
+    try { return Boolean(await read()); }
+    catch { return false; }
+  };
+  const inconclusive = {
+    aReadsChoiceA: false, bReadsChoiceA: "inconclusive", publicReadsChoiceA: "inconclusive",
+    bReadsChoiceB: false, publicReadsRoom: false, roundOpen: false, status: "inconclusive", passed: false,
+  };
+  if (!await control(roundOpen)) return inconclusive;
+  const [aReadsChoiceA, bReadsChoiceA, publicReadsChoiceA, bReadsChoiceB, publicReadsRoom] = await Promise.all([
+    control(async () => validPending(await readOwner())), observe(readRival), observe(readPublic),
+    control(readRivalOwn), control(readPublicRoom),
+  ]);
+  const open = await control(roundOpen);
+  const reads = [bReadsChoiceA, publicReadsChoiceA];
+  const valid = open && aReadsChoiceA;
+  const failed = valid && reads.includes("visible");
+  const passed = valid && bReadsChoiceB && publicReadsRoom && reads.every(s => s === "hidden" || s === "denied");
+  return {
+    aReadsChoiceA, bReadsChoiceA, publicReadsChoiceA, bReadsChoiceB, publicReadsRoom, roundOpen: open, passed,
+    status: failed ? "failed" : passed ? "passed" : "inconclusive",
+  };
 }
 
 export function transactionLink(chain, signature) {
@@ -203,27 +224,24 @@ export function addresses(keys, pair = [0, 1]) {
     feedA: COINS[Math.min(...pair)].feed,
     feedB: COINS[Math.max(...pair)].feed,
   };
-  for (const suffix of ["Room", "ChoiceA", "ChoiceB"]) {
-    const account = accounts[suffix[0].toLowerCase() + suffix.slice(1)];
-    accounts["buffer" + suffix] = sdk.delegateBufferPdaFromDelegatedAccountAndOwnerProgram(account, ownerProgram);
-    accounts["delegationRecord" + suffix] = sdk.delegationRecordPdaFromDelegatedAccount(account);
-    accounts["delegationMetadata" + suffix] = sdk.delegationMetadataPdaFromDelegatedAccount(account);
-  }
+  accounts.bufferRoom = sdk.delegateBufferPdaFromDelegatedAccountAndOwnerProgram(room, ownerProgram);
+  accounts.delegationRecordRoom = sdk.delegationRecordPdaFromDelegatedAccount(room);
+  accounts.delegationMetadataRoom = sdk.delegationMetadataPdaFromDelegatedAccount(room);
   return accounts;
 }
 
 const instructions = Object.fromEntries(Object.entries({
-  create_room: "a room mintA mintB sourceA vaultA choiceA tokenProgram systemProgram",
-  join_room: "b room mintB sourceB vaultB choiceB tokenProgram systemProgram",
-  cancel_room: "a room vaultA sourceA choiceA tokenProgram",
-  delegate_match: "payer room choiceA choiceB bufferRoom delegationRecordRoom delegationMetadataRoom bufferChoiceA delegationRecordChoiceA delegationMetadataChoiceA bufferChoiceB delegationRecordChoiceB delegationMetadataChoiceB ownerProgram delegationProgram systemProgram",
+  create_room: "a room mintA mintB sourceA vaultA tokenProgram systemProgram",
+  join_room: "b room mintB sourceB vaultB tokenProgram systemProgram",
+  cancel_room: "a room vaultA sourceA tokenProgram",
+  delegate_match: "payer room bufferRoom delegationRecordRoom delegationMetadataRoom ownerProgram delegationProgram systemProgram",
   get_ready: "signer room",
   start_match: "payer room choiceA choiceB crank vault magicProgram hydraProgram permissionA permissionB permissionProgram",
   choose: "signer room choice",
   tick: "room choiceA choiceB instructionsSysvar feedA feedB crank vault magicProgram hydraProgram magicContext magicFeeVault permissionA permissionB permissionProgram",
   expire: "room",
   finish: "payer room choiceA choiceB crank vault magicProgram hydraProgram magicContext magicFeeVault permissionA permissionB permissionProgram",
-  settle: "payer room vaultA vaultB mintA mintB aa ab ba bb poolA poolB league pair a b choiceA choiceB player tokenProgram systemProgram",
+  settle: "payer room vaultA vaultB mintA mintB aa ab ba bb poolA poolB league pair a b player tokenProgram systemProgram",
   claim: "player mintLo mintHi league record poolLo poolHi ataLo ataHi tokenProgram associatedTokenProgram systemProgram",
 }).map(([name, fields]) => [name, fields.split(" ")]));
 
@@ -377,7 +395,7 @@ export function checkRoomFunding(lamports, rent) {
   // Hydra 0.2.2 crank header, serialized scheduled_tick and ephemeral account overhead.
   const crankBytes = 120 + 2 + 33 * instructions.tick.length + 32 + 2 + 8;
   const tickBudget = 1_000_000 + (crankBytes + 60) * 32;
-  requireOk(lamports === rent + tickBudget + HOST_SHARE, "Unexpected room funding before delegation");
+  requireOk(lamports === rent + tickBudget + CHOICE_AND_PERMISSION_RENT + HOST_SHARE, "Unexpected room funding before delegation");
 }
 
 export function delegationBalances({ transaction, meta }, { payer, room }) {
@@ -471,7 +489,7 @@ export async function leakProbe(report, program, ix, acc, tee, keys, probeProgra
   const obs = { choiceVisible: null, readOnlyAccepted: null };
   const details = {};
   const sigA = report.signatures.find(s => s.label === "choose A #1")?.signature;
-  const trim = e => String(e?.message ?? e).slice(0, 160);
+  const trim = e => accessDenied(e) ? "access denied" : errorLabel(e);
   try {
     const listed = await tee[1].getSignaturesForAddress(acc.room, { limit: 50 });
     details.rivalListsChooseA = Boolean(sigA && listed.some(x => x.signature === sigA));
@@ -488,7 +506,10 @@ export async function leakProbe(report, program, ix, acc, tee, keys, probeProgra
         keysList[i.programIdIndex].equals(program.programId) && i.data.length >= 9 && i.data[8] === line);
       details.rivalSeesTransaction = true;
     }
-  } catch (e) { obs.choiceVisible = false; details.choiceError = trim(e); }
+  } catch (e) {
+    if (accessDenied(e)) obs.choiceVisible = false;
+    details.choiceError = trim(e);
+  }
   // The rival's own transaction lists the private account read-only. An
   // instruction-level error means the validator loaded the account and ran it.
   const simulate = async (instruction, conn = tee[1], payer = b) => {
@@ -502,7 +523,10 @@ export async function leakProbe(report, program, ix, acc, tee, keys, probeProgra
     const sim = await simulate(probeIx);
     obs.readOnlyAccepted = !sim.err || Boolean(sim.err?.InstructionError);
     details.readOnlyError = sim.err ? JSON.stringify(sim.err).slice(0, 160) : null;
-  } catch (e) { obs.readOnlyAccepted = false; details.readOnlyError = trim(e); }
+  } catch (e) {
+    if (accessDenied(e)) obs.readOnlyAccepted = false;
+    details.readOnlyError = trim(e);
+  }
   // Run the probe program over a choice account and compare what it returns
   // with a read by someone allowed to see it. The two controls run the same
   // probe where access is permitted, and the last one over the public room,
@@ -520,9 +544,8 @@ export async function leakProbe(report, program, ix, acc, tee, keys, probeProgra
         want && got.equals(want) ? "same-bytes" : got.every(x => x === 0) ? "zeroed" : "different";
       if (sim.err) details[name + "Error"] = JSON.stringify(sim.err).slice(0, 160);
     } catch (e) {
-      const message = trim(e);
-      details[name] = /\b403\b|access denied/i.test(message) ? "denied" : "error";
-      details[name + "Error"] = message;
+      details[name] = accessDenied(e) ? "denied" : "error";
+      details[name + "Error"] = trim(e);
     }
   };
   if (probeProgram) {
@@ -534,7 +557,7 @@ export async function leakProbe(report, program, ix, acc, tee, keys, probeProgra
   return { ...privacySummary(obs), ...details };
 }
 
-async function match(report, program, ix, keys, l1, tee, finish, probeProgram) {
+async function match(report, program, ix, keys, l1, tee, privacyReaders, finish, probeProgram) {
   const acc = report.accounts;
   const [a, b, , , sessionA, sessionB] = keys;
   const read = async () => {
@@ -551,19 +574,9 @@ async function match(report, program, ix, keys, l1, tee, finish, probeProgram) {
     [await ix("get_ready", [], { signer: acc.sessionA })], sessionA);
   await waitFor(async () => (await read())?.ready === 3, 15_000, "both ready");
   report.stage = "start_match";
-  await send(report, "TEE", tee[0], "start_match", a, [await ix("start_match", [], { payer: acc.a })]);
-
-  report.stage = "privacy";
-  // A hidden account only counts if B can also read their own private account.
-  const [probe, bob] = await Promise.all([
-    privacyProbe(() => tee[0].getAccountInfo(acc.choiceA), () => tee[1].getAccountInfo(acc.choiceA),
-      info => decode(program, "choice", info).player.equals(acc.a)),
-    tee[1].getAccountInfo(acc.choiceB),
+  await send(report, "TEE", tee[0], "start_match", a, [
+    ComputeBudgetProgram.setComputeUnitLimit({ units: 800_000 }), await ix("start_match", [], { payer: acc.a }),
   ]);
-  report.privacy = probe;
-  probe.bReadsChoiceB = Boolean(bob && decode(program, "choice", bob).player.equals(acc.b));
-  probe.passed &&= probe.bReadsChoiceB;
-  requireOk(report.privacy.passed, "Choice access control failed");
 
   report.stage = "play";
   let next = 0;
@@ -592,13 +605,48 @@ async function match(report, program, ix, keys, l1, tee, finish, probeProgram) {
       await send(report, "TEE", tee[i], "choose " + (i ? "B" : "A") + " #" + (next + 1),
         i ? b : a, [choose], session);
     };
-    if (next === 0 && report.additionalPrivacy?.status === "not-run") {
-      // Probe while only the host has chosen. Cap it so the guest still picks in time.
+    if (next === 0) {
+      // Probe after the host's pick confirms and before the guest submits a choice.
       await pick(0);
-      report.additionalPrivacy = await Promise.race([
-        leakProbe(report, program, ix, acc, tee, keys, probeProgram),
-        sleep(4000).then(() => ({ ...privacySummary(), status: "timeout" })),
+      report.stage = "privacy";
+      const [owner, rival, anonymous] = privacyReaders;
+      const sameSelection = state => state.phase === 1 && state.game.round === 0
+        && String(state.game.startSlot) === String(room.game.startSlot)
+        && String(state.game.startTime) === String(room.game.startTime);
+      const roundOpen = async () => {
+        const [roomAccount, clock] = await owner.getMultipleAccountsInfo([acc.room, SYSVAR_CLOCK_PUBKEY]);
+        const state = decode(program, "room", roomAccount);
+        if (!sameSelection(state)) return false;
+        const slot = clock.data.readBigUInt64LE(0) - BigInt(String(state.game.startSlot));
+        const seconds = clock.data.readBigInt64LE(32) - BigInt(String(state.game.startTime));
+        // The engine expires selection only once both limits are reached.
+        return slot >= 0n && seconds >= 0n && (slot < 800n || seconds < 8n);
+      };
+      [report.privacy, report.additionalPrivacy] = await Promise.all([
+        Promise.race([
+          privacyProbe({
+            roundOpen,
+            readOwner: async () => decode(program, "choice", await owner.getAccountInfo(acc.choiceA)),
+            readRival: () => rival.getAccountInfo(acc.choiceA),
+            readPublic: () => anonymous.getAccountInfo(acc.choiceA),
+            readRivalOwn: async () => {
+              const choice = decode(program, "choice", await rival.getAccountInfo(acc.choiceB));
+              return choice.player.equals(acc.b) && choice.seat === 1 && choice.pending === NO_CHOICE;
+            },
+            readPublicRoom: async () => sameSelection(decode(program, "room", await anonymous.getAccountInfo(acc.room))),
+            validPending: choice => choice.player.equals(acc.a) && choice.seat === 0 && choice.pending === STRATEGIES[0][0],
+          }),
+          sleep(4000).then(() => ({ status: "inconclusive", passed: false, reason: "timeout" })),
+        ]),
+        Promise.race([
+          leakProbe(report, program, ix, acc, tee, keys, probeProgram),
+          sleep(4000).then(() => ({ ...privacySummary(), status: "timeout" })),
+        ]),
       ]);
+      requireOk(report.privacy.passed, "Pending choice privacy " + report.privacy.status);
+      requireOk(report.additionalPrivacy.choiceVisible !== true && report.additionalPrivacy.rivalProgram !== "same-bytes",
+        "Pending choice exposed through TEE transaction or simulation");
+      report.stage = "play";
       await pick(1);
     } else {
       const turns = await Promise.allSettled([0, 1].map(pick));
@@ -636,12 +684,12 @@ async function writeReport(report) {
 
 
 export function finishPrivileges(instruction, acc, live) {
-  for (const key of [acc.crank, acc.permissionA, acc.permissionB])
+  for (const key of [acc.crank, acc.choiceA, acc.choiceB, acc.permissionA, acc.permissionB])
     instruction.keys.find(meta => meta.pubkey.equals(key)).isWritable = live;
 }
 
 async function run(keys, plan, program, l1) {
-  const [a, b, mintA, mintB, , , payer] = keys;
+  const [a, b, mintA, mintB, sessionA, sessionB, payer] = keys;
   const acc = plan.accounts;
   const ix = builder(program, acc);
   const report = {
@@ -652,9 +700,10 @@ async function run(keys, plan, program, l1) {
   };
   const budget = ComputeBudgetProgram.setComputeUnitLimit({ units: 800_000 });
   const room = async () => decode(program, "room", await l1.getAccountInfo(acc.room));
-  const restored = async () => {
-    const infos = await l1.getMultipleAccountsInfo([acc.room, acc.choiceA, acc.choiceB]);
-    return infos.every(x => x?.owner.equals(program.programId));
+  const restored = async () => (await l1.getAccountInfo(acc.room))?.owner.equals(program.programId);
+  const checkChoicesAbsentOnL1 = async () => {
+    const accounts = await l1.getMultipleAccountsInfo([acc.choiceA, acc.choiceB, acc.permissionA, acc.permissionB]);
+    requireOk(accounts.every(info => info === null), "Choice or permission exists on L1");
   };
   const settle = async () => {
     // Settlement closes the room. Preserve the final L1 game before submitting.
@@ -683,7 +732,7 @@ async function run(keys, plan, program, l1) {
     }
     report.destinations = destinations;
     await send(report, "L1", l1, "settle", payer, settlement, ...payout.signers);
-    checkClosed(await l1.getMultipleAccountsInfo([acc.room, acc.choiceA, acc.choiceB, acc.vaultA, acc.vaultB]));
+    checkClosed(await l1.getMultipleAccountsInfo([acc.room, acc.vaultA, acc.vaultB]));
     report.room.settled = true;
     report.after = await balances(l1, { ...acc, ...destinations });
     const prior = plan.pair ? { ...report.before, pools: report.poolsBeforeSettle } : report.before;
@@ -757,7 +806,7 @@ async function run(keys, plan, program, l1) {
     if (state.phase === 10) {
       report.recovery.push("cancel_room");
       await send(report, "L1", l1, "cancel_room", a, [await ix("cancel_room")]);
-      checkClosed(await l1.getMultipleAccountsInfo([acc.room, acc.choiceA, acc.vaultA]));
+      checkClosed(await l1.getMultipleAccountsInfo([acc.room, acc.vaultA]));
       report.after = await balances(l1, acc);
       // A cancelled room never touches the shared pools.
       const prior = plan.pair ? { ...report.before, pools: report.after.pools } : report.before;
@@ -781,7 +830,9 @@ async function run(keys, plan, program, l1) {
   try {
     requireOk((await l1.getAccountInfo(program.programId))?.executable, "No devnet executable");
     report.stage = "login";
-    tee = await Promise.all([a, b].map(teeLogin));
+    const clients = await Promise.all([a, b, sessionA, sessionB].map(teeLogin));
+    tee = clients.slice(0, 2);
+    const privacyReaders = [...clients.slice(2), connection(TEE)];
     report.stage = "fund";
     await fund(l1, report, payer, [mintA, mintB], [a, b]);
     report.before = await balances(l1, acc);
@@ -794,14 +845,17 @@ async function run(keys, plan, program, l1) {
     report.stage = "delegate_match";
     const joined = await l1.getAccountInfo(acc.room);
     requireOk(joined, "Missing room before delegation");
+    await checkChoicesAbsentOnL1();
     checkRoomFunding(joined.lamports, await l1.getMinimumBalanceForRentExemption(joined.data.length));
     const signature = await send(report, "L1", l1, "delegate_match", payer, [budget, await ix("delegate_match")]);
     const transaction = await waitFor(() => l1.getTransaction(signature, { commitment: "confirmed" }),
       10_000, "delegation balances", 750);
     report.delegation = delegationBalances(transaction, acc);
-    await match(report, program, ix, keys, l1, tee, finish, plan.probe && new PublicKey(plan.probe));
+    await match(report, program, ix, keys, l1, tee, privacyReaders, finish, plan.probe && new PublicKey(plan.probe));
     report.stage = "undelegate";
-    await waitFor(restored, 90_000, "return of all accounts", 1500);
+    await waitFor(restored, 90_000, "return of room to L1", 1500);
+    await checkChoicesAbsentOnL1();
+    report.choicesAbsentOnL1 = true;
     report.stage = "settle";
     await settle();
     opened = false;
@@ -816,8 +870,6 @@ async function run(keys, plan, program, l1) {
     report.stage = "done";
   } catch (error) {
     report.error = errorLabel(error);
-    // Keep the RPC text too: TEE rejections often carry no program logs.
-    report.errorDetail = String(error?.message ?? error).slice(0, 400);
     report.recovery = [];
     if (opened) {
       try { report.recovery.push(await recover()); }
@@ -861,7 +913,8 @@ export async function main(args) {
     lamportsPerPlayer: FUND, claim: Boolean(values.claim),
     ...(values.probe && { probe: new PublicKey(values.probe).toBase58() }),
     flow: ["fund", "dBONK (5)", "dPENGU (6)", "create_room", "join_room", "delegate_match",
-      "TEE get_ready B", "TEE get_ready A", "TEE start_match", "TEE privacy probe", "TEE choose x2 per round", "Hydra tick", "undelegate", "settle"],
+      "TEE get_ready B", "TEE get_ready A", "TEE start_match", "TEE choose A #1", "TEE privacy probe", "TEE choose B #1",
+      "Hydra tick", "TEE choose x2 per remaining round", "undelegate room", "settle"],
     recovery: ["cancel_room", "expire or TEE finish", "settle"],
   };
   if (pair) plan.flow.splice(1, 2, ...pair.map(i => "faucet " + COINS[i].name + " (" + COINS[i].decimals + ")"));

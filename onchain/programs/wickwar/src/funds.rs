@@ -120,15 +120,6 @@ fn settle_once_pays_to_a_non_associated_account() {
         ..Room::default()
     });
     room.close_unstarted();
-    let choice = |player, seat| {
-        state(Choice {
-            player,
-            seat,
-            pending: 0,
-            locked: 0,
-            burned: 0,
-        })
-    };
     let old = tokens(recipient(a, y), new(), y, 0);
     assert!(!safe_recipient(&old, a, y));
     let mut c = Settle {
@@ -149,8 +140,6 @@ fn settle_once_pays_to_a_non_associated_account() {
         a: wallet(a),
         b: wallet(b),
         player: wallet(new()),
-        choice_a: choice(a, 0),
-        choice_b: choice(b, 1),
         token_program: Program::try_from(info(token::ID, new(), vec![], true)).unwrap(),
         system_program: Program::try_from(info(System::id(), new(), vec![], true)).unwrap(),
     };
@@ -203,8 +192,6 @@ macro_rules! create_accounts {
             pub source_a: Box<Account<'info, TokenAccount>>,
             #[account(init,payer=a,token::mint=mint_a,token::authority=room,seeds=[b"vault",room.key().as_ref(),&[0]],bump)]
             pub vault_a: Box<Account<'info, TokenAccount>>,
-            #[account(init,payer=a,space=8+Choice::INIT_SPACE,seeds=[b"choice",room.key().as_ref(),&[0]],bump)]
-            pub choice_a: Account<'info, Choice>,
             pub token_program: Program<'info, Token>,
             pub system_program: Program<'info, System>,
         }
@@ -219,7 +206,6 @@ macro_rules! create_accounts {
                         mint_b: &self.mint_b,
                         source_a: &self.source_a,
                         vault_a: &self.vault_a,
-                        choice_a: &mut self.choice_a,
                         token_program: &self.token_program,
                         system_program: &self.system_program,
                     },
@@ -241,7 +227,6 @@ struct RoomFunding<'a, 'info> {
     mint_b: &'a Account<'info, Mint>,
     source_a: &'a Account<'info, TokenAccount>,
     vault_a: &'a Account<'info, TokenAccount>,
-    choice_a: &'a mut Account<'info, Choice>,
     token_program: &'a Program<'info, Token>,
     system_program: &'a Program<'info, System>,
 }
@@ -257,8 +242,6 @@ pub struct JoinRoom<'info> {
     pub source_b: Box<Account<'info, TokenAccount>>,
     #[account(init,payer=b,token::mint=mint_b,token::authority=room,seeds=[b"vault",room.key().as_ref(),&[1]],bump)]
     pub vault_b: Box<Account<'info, TokenAccount>>,
-    #[account(init,payer=b,space=8+Choice::INIT_SPACE,seeds=[b"choice",room.key().as_ref(),&[1]],bump)]
-    pub choice_b: Account<'info, Choice>,
     pub token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,
 }
@@ -273,8 +256,6 @@ pub struct CancelRoom<'info> {
 
     #[account(mut,constraint=source_a.owner==a.key(),constraint=source_a.mint==room.mint_a)]
     pub source_a: Box<Account<'info, TokenAccount>>,
-    #[account(mut,close=a,seeds=[b"choice",room.key().as_ref(),&[0]],bump)]
-    pub choice_a: Account<'info, Choice>,
     pub token_program: Program<'info, Token>,
 }
 #[derive(Accounts)]
@@ -321,10 +302,6 @@ pub struct Settle<'info> {
     /// CHECK: Pinned to the guest. Only receives rent from closed accounts.
     #[account(mut, address = room.b)]
     pub b: UncheckedAccount<'info>,
-    #[account(mut,close=a,seeds=[b"choice",room.key().as_ref(),&[0]],bump)]
-    pub choice_a: Account<'info, Choice>,
-    #[account(mut,close=b,seeds=[b"choice",room.key().as_ref(),&[1]],bump)]
-    pub choice_b: Account<'info, Choice>,
     /// CHECK: Canonical winner PDA. Ownership and data checked only on counted wins.
     #[account(mut,seeds=[b"player".as_ref(),&room.week().to_le_bytes(),room.coins()[0].as_ref(),room.coins()[1].as_ref(),room.winner().as_ref()],bump)]
     pub player: UncheckedAccount<'info>,
@@ -370,7 +347,7 @@ pub(super) fn pool_pair_seed<'a>(a: &'a Pubkey, b: &'a Pubkey, slot: usize) -> &
 }
 
 pub(super) fn room_top_up(crank_rent: u64) -> u64 {
-    crank_rent + 1_000_000 + HOST_SHARE
+    crank_rent + 1_000_000 + per::PRIVATE_RENT + HOST_SHARE
 }
 
 pub fn create(c: &mut CreateRoom, stake: [u64; 2], session: Pubkey) -> Result<()> {
@@ -410,7 +387,6 @@ fn fund_room(c: RoomFunding, stake: [u64; 2], session: Pubkey) -> Result<()> {
     r.mint_b = c.mint_b.key();
     r.phase = WAITING;
     r.created_at = Clock::get()?.unix_timestamp;
-    c.choice_a.init(r.a, 0);
     let (m, d) = scheduled_tick(r.key(), Pubkey::default(), coins::feeds(pair));
     let rent = ephemeral_rent(crank_account_size(region_len_for(m.len(), d.len())) as u32);
     anchor_lang::system_program::transfer(
@@ -453,7 +429,6 @@ pub fn join(c: &mut JoinRoom, session: Pubkey) -> Result<()> {
     r.phase = JOINED;
     r.created_at = Clock::get()?.unix_timestamp;
     r.record_join(mint_b, stake_b);
-    c.choice_b.init(b, 1);
     send(
         &c.token_program,
         &c.source_b,

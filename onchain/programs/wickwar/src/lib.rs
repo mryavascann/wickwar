@@ -33,8 +33,8 @@ mod tests;
 declare_id!("B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ");
 const FEE_VAULT: Pubkey = pubkey!("EUJssY6kG5fb35s9Lc6jyh6joRPo2e2MhJqoKCqcTt5b");
 const SEED: [u8; 32] = [0; 32];
-// Half the session fees for the room and both choices.
-const HOST_SHARE: u64 = 4_500_000;
+// Half the undelegation fee for the room.
+const HOST_SHARE: u64 = 1_500_000;
 
 #[ephemeral]
 #[program]
@@ -106,8 +106,9 @@ pub mod wickwar {
         require!(r.mark_ready(c.payer.key()), MeasurementError::BadPhase);
         let (expected, _) = find_ephemeral_crank_pda(&r.key().to_bytes(), &SEED);
         require_keys_eq!(c.crank.key(), Pubkey::new_from_array(expected.to_bytes()));
-        per::init_permissions(
+        per::init_choices(
             r,
+            ctx.bumps.room,
             &c.choice_a.to_account_info(),
             &c.choice_b.to_account_info(),
             &c.permission_a.to_account_info(),
@@ -164,7 +165,7 @@ pub mod wickwar {
         c.choice.save(s);
         Ok(())
     }
-    pub fn tick(ctx: Context<Tick>) -> Result<()> {
+    pub fn tick<'info>(ctx: Context<'info, Tick<'info>>) -> Result<()> {
         let c = ctx.accounts;
         let r = &mut c.room;
         require_hydra_crank(&c.instructions_sysvar.to_account_info(), &r.crank, 0)?;
@@ -173,8 +174,8 @@ pub mod wickwar {
         if r.phase == engine::DONE {
             return finalize(
                 r,
-                &mut c.choice_a,
-                &mut c.choice_b,
+                &c.choice_a,
+                &c.choice_b,
                 &c.crank,
                 &c.vault,
                 &c.magic_context,
@@ -187,15 +188,20 @@ pub mod wickwar {
             );
         }
         let now = Clock::get()?;
-        let mut seats = [c.choice_a.load(), c.choice_b.load()];
+        // Only deserialize on live ticks. Anchor must not write to closed PDAs on exit.
+        let mut a = Account::<Choice>::try_from(&c.choice_a)?;
+        let mut b = Account::<Choice>::try_from(&c.choice_b)?;
+        let mut seats = [a.load(), b.load()];
         if advance_tick(
             r,
             &mut seats,
             &now,
             [&c.feed_a.to_account_info(), &c.feed_b.to_account_info()],
         )? {
-            c.choice_a.save(seats[0]);
-            c.choice_b.save(seats[1]);
+            a.save(seats[0]);
+            a.exit(&crate::ID)?;
+            b.save(seats[1]);
+            b.exit(&crate::ID)?;
         }
         Ok(())
     }
@@ -219,8 +225,8 @@ pub mod wickwar {
         require!(!r.settled, MeasurementError::BadPhase);
         finalize(
             r,
-            &mut c.choice_a,
-            &mut c.choice_b,
+            &c.choice_a,
+            &c.choice_b,
             &c.crank,
             &c.vault,
             &c.magic_context,
@@ -239,8 +245,8 @@ pub mod wickwar {
 #[allow(clippy::too_many_arguments)]
 fn finalize<'i>(
     r: &mut Account<'i, Room>,
-    a: &mut Account<'i, Choice>,
-    b: &mut Account<'i, Choice>,
+    a: &AccountInfo<'i>,
+    b: &AccountInfo<'i>,
     crank: &AccountInfo<'i>,
     vault: &AccountInfo<'i>,
     context: &AccountInfo<'i>,
@@ -260,8 +266,9 @@ fn finalize<'i>(
         if !crank.data_is_empty() {
             hydra_cpi::cancel(&room, crank, &room, vault, magic, seeds)?;
         }
-        per::close_permissions(
-            r.key(),
+        per::close_choices(
+            &room,
+            seeds[0],
             [a.to_account_info(), b.to_account_info()],
             permissions,
             vault,
@@ -270,14 +277,7 @@ fn finalize<'i>(
         )?;
         r.crank = Pubkey::default();
     }
-    // An interrupted candle must never expose even its burn bits.
-    if r.game.result == engine::INVALID {
-        a.save(Default::default());
-        b.save(Default::default());
-    }
     r.exit(&crate::ID)?;
-    a.exit(&crate::ID)?;
-    b.exit(&crate::ID)?;
     let mut builder = MagicIntentBundleBuilder::new(
         payer.unwrap_or_else(|| room.clone()),
         context.clone(),
@@ -287,7 +287,7 @@ fn finalize<'i>(
         builder = builder.magic_fee_vault(v);
     }
     builder
-        .commit_and_undelegate(&[room, a.to_account_info(), b.to_account_info()])
+        .commit_and_undelegate(&[room])
         .build_and_invoke_signed(seeds)?;
     Ok(())
 }
@@ -356,10 +356,12 @@ pub struct StartMatch<'info> {
     pub payer: Signer<'info>,
     #[account(mut,seeds=[b"room",room.a.as_ref(),room.session_a.as_ref()],bump)]
     pub room: Box<Account<'info, Room>>,
+    /// CHECK: Fixed PDA. Created at start and closed at finish, absent before start.
     #[account(mut,seeds=[b"choice",room.key().as_ref(),&[0]],bump)]
-    pub choice_a: Account<'info, Choice>,
+    pub choice_a: UncheckedAccount<'info>,
+    /// CHECK: Fixed PDA for the other seat, with the same lifetime.
     #[account(mut,seeds=[b"choice",room.key().as_ref(),&[1]],bump)]
-    pub choice_b: Account<'info, Choice>,
+    pub choice_b: UncheckedAccount<'info>,
     /// CHECK: PDA checked by the instruction handler.
     #[account(mut)]
     pub crank: UncheckedAccount<'info>,
@@ -399,10 +401,12 @@ pub struct Choose<'info> {
 pub struct Tick<'info> {
     #[account(mut,seeds=[b"room",room.a.as_ref(),room.session_a.as_ref()],bump)]
     pub room: Box<Account<'info, Room>>,
+    /// CHECK: Fixed PDA. Created at start and closed at finish, absent before start.
     #[account(mut,seeds=[b"choice",room.key().as_ref(),&[0]],bump)]
-    pub choice_a: Account<'info, Choice>,
+    pub choice_a: UncheckedAccount<'info>,
+    /// CHECK: Fixed PDA for the other seat, with the same lifetime.
     #[account(mut,seeds=[b"choice",room.key().as_ref(),&[1]],bump)]
-    pub choice_b: Account<'info, Choice>,
+    pub choice_b: UncheckedAccount<'info>,
     /// CHECK: Pinned program or account address.
     #[account(address=Instructions::id())]
     pub instructions_sysvar: UncheckedAccount<'info>,
@@ -444,10 +448,12 @@ pub struct Finish<'info> {
     pub payer: Signer<'info>,
     #[account(mut,seeds=[b"room",room.a.as_ref(),room.session_a.as_ref()],bump)]
     pub room: Box<Account<'info, Room>>,
-    #[account(mut,seeds=[b"choice",room.key().as_ref(),&[0]],bump)]
-    pub choice_a: Account<'info, Choice>,
-    #[account(mut,seeds=[b"choice",room.key().as_ref(),&[1]],bump)]
-    pub choice_b: Account<'info, Choice>,
+    /// CHECK: Fixed PDA. Created at start and closed at finish, absent before start.
+    #[account(seeds=[b"choice",room.key().as_ref(),&[0]],bump)]
+    pub choice_a: UncheckedAccount<'info>,
+    /// CHECK: Fixed PDA for the other seat, with the same lifetime.
+    #[account(seeds=[b"choice",room.key().as_ref(),&[1]],bump)]
+    pub choice_b: UncheckedAccount<'info>,
     /// CHECK: Checked against the room by finalize. Writable only when the
     /// match started and the crank exists.
     pub crank: UncheckedAccount<'info>,

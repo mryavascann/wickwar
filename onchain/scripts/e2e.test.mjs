@@ -25,13 +25,13 @@ test("session reuse plans two private matches with the same PDAs and a new oppon
   }
 });
 
-test("unstarted finish keeps uncreated crank and permissions read-only", async () => {
+test("unstarted finish keeps uncreated crank, choices, and permissions read-only", async () => {
   const { finishPrivileges } = await import("./e2e.mjs");
   const { accounts } = await main(["--kuru"]);
   for (const live of [true, false]) {
-    const ix = { keys: [accounts.crank, accounts.permissionA, accounts.permissionB].map(pubkey => ({ pubkey })) };
+    const ix = { keys: [accounts.crank, accounts.choiceA, accounts.choiceB, accounts.permissionA, accounts.permissionB].map(pubkey => ({ pubkey })) };
     finishPrivileges(ix, accounts, live);
-    assert.deepEqual(ix.keys.map(m => m.isWritable), [live, live, live]);
+    assert.deepEqual(ix.keys.map(m => m.isWritable), Array(5).fill(live));
   }
 });
 
@@ -85,24 +85,24 @@ test("offline Anchor encoding catches account schema changes before funding", as
   await assert.rejects(validatePlan(plan, idl), /account mismatch/);
 });
 
-test("room holds rent, tick budget including Hydra rent, and the host share until delegation", () => {
+test("room holds rent, tick budget, ephemeral rent, and the host share until delegation", () => {
   const rent = 3_000_000;
-  const funded = rent + 1_023_008 + 4_500_000;
+  const funded = rent + 1_023_008 + 19_072 + 1_500_000;
   checkRoomFunding(funded, rent);
-  for (const delta of [-4_500_000, -19_840, -1, 1])
+  for (const delta of [-1_500_000, -19_072, -1, 1])
     assert.throws(() => checkRoomFunding(funded + delta, rent), /room funding/);
 });
 
 test("delegation separates the room reimbursement from the payer's net debit including fees", () => {
   const accounts = addresses(Array.from({ length: 7 }, () => Keypair.generate()));
   const tx = {
-    transaction: { message: { accountKeys: [accounts.payer, accounts.choiceA, accounts.room] } },
-    meta: { preBalances: [25_000_000, 0, 8_519_840], postBalances: [20_495_000, 9_000_000, 4_019_840] },
+    transaction: { message: { accountKeys: [accounts.payer, accounts.room] } },
+    meta: { preBalances: [25_000_000, 7_000_000], postBalances: [23_495_000, 5_500_000] },
   };
   assert.deepEqual(delegationBalances(tx, accounts), {
-    payerDeltaLamports: -4_505_000, hostShareLamports: 4_500_000, payerDeltaWithoutShareLamports: -9_005_000,
+    payerDeltaLamports: -1_505_000, hostShareLamports: 1_500_000, payerDeltaWithoutShareLamports: -3_005_000,
   });
-  tx.meta.postBalances[2]++;
+  tx.meta.postBalances[1]++;
   assert.throws(() => delegationBalances(tx, accounts), /host share/);
 });
 
@@ -165,16 +165,26 @@ test("privacy reports preserve unknowns and omit private transaction data", asyn
   assert.equal(privacySummary({ choiceVisible: false }).status, "inconclusive");
 });
 
-test("privacy requires a valid A read and rejects leaks or inconclusive network errors", async () => {
-  const valid = { owner: "program", data: Buffer.of(1) };
-  const ok = async () => valid;
-  const validate = x => x === valid;
+test("privacy requires the owner's pending choice and a round that remains open through the reads", async () => {
   const denied = async () => { throw Error("Permission denied"); };
-  assert.equal((await privacyProbe(ok, denied, validate)).passed, true);
-  assert.equal((await privacyProbe(ok, async () => null, validate)).passed, true);
-  assert.equal((await privacyProbe(ok, ok, validate)).passed, false);
-  assert.equal((await privacyProbe(ok, async () => { throw Error("timeout"); }, validate)).passed, false);
-  assert.equal((await privacyProbe(async () => null, denied, validate)).passed, false);
+  const hidden = async () => null;
+  const open = async () => true;
+  const ok = async () => ({ pending: 1 });
+  const checks = {
+    readOwner: ok, readRival: denied, readPublic: hidden,
+    readRivalOwn: open, readPublicRoom: open, roundOpen: open,
+    validPending: choice => choice?.pending === 1,
+  };
+  assert.equal((await privacyProbe(checks)).status, "passed");
+  for (const field of ["readRival", "readPublic"]) {
+    assert.equal((await privacyProbe({ ...checks, [field]: ok })).status, "failed");
+    assert.equal((await privacyProbe({ ...checks, [field]: async () => { throw Error("timeout"); } })).status, "inconclusive");
+  }
+  assert.equal((await privacyProbe({ ...checks, readOwner: async () => ({ pending: 9 }) })).status, "inconclusive");
+  assert.equal((await privacyProbe({ ...checks, readRivalOwn: hidden })).status, "inconclusive");
+  assert.equal((await privacyProbe({ ...checks, readPublicRoom: hidden })).status, "inconclusive");
+  let openReads = 0;
+  assert.equal((await privacyProbe({ ...checks, roundOpen: async () => ++openReads === 1 })).status, "inconclusive");
 });
 
 test("period uses the room timestamp and byte-sorted mints, while pools follow the two seats", async () => {
@@ -183,9 +193,11 @@ test("period uses the room timestamp and byte-sorted mints, while pools follow t
   assert.equal(plan.flow.at(-1), "claim");
   assert.ok(!(await main(["--kuru"])).flow.includes("claim"));
   assert.deepEqual(plan.instructions.settle.slice(10), [
-    "poolA", "poolB", "league", "pair", "a", "b", "choiceA", "choiceB", "player", "tokenProgram", "systemProgram",
+    "poolA", "poolB", "league", "pair", "a", "b", "player", "tokenProgram", "systemProgram",
   ]);
-  assert.ok(plan.instructions.cancel_room.includes("choiceA"));
+  for (const name of ["create_room", "join_room", "cancel_room", "delegate_match", "expire", "settle"])
+    assert.ok(plan.instructions[name].every(field => !/choice|permission/i.test(field)));
+  assert.equal(Object.keys(plan.accounts).some(field => /(?:buffer|delegation)Choice/i.test(field)), false);
   assert.deepEqual(plan.instructions.claim, [
     "player", "mintLo", "mintHi", "league", "record", "poolLo", "poolHi", "ataLo", "ataHi",
     "tokenProgram", "associatedTokenProgram", "systemProgram",

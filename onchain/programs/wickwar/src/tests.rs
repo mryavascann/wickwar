@@ -1,8 +1,8 @@
 use super::*;
 
 #[test]
-fn host_funds_half_of_three_sessions_in_addition_to_crank_costs() {
-    assert_eq!(HOST_SHARE * 2, 3 * 3_000_000);
+fn host_funds_half_of_one_session_in_addition_to_crank_costs() {
+    assert_eq!(HOST_SHARE * 2, 3_000_000);
     let (metas, data) = scheduled_tick(
         Pubkey::new_unique(),
         Pubkey::default(),
@@ -12,7 +12,7 @@ fn host_funds_half_of_three_sessions_in_addition_to_crank_costs() {
     // Keep the offline e2e funding check in sync with Hydra and the SDK.
     assert_eq!(
         funds::room_top_up(ephemeral_rent(bytes as u32)),
-        1_023_008 + HOST_SHARE
+        1_023_008 + 19_072 + HOST_SHARE
     );
 }
 
@@ -105,7 +105,7 @@ fn joined_timeout_returns_unused_host_share_when_room_closes() {
     // Native fixtures lack the runtime length prefix required by AccountInfo::resize.
     *info.try_borrow_mut_data().unwrap() = &mut [];
     room.close(host.clone()).unwrap();
-    assert_eq!(host.lamports(), rent + 1_000_123 + HOST_SHARE);
+    assert_eq!(host.lamports(), rent + 1_000_123 + 19_072 + HOST_SHARE);
     assert_eq!(info.lamports(), 0);
 }
 
@@ -333,7 +333,7 @@ fn quick_room_wire_format_matches_the_client() {
         assert_eq!(bytes, &stake.to_le_bytes());
     }
     assert_eq!(&data[56..], args.session.as_ref());
-    let [a, room, mint_a, mint_b, source_a, vault_a, choice_a, token_program, system_program] =
+    let [a, room, mint_a, mint_b, source_a, vault_a, token_program, system_program] =
         core::array::from_fn(|_| Pubkey::new_unique());
     let standard = accounts::CreateRoom {
         a,
@@ -342,7 +342,6 @@ fn quick_room_wire_format_matches_the_client() {
         mint_b,
         source_a,
         vault_a,
-        choice_a,
         token_program,
         system_program,
     };
@@ -353,7 +352,6 @@ fn quick_room_wire_format_matches_the_client() {
         mint_b,
         source_a,
         vault_a,
-        choice_a,
         token_program,
         system_program,
     };
@@ -798,4 +796,61 @@ fn live_test_pools_cannot_be_claimed_by_an_unrelated_league() {
         assert!(!valid_pair(third, mint));
     }
     assert!(valid_pair(third, Pubkey::new_unique()));
+}
+
+#[test]
+fn delegation_has_only_the_room_and_its_support_accounts() {
+    let [payer, room, buffer_room, delegation_record_room, delegation_metadata_room, owner_program, delegation_program, system_program] =
+        core::array::from_fn(|_| Pubkey::new_unique());
+    let metas = accounts::DelegateMatch {
+        payer,
+        room,
+        buffer_room,
+        delegation_record_room,
+        delegation_metadata_room,
+        owner_program,
+        delegation_program,
+        system_program,
+    }
+    .to_account_metas(None);
+    assert_eq!(metas.len(), 8);
+    assert_eq!(metas[1].pubkey, room);
+}
+
+#[test]
+fn ephemeral_choices_round_trip_with_empty_engine_state() {
+    for seat in 0..=1 {
+        let player = Pubkey::new_unique();
+        let mut bytes = vec![0; 8 + Choice::INIT_SPACE];
+        Choice::new(player, seat)
+            .try_serialize(&mut &mut bytes[..])
+            .unwrap();
+        let choice = Choice::try_deserialize(&mut &bytes[..]).unwrap();
+        assert_eq!((choice.player, choice.seat), (player, seat));
+        assert_eq!(choice.load(), engine::ChoiceState::default());
+    }
+}
+
+#[test]
+fn unstarted_finish_needs_no_writable_ephemeral_accounts() {
+    let key = Pubkey::new_unique;
+    let metas = accounts::Finish {
+        payer: key(),
+        room: key(),
+        choice_a: key(),
+        choice_b: key(),
+        crank: key(),
+        vault: key(),
+        magic_program: key(),
+        hydra_program: key(),
+        magic_context: key(),
+        magic_fee_vault: key(),
+        permission_a: key(),
+        permission_b: key(),
+        permission_program: key(),
+    }
+    .to_account_metas(None);
+    for index in [2, 3, 4, 10, 11] {
+        assert!(!metas[index].is_writable);
+    }
 }
