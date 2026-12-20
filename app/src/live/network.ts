@@ -75,6 +75,20 @@ export async function phantom(wallets=getWallets().get()){
 export type Wallet=Awaited<ReturnType<typeof phantom>>
 export const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))
 
+// A short, readable cause for a failed transaction: the program's own error
+// line from simulation logs when there is one, otherwise the error message.
+export function reason(e:unknown){
+  const logs:unknown=(e as {logs?:unknown})?.logs
+  if(Array.isArray(logs)){
+    for(const line of [...logs].reverse()){
+      const m=/Error Code: (\w+)\..*Error Message: (.+?)\.?$/.exec(String(line))
+      if(m) return `${m[1]}: ${m[2]}.`
+    }
+  }
+  const text=e instanceof Error?e.message:e===undefined?'unknown error':String(e)
+  return text.slice(0,160)
+}
+
 export async function send(rpc:Connection,payer:Wallet|Keypair,ix:TransactionInstruction[],tee=false,
   submitted?:(sig:string)=>void, block=rpc.getLatestBlockhash()){
   const tx=new Transaction({feePayer:payer.publicKey,...await block}).add(...ix)
@@ -87,7 +101,7 @@ export async function send(rpc:Connection,payer:Wallet|Keypair,ix:TransactionIns
   const deadline=Date.now()+40000
   do {
     const {value:[status]}=await rpc.getSignatureStatuses([sig])
-    if(status?.err) throw Error('Transaction failed')
+    if(status?.err) throw Error('Transaction failed: '+JSON.stringify(status.err))
     if(status?.confirmationStatus==='confirmed'||status?.confirmationStatus==='finalized') return sig
     await wait(tee?150:750)
   } while(Date.now()<deadline)

@@ -6,9 +6,11 @@ import {Duel,sessionReserve} from './duel'
 import {Pool} from './Pool'
 import {net,explorer} from './config'
 import {EntryError} from './entry'
-import {verifiedRpc,validateMints,login,phantom,quote} from './network'
+import {verifiedRpc,validateMints,login,phantom,quote,reason} from './network'
 import {MINTS} from './transactions'
 import {format,winnings} from './policy'
+import {Select} from '../components/Select'
+import {Music} from '../components/Music'
 import './live.css'
 
 const params=new URLSearchParams(location.search)
@@ -68,7 +70,10 @@ function Match(){
   async function run(label:string,fn:()=>Promise<void>,failure:string){
     setBusy(label)
     setError('')
-    try{await fn()}catch(e){setError(e instanceof EntryError?e.message:failure)}
+    try{await fn()}catch(e){
+      console.error(label,e)
+      setError(e instanceof EntryError?e.message:failure+' Reason: '+reason(e))
+    }
     finally{setBusy('');refresh()}
   }
 
@@ -89,16 +94,16 @@ function Match(){
   }
   const canEnter=duel && !missing && !setup && !duel.playing && (!address || room?.phase===10)
   return <>
-    <header>{net.header}</header>
-    <main className={battle?'duel playing':'duel'}>
+    <header className="network">{net.header}</header>
+    <main className={battle?'duel game playing':'duel game lobby'}>
       <nav><strong>WICK<em>WAR</em></strong>
         {wallet && <small>{wallet.slice(0,4)}…{wallet.slice(-4)}</small>}
         {!playing && <a href={net.live+'&pool'}>Pool</a>}
         <a href={location.pathname}>Free trial</a>
       </nav>
-      {!battle && <section className="intro">
-        <div className="eyebrow">BONK / PENGU · 3 ROUNDS</div>
-        <h1>Live <em>duel</em></h1>
+      {!battle && <Select side={invite===null?'BONK':'PENGU'}
+        rival={room && !room.b.equals(PublicKey.default)?'found':playing?'searching':'waiting'}>
+        <section className="intro">
         {!duel && <>
           <p>{invite!==null?'You’re invited to play PENGU.':'Create a room as BONK and invite a friend to play PENGU.'} Pick a line the live price will touch in 20 seconds. Each line burns after one use.</p>
           {net.mainnet && <p>Real tokens. About $1 per side.</p>}
@@ -123,7 +128,10 @@ function Match(){
           <button className="secondary" disabled={!!busy} onClick={()=>run('Canceling…',()=>duel.cancel(),'Cancellation failed. Check the room status.')}>Cancel room</button>
         </>}
         {room && room.phase!==10 && duel.seat===undefined && <p>This room is closed to new players.</p>}
-      </section>}
+        </section>
+      </Select>}
+      <Music track={!battle?'menu':room.phase!==3?'battle':room.game.result===duel.seat!+1?'win':
+        room.game.result===1 || room.game.result===2?'lose':'menu'}/>
       {battle && <Battle room={room} seat={duel.seat!} onChoose={duel.active?(line,round)=>duel.choose(line,round):undefined}/>}
       {room?.phase===3 && <section className="results"><h2>{winnings(room.stake,room.game.result)}</h2>
         <p>{room.settled?'Settled on '+net.name:'Waiting for settlement…'}</p>

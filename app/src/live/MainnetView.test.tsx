@@ -6,7 +6,7 @@ import {expect,test,vi} from 'vitest'
 vi.mock('./network',()=>({
   verifiedRpc:vi.fn(async()=>{throw Error('Unexpected network')}),
   phantom:vi.fn(async()=>({publicKey:{toBase58:()=>'wallet'}})),
-  validateMints:vi.fn(),login:vi.fn(),quote:vi.fn()
+  validateMints:vi.fn(),login:vi.fn(),quote:vi.fn(),reason:(e:unknown)=>String(e)
 }))
 vi.mock('./Battle',()=>({Battle:()=>null}))
 vi.mock('./transactions',()=>({MINTS:[],PERIOD:{title:'Weekly pool'}}))

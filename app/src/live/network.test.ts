@@ -1,8 +1,8 @@
-import {expect,test,vi} from 'vitest'
+import {describe,expect,it,test,vi} from 'vitest'
 import {Keypair, SystemProgram, Transaction, type Connection} from '@solana/web3.js'
 import nacl from 'tweetnacl'
 import bs58 from 'bs58'
-import {verifiedRpc, login, send, sweep, phantom} from './network'
+import {verifiedRpc, login, send, sweep, phantom, reason} from './network'
 
 test('checks both networks and signs the challenge only with the session',async()=>{
   await expect(verifiedRpc({getGenesisHash:async()=> 'wrong'} as Connection)).rejects.toThrow()
@@ -50,4 +50,18 @@ test('sweep pays the current fee and returns the rest to the original wallet',as
   const tx=Transaction.from(raw)
   expect(tx.verifySignatures()).toBe(true)
   expect(tx.instructions[0]).toEqual(SystemProgram.transfer({fromPubkey:session.publicKey,toPubkey:owner,lamports:995000}))
+})
+
+describe('failure reason', () => {
+  it('prefers the program error line from simulation logs', () => {
+    const e = Object.assign(Error('Simulation failed. Message: Transaction simulation failed: Error processing Instruction 2'), {
+      logs: ['Program log: Instruction: CreateRoom', 'Program log: AnchorError occurred. Error Code: BadStake. Error Number: 6001. Error Message: Stake outside the quote band.', 'Program X failed'],
+    })
+    expect(reason(e)).toBe('BadStake: Stake outside the quote band.')
+  })
+  it('falls back to a short message', () => {
+    expect(reason(Error('Blockhash not found'))).toBe('Blockhash not found')
+    expect(reason('x'.repeat(400)).length).toBeLessThanOrEqual(160)
+    expect(reason(undefined)).toBe('unknown error')
+  })
 })
