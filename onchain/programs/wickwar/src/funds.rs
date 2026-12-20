@@ -3,6 +3,46 @@ use anchor_spl::token::{self, Mint, Token, TokenAccount, Transfer};
 
 #[cfg(test)]
 #[test]
+fn rent_can_return_to_reassigned_wallets() {
+    // Keep both Settle fields compatible with arbitrary wallet programs.
+    let _: fn(&Settle<'static>) -> [UncheckedAccount<'static>; 2] = |s| [s.a.clone(), s.b.clone()];
+    let key = Pubkey::new_unique();
+    let wallet_program = Pubkey::new_unique();
+    let mut balance = 7;
+    let info = AccountInfo::new(
+        &key,
+        false,
+        true,
+        &mut balance,
+        &mut [],
+        &wallet_program,
+        false,
+    );
+    assert!(SystemAccount::try_from(&info).is_err());
+    let destination = UncheckedAccount::try_from(&info);
+    let room_key = Pubkey::new_unique();
+    let mut data = Vec::new();
+    Room {
+        a: key,
+        ..Default::default()
+    }
+    .try_serialize(&mut data)
+    .unwrap();
+    let mut rent = 123;
+    let mut owner = ID;
+    let source = AccountInfo::new(
+        &room_key, false, true, &mut rent, &mut data, &mut owner, false,
+    );
+    let room = Account::<Room>::try_from(&source).unwrap();
+    assert_eq!(destination.key(), room.a);
+    // Native AccountInfo fixtures have no resize prefix.
+    *source.try_borrow_mut_data().unwrap() = &mut [];
+    room.close(destination.to_account_info()).unwrap();
+    assert_eq!(destination.lamports(), 130);
+}
+
+#[cfg(test)]
+#[test]
 fn settlement_accepts_a_fresh_destination_instead_of_a_reassigned_ata() {
     use anchor_lang::solana_program::program_option::COption;
     use token::spl_token::state::Account as SplAccount;
@@ -154,10 +194,12 @@ pub struct Settle<'info> {
     pub league: Account<'info, League>,
     #[account(init_if_needed,payer=payer,space=8+Pair::INIT_SPACE,seeds=[b"pair",ordered(room.a,room.b)[0].as_ref(),ordered(room.a,room.b)[1].as_ref(),&room.day().to_le_bytes()],bump)]
     pub pair: Account<'info, Pair>,
-    #[account(mut,address=room.a)]
-    pub a: SystemAccount<'info>,
-    #[account(mut,address=room.b)]
-    pub b: SystemAccount<'info>,
+    /// CHECK: Pinned to the host. Only receives rent from closed accounts.
+    #[account(mut, address = room.a)]
+    pub a: UncheckedAccount<'info>,
+    /// CHECK: Pinned to the guest. Only receives rent from closed accounts.
+    #[account(mut, address = room.b)]
+    pub b: UncheckedAccount<'info>,
     #[account(mut,close=a,seeds=[b"choice",room.key().as_ref(),&[0]],bump)]
     pub choice_a: Account<'info, Choice>,
     #[account(mut,close=b,seeds=[b"choice",room.key().as_ref(),&[1]],bump)]
