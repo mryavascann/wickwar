@@ -292,17 +292,21 @@ fn quick_room_honors_the_approved_stake_for_each_guest() {
     let mut room = Room {
         mint_a: bonk,
         mint_b: pengu,
-        stake: [5, 7],
+        stake: [500_000_000, 3_000_000],
         phase: WAITING,
         ..Default::default()
     };
-    assert_eq!(room.join_stake(pengu).unwrap(), 7);
+    room.stake[1] -= 1;
+    assert!(room.join_stake(pengu).is_err());
+    room.stake[1] += 1;
+    assert_eq!(room.join_stake(pengu).unwrap(), 3_000_000);
     assert!(room.join_stake(wif).is_err());
     assert!(room.join_stake(Pubkey::new_unique()).is_err());
     assert!(room.set_quick_stakes([5, 0, 1, 0, 0, 0]).is_err());
     assert!(room.set_quick_stakes([0, 7, 1, 0, 0, 0]).is_err());
-    room.set_quick_stakes([5, 7, u64::MAX, 9, 0, 0]).unwrap();
-    assert_eq!(room.join_stake(pengu).unwrap(), 7);
+    room.set_quick_stakes([500_000_000, 3_000_000, u64::MAX, 400_000_000, 0, 0])
+        .unwrap();
+    assert_eq!(room.join_stake(pengu).unwrap(), 3_000_000);
     assert_eq!(room.join_stake(wif).unwrap(), u64::MAX);
     assert!(room.join_stake(bonk).is_err());
     assert!(room.join_stake(mew).is_err());
@@ -350,7 +354,10 @@ fn quick_room_wire_format_matches_the_client() {
         token_program,
         system_program,
     };
-    assert_eq!(quick.to_account_metas(None), standard.to_account_metas(None));
+    assert_eq!(
+        quick.to_account_metas(None),
+        standard.to_account_metas(None)
+    );
 }
 
 #[test]
@@ -418,6 +425,41 @@ fn tick_layout() {
     assert_eq!(d, crate::instruction::Tick::DISCRIMINATOR);
 }
 #[test]
+fn unstarted_win_preserves_the_pair_for_a_played_match() {
+    let mut r = Room {
+        ready: 1,
+        ..Room::default()
+    };
+    r.close_unstarted();
+    assert_eq!(r.game.result, engine::A);
+    let mut pair = Pair { counted: false };
+    let mut league = League::default();
+    assert_eq!(league.record(&mut pair, &r).unwrap(), None);
+    assert!(!pair.counted);
+    assert_eq!(league.wins, [0, 0]);
+}
+
+#[test]
+fn minimums_apply_to_creation_quick_alternatives_and_join() {
+    let [a, b, _, _, _, _] = coins::COINS.map(|c| c.mint());
+    let mut room = Room {
+        mint_a: a,
+        mint_b: b,
+        stake: [500_000_000, 3_000_000],
+        ..Room::default()
+    };
+    assert!(coins::check_stakes(a, b, [499_999_999, 3_000_000]).is_err());
+    assert!(coins::check_stakes(b, a, [3_000_000, 500_000_000]).is_ok());
+    assert!(coins::check_stakes(a, b, [room.stake[0], 2_999_999]).is_err());
+    assert!(room
+        .set_quick_stakes([500_000_000, 3_000_000, 99_999, 0, 0, 0])
+        .is_err());
+    assert!(room
+        .set_quick_stakes([500_000_000, 3_000_000, 100_000, 0, 0, 0])
+        .is_ok());
+}
+
+#[test]
 fn league_counts_one_decisive_result_per_pair() {
     let [lo, hi] = ordered(Pubkey::new_unique(), Pubkey::new_unique());
     let mut l = League::default();
@@ -427,6 +469,7 @@ fn league_counts_one_decisive_result_per_pair() {
         mint_b: lo,
         ..Default::default()
     };
+    r.game.count[0] = 1;
     for result in [engine::DRAW, engine::INVALID] {
         r.game.result = result;
         assert_eq!(l.record(&mut p, &r).unwrap(), None);
@@ -455,6 +498,7 @@ fn new_duel_pair_has_its_own_league_player_and_pools() {
         mint_b: popcat,
         ..Room::default()
     };
+    room.game.count[0] = 1;
     room.game.result = engine::A;
     let week = room.week().to_le_bytes();
     let address = |seeds: &[&[u8]]| Pubkey::find_program_address(seeds, &crate::ID).0;
@@ -687,6 +731,7 @@ fn player_keeps_both_coins_and_only_the_decisive_winner_gets_credit() {
     };
     let mut league = League::default();
     let mut player = Player::default();
+    r.game.count[0] = 1;
     let winner = r.a;
     for outcome in [engine::A, engine::B] {
         r.game.result = outcome;

@@ -29,6 +29,12 @@ impl Room {
         let a = coins::checked_index(self.mint_a)?;
         let b = coins::checked_index(self.mint_b)?;
         require!(stakes[a] > 0 && stakes[b] > 0, MeasurementError::BadStake);
+        for (coin, stake) in coins::COINS.iter().zip(stakes) {
+            require!(
+                stake == 0 || stake >= coin.min_stake,
+                MeasurementError::BadStake
+            );
+        }
         // Waiting rooms have no opening prices. Preserve all 64 bits per stake.
         for (row, pair) in self.game.open.iter_mut().zip(stakes.chunks_exact(2)) {
             *row = [pair[0] as i64, pair[1] as i64];
@@ -47,11 +53,13 @@ impl Room {
             .all(|&value| value == 0)
         {
             require_keys_eq!(self.mint_b, mint, MeasurementError::InvalidMintPair);
+            coins::check_stakes(self.mint_a, mint, self.stake)?;
             return Ok(self.stake[1]);
         }
         let index = coins::checked_index(mint)?;
         let stake = self.game.open[index / 2][index % 2] as u64;
         require!(stake > 0, MeasurementError::BadStake);
+        coins::check_stakes(self.mint_a, mint, [self.stake[0], stake])?;
         Ok(stake)
     }
 
@@ -297,7 +305,7 @@ impl Player {
 
 impl League {
     pub fn record(&mut self, pair: &mut Pair, r: &Room) -> Result<Option<usize>> {
-        if pair.counted || self.snapshot {
+        if pair.counted || self.snapshot || r.game.count[0] == 0 {
             return Ok(None);
         }
         let mint = match r.game.result {

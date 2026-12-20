@@ -7,6 +7,7 @@ pub(super) struct Coin {
     test_mint: Pubkey,
     #[cfg(not(feature = "mainnet"))]
     decimals: u8,
+    pub min_stake: u64,
     pub feed: Pubkey,
     #[cfg(not(feature = "mainnet"))]
     pub faucet_tokens: u64,
@@ -14,6 +15,7 @@ pub(super) struct Coin {
 
 pub(super) const COINS: [Coin; 6] = [
     Coin {
+        min_stake: 500_000_000,
         mainnet_mint: pubkey!("DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"),
         #[cfg(not(feature = "mainnet"))]
         test_mint: pubkey!("4uy1XvcLqafpSLxu4EYufaf3wPScWgiZNSEF21gKLTtz"),
@@ -24,6 +26,7 @@ pub(super) const COINS: [Coin; 6] = [
         faucet_tokens: 10_000_000,
     },
     Coin {
+        min_stake: 3_000_000,
         mainnet_mint: pubkey!("2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv"),
         #[cfg(not(feature = "mainnet"))]
         test_mint: pubkey!("7uXD6Crp5rtxfrnn5pfBP1U1iLq3pmgCc6Ug7L5EBmsS"),
@@ -34,6 +37,7 @@ pub(super) const COINS: [Coin; 6] = [
         faucet_tokens: 10_000,
     },
     Coin {
+        min_stake: 100_000,
         mainnet_mint: pubkey!("EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm"),
         #[cfg(not(feature = "mainnet"))]
         test_mint: pubkey!("A7cbcaubvET8kSy1X2FEpJq9YCskCWqbbXWxNFbRKDqx"),
@@ -44,6 +48,7 @@ pub(super) const COINS: [Coin; 6] = [
         faucet_tokens: 173,
     },
     Coin {
+        min_stake: 400_000_000,
         mainnet_mint: pubkey!("7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"),
         #[cfg(not(feature = "mainnet"))]
         test_mint: pubkey!("Z8BXcLti7f9jFfPFmM6j8TULXDzZjrYcTw3Egu9xPFj"),
@@ -54,6 +59,7 @@ pub(super) const COINS: [Coin; 6] = [
         faucet_tokens: 818,
     },
     Coin {
+        min_stake: 150_000,
         mainnet_mint: pubkey!("9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump"),
         #[cfg(not(feature = "mainnet"))]
         test_mint: pubkey!("6GkQPxccz8xUoWFLJhjuKPQVgkwkQg2qYAcWxBu97HH2"),
@@ -64,6 +70,7 @@ pub(super) const COINS: [Coin; 6] = [
         faucet_tokens: 301,
     },
     Coin {
+        min_stake: 4_000_000,
         mainnet_mint: pubkey!("MEW1gQWJ3nEXg2qgERiKu7FAFj79PHvQVREQUzScPP5"),
         #[cfg(not(feature = "mainnet"))]
         test_mint: pubkey!("9B938UhB7GTibHJ31uuuS2a4kQdKjHaYgxA5dZDrCazh"),
@@ -109,6 +116,17 @@ pub(super) fn pair_for(a: Pubkey, b: Pubkey) -> Option<[usize; 2]> {
         }
         _ => None,
     }
+}
+
+pub(super) fn check_stakes(a: Pubkey, b: Pubkey, stake: [u64; 2]) -> Result<()> {
+    // Disposable devnet mints use the BONK/PENGU market in seat order.
+    for (seat, mint) in [a, b].into_iter().enumerate() {
+        require!(
+            stake[seat] >= COINS[index(mint).unwrap_or(seat)].min_stake,
+            MeasurementError::BadStake
+        );
+    }
+    Ok(())
 }
 
 pub(super) fn feeds(pair: [usize; 2]) -> [Pubkey; 2] {

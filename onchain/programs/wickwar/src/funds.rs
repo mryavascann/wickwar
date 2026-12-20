@@ -203,6 +203,7 @@ fn fund_room(c: RoomFunding, stake: [u64; 2], session: Pubkey) -> Result<()> {
         #[cfg(not(feature = "mainnet"))]
         return error!(MeasurementError::BadStake);
     })?;
+    coins::check_stakes(c.mint_a.key(), c.mint_b.key(), stake)?;
     require!(
         stake.iter().all(|&n| n > 0)
             && c.mint_a.freeze_authority.is_none()
