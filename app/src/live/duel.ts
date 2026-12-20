@@ -27,6 +27,8 @@ function invitationTier(room:Room,mint:PublicKey,base:readonly bigint[]){
   return tier
 }
 
+const UNDELIVERED=/failed to fetch|fetch failed|network error|NetworkError|load failed|ECONNRESET|TEE unavailable|\b(429|502|503|504)\b/i
+
 export class Duel {
   tier:Tier=1
   room?:Room
@@ -200,18 +202,30 @@ export class Duel {
     }finally{this.sendingReady=false}
   }
 
+  private canChoose(round:number){
+    return this.delegated && this.active && !this.room?.settled && this.room?.phase===1 &&
+      this.room.game.round===round && canSendPick(this.room.game)
+  }
+
   async choose(line:number,round:number){
-    if(!this.delegated || !this.active || this.room?.settled || this.room?.phase!==1 || this.room.game.round!==round || !canSendPick(this.room.game))
-      throw Error('Selection closed')
+    if(!this.canChoose(round)) throw Error('Selection closed')
     const key=this.address!, seat=this.seat!
     const items=ix.choose(this.session.publicKey,key,seat,line)
-    try{
-      await this.submit('Round '+(round+1),items,true)
-    }catch(error){
-      // A dropped confirmation can leave a valid pick. Check the room and
-      // our private Choice in the same authenticated TEE snapshot.
-      const accepted=await this.hasPick(key,seat,round,line).catch(()=>false)
-      if(!accepted) throw error
+    for(let attempt=1;;attempt++){
+      try{
+        await this.submit('Round '+(round+1),items,true)
+        return
+      }catch(error){
+        // A dropped confirmation can leave a valid pick. Check the room and
+        // our private Choice in the same authenticated TEE snapshot.
+        const accepted=await this.hasPick(key,seat,round,line).catch(()=>false)
+        if(accepted) return
+        // A rate limit or a dropped connection usually means the pick never
+        // reached the TEE, so send it once more while the window is open.
+        if(attempt===2 || !UNDELIVERED.test(String(error)) || !this.canChoose(round)) throw error
+        await wait(300)
+        if(!this.canChoose(round)) throw error
+      }
     }
   }
 
