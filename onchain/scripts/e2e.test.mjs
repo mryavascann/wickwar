@@ -157,6 +157,14 @@ test("devnet genesis and program id are mandatory for a live run", async () => {
   await assert.rejects(main(["--program", Keypair.generate().publicKey.toString(), "--payer", "missing.json"]), /program/i);
 });
 
+test("privacy reports preserve unknowns and omit private transaction data", async () => {
+  const { privacySummary } = await import("./e2e.mjs");
+  assert.deepEqual(privacySummary(), { choiceVisible: null, readOnlyAccepted: null, status: "not-run" });
+  const sample = privacySummary({ choiceVisible: true, readOnlyAccepted: false, line: -3, error: "private" });
+  assert.deepEqual(sample, { choiceVisible: true, readOnlyAccepted: false, status: "observed" });
+  assert.equal(privacySummary({ choiceVisible: false }).status, "inconclusive");
+});
+
 test("privacy requires a valid A read and rejects leaks or inconclusive network errors", async () => {
   const valid = { owner: "program", data: Buffer.of(1) };
   const ok = async () => valid;

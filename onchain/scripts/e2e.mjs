@@ -73,6 +73,16 @@ async function teeLogin(player) {
   return connection(url);
 }
 
+// Only store aggregate results from offline fixtures, never raw private data.
+export function privacySummary(observation) {
+  const flag = value => typeof value === "boolean" ? value : null;
+  const choiceVisible = flag(observation?.choiceVisible);
+  const readOnlyAccepted = flag(observation?.readOnlyAccepted);
+  const status = !observation ? "not-run" :
+    [choiceVisible, readOnlyAccepted].includes(null) ? "inconclusive" : "observed";
+  return { choiceVisible, readOnlyAccepted, status };
+}
+
 export async function privacyProbe(readA, readB, valid) {
   const out = { aReadsChoiceA: false, bReadsChoiceA: "inconclusive", passed: false };
   const [alice, bob] = await Promise.allSettled([readA(), readB()]);
@@ -541,6 +551,7 @@ async function run(keys, plan, program, l1) {
   const report = {
     startedAt: new Date().toISOString(), accounts: acc, stake: plan.stake,
     ...(plan.pair && { pair: plan.pair }),
+    additionalPrivacy: privacySummary(),
     signatures: [], stage: "preflight", roundsSubmitted: 0, passed: false,
   };
   const budget = ComputeBudgetProgram.setComputeUnitLimit({ units: 800_000 });
