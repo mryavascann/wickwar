@@ -34,6 +34,9 @@ small,.hint,footer{color:var(--muted)}
 .scene{position:relative;display:block;width:100%;aspect-ratio:16/9;overflow:hidden}
 .scene canvas{display:block;width:100%;height:100%}
 .scene>small,.scene>span{z-index:3;pointer-events:none}
+.scene-fallback{position:absolute;inset:0;z-index:2;display:flex;align-items:flex-end;justify-content:space-around;padding:4% 10% 6%;pointer-events:none}
+.scene-fallback .pose{width:34%;height:80%;filter:drop-shadow(0 6px 10px #060b1c)}
+.scene-fallback .pose+.pose{transform:scaleX(-1)}
 .preview .scene{width:min(100vw,177.77778dvh)}
 .reveal .chart{inset:3% 2% auto auto;width:27%;aspect-ratio:2.8;background:#0c1421c9;border:1px solid #ffffff35;border-radius:6px}
 .reveal .plot{inset:0 6px}
