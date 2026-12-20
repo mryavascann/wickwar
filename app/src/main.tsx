@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {coins} from './coins'
 import { Fighter, type Side } from './components/Fighter'
+import {playerView} from './components/playerView'
 import { Chart, keys, label } from './components/Chart'
 import { battle } from './components/battle'
 import { RoundBanner } from './components/RoundBanner'
@@ -58,7 +59,8 @@ function App(){
   const phase = game?.phase
   const clockRate = phase==='candle' ? speed : 1
   const playing = !!game && phase!=='done'
-  const rounds = game?.history ?? []
+  const view = side && opponent ? playerView(side,opponent) : null
+  const rounds = game && view ? game.history.map(view.round) : []
   const last = rounds.at(-1)
   const clip = playing && side ? battle(side,phase==='reveal' ? last : undefined,opponent) : null
   const sceneId = clip ? rounds.length + (clip.idle ? '-idle' : '-reveal') : null
@@ -93,21 +95,21 @@ function App(){
   },[loaded,phase,clockRate])
   useEffect(()=>{
     function key(e:KeyboardEvent){
-      if(!e.repeat && !e.altKey && !e.metaKey && !e.ctrlKey && /^[1-7]$/.test(e.key)) manual(keys[Number(e.key)-1])
+      if(view && !e.repeat && !e.altKey && !e.metaKey && !e.ctrlKey && /^[1-7]$/.test(e.key)) manual(view.convert(keys[Number(e.key)-1]))
     }
     window.addEventListener('keydown',key)
     return ()=>window.removeEventListener('keydown',key)
-  },[game,auto,teaching])
+  },[game,view,teaching])
   function begin(s:Side,rival:Side,list:Tape[]){
     setReady(null)
     if(firstTime('trial') || help) setStep(0)
     setHelp(false)
     setGame(start(recordingFor(list,s,rival),Math.floor(Math.random()*2**32),s,rival))
   }
-  const [a,b] = score(rounds)
+  const [a,b] = score(game?.history ?? [])
   const shown = phase==='reveal'||phase==='done'
   const selected = game && phase==='pick' && auto ? suggested(game) : game?.line ?? null
-  const result=phase==='done'?outcome(rounds):null
+  const result=game?.phase==='done'?outcome(game.history):null
   return <main className={'game '+(playing?'playing':!side?'lobby':'')} data-step={step??undefined}>
       <Music track={!game?'menu':playing?'battle':result===1?'win':result===-1?'lose':'menu'}/>
       <nav>
@@ -116,7 +118,7 @@ function App(){
           <small>Free trial · Bot · Recorded prices</small>}
         <div className="speed">{[1,2].map(s=><button key={s} aria-pressed={speed===s} onClick={()=>setSpeed(s)}>{s}x</button>)}</div>
       </nav>
-      {!game || !side || !opponent ? <Select otherSide={opponent} side={side} rival={found?'found':side?'searching':'waiting'} onPick={side=>setFighters({side,opponent:opponentFor(side)})} help={help}/> : <>
+      {!game || !side || !opponent || !view ? <Select otherSide={opponent} side={side} rival={found?'found':side?'searching':'waiting'} onPick={side=>setFighters({side,opponent:opponentFor(side)})} help={help}/> : <>
         <div className="board">
           <div><Fighter side={side}/><b>You · {side}</b></div>
           <div><small>{phase==='done'?'FINAL':roundIndex(game)===3?'OVERTIME':'ROUND '+(roundIndex(game)+1)+' / 3'}</small>
@@ -124,8 +126,8 @@ function App(){
           <div><Fighter side={opponent}/><b>Bot · {opponent}</b></div>
         </div>
         {phase==='done' ? <section className="results">
-          <h2>{verdict(outcome(rounds)!)}</h2>
-          {a===b && <p>{outcome(rounds)===0?'Equal hit distance. A staked match would be refunded.':'Decided by total hit distance.'}</p>}
+          <h2>{verdict(result!)}</h2>
+          {a===b && <p>{result===0?'Equal hit distance. A staked match would be refunded.':'Decided by total hit distance.'}</p>}
           <table><thead><tr><th>Round</th><th>You</th><th>Bot</th><th>Result</th></tr></thead>
             <tbody>{rounds.map((r,i)=><tr key={i}><td>{i===3?'OT':i+1}</td><td>{label(r.a)} · {hit(r.hitA)}</td><td>{label(r.b)} · {hit(r.hitB)}</td><td>{verdict(r.winner)}</td></tr>)}</tbody>
           </table>
@@ -133,20 +135,20 @@ function App(){
           <button className="secondary" onClick={()=>{setAuto(false);setGame(retry(game))}}>Replay last round with a different line</button>
         </section> : <>
           <div className="status" aria-live="polite">
-            <b className={shown && last?.hitA?'hit':''}>{selected===null?'—':label(selected)} {shown && hit(last!.hitA)}</b>
-            <strong>{shown?verdict(last!.winner):phase==='pick'?'Pick a line':game.pair} {!shown && Math.ceil((duration[game.phase]-game.elapsed)/1000)+'s'}</strong>
-            <b className={shown && last?.hitB?'hit':''}>{shown?label(game.bot!)+' '+hit(last!.hitB):'?'}</b>
+            <b className={shown && last?.hitA?'hit':''}>{selected===null?'—':label(view.convert(selected))} {shown && hit(last!.hitA)}</b>
+            <strong>{shown?verdict(last!.winner):phase==='pick'?'Pick a line':view.pair} {!shown && Math.ceil((duration[game.phase]-game.elapsed)/1000)+'s'}</strong>
+            <b className={shown && last?.hitB?'hit':''}>{shown?label(last!.b)+' '+hit(last!.hitB):'?'}</b>
           </div>
           <div className={shown?'arena reveal':'arena'}>
             {clip && <Scene {...clip} debug={debug} onReady={onReady}/>}
             {phase==='reveal' && loaded && last && <RoundBanner round={last} self={side} rival={opponent}/>}
-            <Chart game={game} selected={selected} onPick={manual} paused={teaching}/>
+            <Chart view={view} game={game} selected={selected} onPick={manual} paused={teaching}/>
           </div>
           <div className="controls"><label><input type="checkbox" role="switch" disabled={teaching} checked={auto} onChange={e=>{
             setAuto(e.target.checked)
             if(game.phase==='pick') setGame({...game,line:null})
           }}/> Pick for me</label><small>Click a line or press 1–7</small></div>
-          {step!==null && <Guide pair={game.pair} side={side} step={step} skip={skip} next={()=>step===5?skip():setStep(step+1)}/>}
+          {step!==null && <Guide pair={view.pair} side={side} step={step} skip={skip} next={()=>step===5?skip():setStep(step+1)}/>}
         </>}
       </>}
     </main>

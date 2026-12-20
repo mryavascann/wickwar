@@ -2,7 +2,7 @@
 .live-stage .round-countdown{justify-content:center}
 .round-countdown .round-opening{font:400 clamp(24px,6vmin,64px)/1.1 var(--accent-font);letter-spacing:0}
 .round-opening span{display:block;color:var(--lime);font-size:1.5em}
-.live-picks button{border:1px solid #ffffff60;background:#10182edd;border-radius:3px}
+.live-picks button{position:relative;display:flex;align-items:center;justify-content:center;border:1px solid #ffffff60;background:#10182edd;border-radius:3px}
 .live-picks kbd{color:var(--muted);margin-right:4px}
 .live-picks button[aria-pressed=true],.live-picks button:enabled:hover{background:var(--lime);color:#141820}
 .live-picks button[aria-pressed=true] kbd,.live-picks button:enabled:hover kbd{color:#34451d}

@@ -1,3 +1,5 @@
+import type {PlayerView} from './playerView'
+import './Chart.css'
 import { lines } from '../engine/rules'
 import { pathFor, remaining, type Match } from '../engine/match'
 import { rate } from '../engine/bots'
@@ -5,6 +7,11 @@ import { levelY, priceY } from '../engine/scale'
 
 export const label = (line:number) => line>0 ? '+'+line : String(line)
 export const keys = [...lines].reverse()
+
+export function Direction({view,line}:{view:PlayerView,line:number}) {
+  if(Math.abs(line)!==3) return null
+  return <em className="direction">{line>0?'▲ '+view.self:'▼ '+view.rival} ahead</em>
+}
 
 type PlotProps = {path:number[], thresholds:number[], title:string, showCandle?:boolean}
 
@@ -31,18 +38,20 @@ export function PricePlot({path,thresholds,title,showCandle=true}:PlotProps) {
   </div>
 }
 
-export function Chart({game,selected,onPick,paused}:{game:Match,paused?:boolean,selected:number|null,onPick:(d:number)=>void}) {
+export function Chart({game,view,selected,onPick,paused}:{view:PlayerView,game:Match,paused?:boolean,selected:number|null,onPick:(d:number)=>void}) {
   const count = game.phase==='pick'?1:game.phase==='candle'?1+Math.floor(game.elapsed/500):41
-  const path = pathFor(game).slice(0,count)
+  const path = pathFor(game).slice(0,count).map(view.convert)
   const available = remaining(game)
   return <div className="chart">
     <PricePlot path={path} thresholds={game.thresholds} showCandle={game.phase!=='pick'}
-      title={game.pair+' relative price path'}/>
+      title={view.pair+' relative price path'}/>
     {keys.map((d,i)=>{
-      const active = selected===d
-      const burnt = !available.includes(d) && !active
+      const canonical = view.convert(d)
+      const active = selected===canonical
+      const burnt = !available.includes(canonical) && !active
       return <button key={d} style={{top:levelY(d)+'%'}} className={'level '+(active?'active':burnt?'spent':'')}
-        disabled={paused||game.phase!=='pick'||burnt} aria-pressed={active} onClick={()=>onPick(d)}>
+        disabled={paused||game.phase!=='pick'||burnt} aria-pressed={active} onClick={()=>onPick(canonical)}>
+        <Direction view={view} line={d}/>
         <kbd>{i+1}</kbd><b>{label(d)}</b><span/><small>{d===0?'always':rate(d)*100+'%'}</small>
       </button>
     })}

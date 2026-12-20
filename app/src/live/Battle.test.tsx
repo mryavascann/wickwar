@@ -88,7 +88,7 @@ test('the second player sees confirmed choices, live samples and a reveal during
   expect(document.querySelector('.live-tip')).toBeTruthy()
   expect(document.querySelector('.status')?.textContent).toContain('8s')
   await act(async()=>{key('1')})
-  expect(onChoose).toHaveBeenCalledWith(3,0)
+  expect(onChoose).toHaveBeenCalledWith(-3,0)
   expect(buttons()[0].getAttribute('aria-pressed')).toBe('true')
   room.phase = 4
   update()
@@ -107,7 +107,7 @@ test('the second player sees confirmed choices, live samples and a reveal during
   const positions = [...document.querySelectorAll<HTMLElement>('.live-chart .level')].map(el=>parseFloat(el.style.top))
   expect(positions).toHaveLength(7)
   expect(positions[6]-positions[0]).toBeGreaterThanOrEqual(70)
-  game.lines[0] = [-1,3]
+  game.lines[0] = [1,-3]
   game.hits[0] = [false,true]
   game.winners[0] = 2
   game.score = [0,1]
@@ -133,7 +133,7 @@ test('the second player sees confirmed choices, live samples and a reveal during
   expect(buttons()[0].disabled).toBe(true)
   await act(async()=>{key('1');key('5')})
   expect(onChoose).toHaveBeenCalledTimes(2)
-  expect(onChoose).toHaveBeenLastCalledWith(-1,1)
+  expect(onChoose).toHaveBeenLastCalledWith(1,1)
   room.phase = 3
   game.result = 4
   update()
@@ -153,7 +153,7 @@ test('a refused choice allows retry and the final clip uses the winner even for 
   expect(document.querySelector('[role=alert]')).toBeNull()
   room.phase = 3
   room.game.result = 1
-  room.game.lines[0] = [3,-1]
+  room.game.lines[0] = [-3,1]
   room.game.hits[0] = [true,false]
   room.game.winners[0] = 1
   update()
@@ -175,4 +175,42 @@ test('a PENGU host is the local fighter with the same idle view as a PENGU guest
   act(()=>root.render(<Battle hostCoin={1} guestCoin={0} room={room} seat={0}/>))
   expect(document.querySelector('.board')!.textContent).toContain('You · PENGU')
   expect(document.querySelector('.scene')!.getAttribute('data-move')).toBe(move)
+})
+
+test.each([
+  [0,3,0,1], [0,3,1,-1], [3,0,0,-1]
+] as const)('local lines for host %i guest %i seat %i',async(host,guest,seat,sign)=>{
+  const room=fixture()
+  const onChoose=vi.fn(async()=>{})
+  const render=()=>act(()=>root.render(<Battle hostCoin={host} guestCoin={guest} room={room} seat={seat} onChoose={onChoose}/>))
+  render()
+  const pair=sign===1?'BONK / POPCAT':'POPCAT / BONK'
+  const [self,rival]=pair.split(' / ')
+  expect(document.body.textContent).toContain('▲ '+self+' ahead')
+  expect(document.body.textContent).toContain('▼ '+rival+' ahead')
+  await act(async()=>{key('1')})
+  expect(onChoose).toHaveBeenCalledWith(3*sign,0)
+  expect(buttons()[0].getAttribute('aria-pressed')).toBe('true')
+  await act(async()=>buttons()[2].click())
+  expect(onChoose).toHaveBeenLastCalledWith(sign,0)
+  expect(document.querySelector('.status b')?.textContent).toBe('+1')
+  room.phase=2
+  room.game.count[0]=1
+  room.game.samples[0]=[-250]
+  render()
+  expect(document.querySelector('.plot svg')?.getAttribute('aria-label')).toContain(pair)
+  expect(document.querySelector('.level.active b')?.textContent).toBe('+1')
+  expect(document.querySelector('rect')?.getAttribute('fill')).toBe(sign===1?'#ff9976':'#c1fc63')
+  expect(room.game.samples[0][0]).toBe(-250)
+})
+
+test('POPCAT sees both final lines from its own side',()=>{
+  const room=fixture()
+  room.phase=3
+  room.game.result=2
+  room.game.lines[0]=[1,-2]
+  room.game.hits[0]=[true,true]
+  room.game.winners[0]=2
+  act(()=>root.render(<Battle hostCoin={0} guestCoin={3} room={room} seat={1}/>))
+  expect([...document.querySelectorAll('td')].map(el=>el.textContent)).toEqual(['1','+2 Hit','-1 Hit','You win'])
 })

@@ -1,0 +1,16 @@
+.direction {
+  position:absolute;
+  left:76px;
+  padding:3px 6px;
+  background:#080f20e6;
+  color:white;
+  font:600 12px/1.2 monospace;
+  width:max-content;
+  max-width:calc(100vw - 160px);
+  z-index:1;
+  pointer-events:none;
+}
+.chart .direction {bottom:calc(50% + 2px)}
+.chart .level:last-child .direction {bottom:auto;top:calc(50% + 2px)}
+.live-chart .direction {left:52px}
+.reveal .chart .direction {display:none}

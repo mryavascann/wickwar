@@ -3,14 +3,14 @@ import type {Side} from './Fighter'
 import {Pose} from './Select'
 
 const steps=(pair:string)=>[
-  'Watch the '+pair+' chart. Each round is one 20-second candle from a recorded market.',
+  'Watch the '+pair+' chart. Up means your coin is ahead. Each 20-second candle uses recorded prices.',
   'Pick a line. The farther it is, the harder you hit and the harder it is to reach.',
   'Each line burns after one use. Save a strong move for the next round.',
   'If the price touches your line, you hit. Both hit? The farther line wins.',
   'Best of three. Win a live duel and you keep your stake plus 97% of your rival’s.',
   'Your pick stays secret until the candle closes. Fight!'
 ]
-const tips=['Pick a line. Farther hits win.','Used lines burn. Choose a fresh one.','Both hit? The farther line wins.','Overtime! Check your remaining lines.']
+const tips=['Up means your coin is ahead.','Used lines burn. Choose a fresh one.','Both hit? The farther line wins.','Overtime! Check your remaining lines.']
 
 export function firstTime(mode:'trial'|'live'){
   try{return !localStorage.getItem('wickwar.guide.'+mode)}catch{return true}

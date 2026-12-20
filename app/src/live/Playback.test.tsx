@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+﻿// @vitest-environment jsdom
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {expect,test,vi} from 'vitest'
@@ -8,7 +8,11 @@ import {decodeRoom,ROOM_SIZE} from './room'
 const stage=vi.hoisted(()=>({load:vi.fn(),draw:vi.fn(),preload:vi.fn(),destroy:vi.fn()}))
 vi.mock('../scene/stage',()=>({createStage:async()=>stage}))
 
-test('a delayed reveal survives the candle transition and polling until its last frame',async()=>{
+test.each([
+  [0,'pengu-counter--1','−1 hit · BONK missed'],
+  [1,'aurora-spin','+2 beats −1 · farther from the open']
+] as const)('seat %i keeps a delayed reveal through polling until the last frame',async(seat,move,detail)=>{
+  vi.clearAllMocks()
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
   let frame:FrameRequestCallback
   vi.stubGlobal('requestAnimationFrame',(cb:FrameRequestCallback)=>{frame=cb;return 1})
@@ -18,7 +22,7 @@ test('a delayed reveal survives the candle transition and polling until its last
   bytes[224]=1
   const room=decodeRoom(bytes)
   const root=createRoot(document.body)
-  const render=async()=>act(async()=>{root.render(<Battle hostCoin={0} guestCoin={1} room={room} seat={0}/>)})
+  const render=async()=>act(async()=>{root.render(<Battle hostCoin={0} guestCoin={1} room={room} seat={seat}/>)})
   const tick=async(ms:number)=>act(async()=>{frame(ms)})
   try{
     await render()
@@ -28,8 +32,8 @@ test('a delayed reveal survives the candle transition and polling until its last
     let ready!:()=>void
     stage.load.mockReturnValueOnce(new Promise<void>(resolve=>{ready=resolve}))
     room.game.round=1
-    room.game.lines[0]=[2,-1]
-    room.game.hits[0]=[false,true]
+    room.game.lines[0]=seat===0?[2,-1]:[1,-2]
+    room.game.hits[0]=[seat===1,true]
     room.game.winners[0]=2
     await render()
     const result=()=>document.querySelector('[role="status"][aria-label="Round result"]')
@@ -41,13 +45,13 @@ test('a delayed reveal survives the candle transition and polling until its last
     await render()
     await tick(4000)
     expect(result()?.textContent).toContain('PENGU TAKES THE ROUND')
-    expect(result()?.textContent).toContain('−1 hit · BONK missed')
-    expect(stage.draw).toHaveBeenLastCalledWith(expect.objectContaining({move:'pengu-counter--1'}),186,false,false)
+    expect(result()?.textContent).toContain(detail)
+    expect(stage.draw).toHaveBeenLastCalledWith(expect.objectContaining({move}),186,false,false)
     expect(document.querySelector('.reveal .live-chart')).toBeTruthy()
     await render()
     await tick(5100)
     expect(result()).toBeNull()
-    expect(stage.draw).toHaveBeenLastCalledWith(expect.objectContaining({move:'pengu-counter--1'}),251,false,false)
+    expect(stage.draw).toHaveBeenLastCalledWith(expect.objectContaining({move}),251,false,false)
     await tick(5200)
     expect(stage.draw).toHaveBeenLastCalledWith(expect.anything(),0,false,true)
     expect(stage.preload).toHaveBeenCalledTimes(1)
