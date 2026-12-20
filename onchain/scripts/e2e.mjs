@@ -21,24 +21,31 @@ const TEE = "https://devnet-tee.magicblock.app";
 const VALIDATOR = "MTEWGuqxUpYZGFJQcp8tLN7x5v9BSeoFHYWQQ3n3xzo";
 const HYDRA = new PublicKey("eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf");
 const MINIMUMS = [500_000_000, 3_000_000, 100_000, 400_000_000, 150_000, 4_000_000];
-const STAKE = MINIMUMS.slice(0, 2);
+export const STAKE = MINIMUMS.slice(0, 2);
 const STRATEGIES = [[1, 2, 3, 0], [-2, -1, 0, -3]];
 const FUND = 25_000_000; // Per player, in lamports.
 const HOST_SHARE = 1_500_000;
 const CHOICE_AND_PERMISSION_RENT = 19_072;
 const NO_CHOICE = 9; // engine::NONE
-const RESULTS = new URL("../results/", import.meta.url);
-const IDL = new URL("../target-out/wickwar.json", import.meta.url);
+export const RESULTS = new URL("../results/", import.meta.url);
+export const IDL = new URL("../target-out/wickwar.json", import.meta.url);
 const key = kp => kp instanceof PublicKey ? kp : kp.publicKey;
 const camel = name => name.replace(/_(.)/g, (_, c) => c.toUpperCase());
 
 class RunError extends Error {}
-function requireOk(condition, message) {
+export function requireOk(condition, message) {
   if (!condition) throw new RunError(message);
 }
 
+export const RATE_LIMIT = "RPC rate limited (429)";
+
 // Never persist RPC error text. It can contain credentials, payloads or local paths.
-function errorLabel(error) {
+export function errorLabel(error) {
+  const message = typeof error === "string" ? error : error?.message;
+  if (/\btoo many requests\b|^\s*429\b|\b429:\s/i.test(message) ||
+      /\b(?:http(?:\/[\d.]+)?|status(?: code)?|responded with):?\s+429\b/i.test(message)) {
+    return RATE_LIMIT;
+  }
   if (error instanceof RunError) return error.message;
   const code = error?.logs?.join(" ").match(/custom program error: 0x[\da-f]+/i);
   return code?.[0] ?? "RPC, signing or decoding failed";
@@ -55,7 +62,7 @@ function request(url, opts) {
 function connection(url) {
   return new Connection(url, { commitment: "confirmed", fetch: request });
 }
-async function teeLogin(player) {
+export async function teeLogin(player) {
   const pubkey = String(key(player));
   const response = await request(`${TEE}/auth/challenge?pubkey=${pubkey}`);
   requireOk(response.ok, "Challenge request failed");
@@ -122,7 +129,7 @@ export function transactionLink(chain, signature) {
   return `https://explorer.solana.com/tx/${signature}?cluster=${cluster}`;
 }
 
-async function waitFor(read, ms, label, delay = 350) {
+export async function waitFor(read, ms, label, delay = 350) {
   const until = Date.now() + ms;
   do {
     const value = await read();
@@ -159,7 +166,7 @@ function pda(owner, ...seeds) {
   return PublicKey.findProgramAddressSync(seeds.map(s => s instanceof PublicKey ? s.toBuffer() : Buffer.from(s)), owner)[0];
 }
 // Keep the index order in programs/wickwar/src/coins.rs.
-const COINS = [
+export const COINS = [
   ["BONK", 5, "4WWpu2fva3uZjmZS95fezYFfoydmYi3PU7ApnqG9cYss"],
   ["PENGU", 6, "4guYu7di8tSfFgt7hWntxr2v4ZJLf6yp4X8Dq7ECEbqW"],
   ["WIF", 6, "Cy6KSY9DCcJ5HiKL3H4ir6XiSC1PczCCJj7LEe9Y8A7x"],
@@ -245,7 +252,7 @@ const instructions = Object.fromEntries(Object.entries({
   claim: "player mintLo mintHi league record poolLo poolHi ataLo ataHi tokenProgram associatedTokenProgram systemProgram",
 }).map(([name, fields]) => [name, fields.split(" ")]));
 
-function builder(program, accounts) {
+export function builder(program, accounts) {
   for (const [name, expected] of Object.entries(instructions)) {
     const ix = program.idl.instructions.find(i => i.name === camel(name));
     requireOk(ix && isDeepStrictEqual(ix.accounts.map(a => a.name).sort(), [...expected].sort()),
@@ -380,7 +387,7 @@ export async function settlementAccounts(rpc, acc, result) {
   return { prepare, instructions, signers: replacements.map(r => r.signer), destinations };
 }
 
-async function balances(rpc, acc) {
+export async function balances(rpc, acc) {
   const names = ["aa", "ab", "ba", "bb", "vaultA", "vaultB", "poolA", "poolB", "a", "b", "payer"];
   const data = await rpc.getMultipleAccountsInfo(names.map(k => acc[k]));
   const values = data.slice(0, 8).map((entry, i) => {
@@ -457,7 +464,7 @@ export function checkClaim(before, after, winner, share = before.pools.map(BigIn
   requireOk(isDeepStrictEqual(after.pools, remaining), "Unexpected remaining pool");
 }
 
-function decode(program, type, account) {
+export function decode(program, type, account) {
   requireOk(account?.owner.equals(program.programId), "Unexpected account owner");
   return program.coder.accounts.decode(type, account.data);
 }
