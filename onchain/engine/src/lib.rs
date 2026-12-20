@@ -15,8 +15,14 @@ pub const BAD_PPM: u8 = 5;
 pub const LIMIT_EXCEEDED: u8 = 6;
 pub const TIMEOUT: u8 = 7;
 pub const INTERVAL_SLOTS: u64 = 50;
-pub const SELECT_SLOTS: u64 = 400;
-pub const SELECT_SECONDS: i64 = 4;
+pub const SELECT_SLOTS: u64 = 800;
+pub const SELECT_SECONDS: i64 = 8;
+/// Before round one both players see the fighters and a countdown.
+pub const INTRO_SLOTS: u64 = 300;
+pub const INTRO_SECONDS: i64 = 3;
+/// After each candle the reveal clip plays before the next selection opens.
+pub const REVEAL_SLOTS: u64 = 600;
+pub const REVEAL_SECONDS: i64 = 6;
 pub const CANDLE_SLOTS: u64 = 2000;
 pub const SAMPLES: usize = 40;
 pub const MAX_GAP_SECONDS: i64 = 6;
@@ -120,6 +126,15 @@ impl Game {
             last_slot: slot,
             last_time: time,
             ..Self::default()
+        }
+    }
+
+    /// Starts a match whose first selection opens after the intro.
+    pub fn begin(slot: u64, time: i64) -> Self {
+        Self {
+            start_slot: slot + INTRO_SLOTS,
+            start_time: time + INTRO_SECONDS,
+            ..Self::start(slot, time)
         }
     }
 
@@ -283,8 +298,8 @@ impl Game {
         } else {
             self.round += 1;
             self.phase = SELECT;
-            self.start_slot = self.last_slot;
-            self.start_time = self.last_time;
+            self.start_slot = self.last_slot + REVEAL_SLOTS;
+            self.start_time = self.last_time + REVEAL_SECONDS;
         }
     }
 }

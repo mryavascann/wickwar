@@ -128,6 +128,26 @@ fn only_bound_sessions_and_wallets_can_start_a_delegated_match() {
     assert!(!joined.can_start(joined.session_a, 110));
 }
 
+#[test]
+fn the_match_starts_once_both_players_are_ready() {
+    let mut room = Room {
+        a: Pubkey::new_unique(),
+        b: Pubkey::new_unique(),
+        session_a: Pubkey::new_unique(),
+        session_b: Pubkey::new_unique(),
+        phase: DELEGATED,
+        ..Room::default()
+    };
+    assert!(!room.mark_ready(room.session_b));
+    assert!(!room.mark_ready(room.session_b));
+    assert_eq!(room.ready, 2);
+    assert!(room.mark_ready(room.session_a));
+    assert_eq!(room.ready, 3);
+    let mut host_first = Room { ready: 0, ..room };
+    assert!(!host_first.mark_ready(host_first.a));
+    assert!(host_first.mark_ready(host_first.b));
+}
+
 const FAUCET: [u8; 8] = [0, 98, 59, 30, 144, 142, 113, 12];
 const INIT_TEST_MINTS: [u8; 8] = [98, 134, 132, 253, 65, 197, 247, 16];
 
@@ -218,7 +238,13 @@ fn room_roundtrip() {
     let mut game = engine::Game::start(17, 12);
     let mut choices = [engine::ChoiceState::default(); 2];
     game.tick(&mut choices, 20, 13, Some([1, 1]));
-    game.tick(&mut choices, 417, 19, None);
+    // The selection closes and the opening grace runs out without a price.
+    game.tick(
+        &mut choices,
+        17 + engine::SELECT_SLOTS,
+        12 + engine::SELECT_SECONDS + engine::OPEN_GRACE_SECONDS,
+        None,
+    );
     let saved = Board::from(game);
     let mut bytes = Vec::new();
     saved.serialize(&mut bytes).unwrap();
@@ -289,7 +315,7 @@ fn claim_boundary_and_sizes() {
         [League::INIT_SPACE, Player::INIT_SPACE, Pair::INIT_SPACE],
         [33, 8, 1]
     );
-    assert_eq!([Room::INIT_SPACE + 8, Choice::INIT_SPACE + 8], [1109, 44]);
+    assert_eq!([Room::INIT_SPACE + 8, Choice::INIT_SPACE + 8], [1110, 44]);
 }
 
 #[test]

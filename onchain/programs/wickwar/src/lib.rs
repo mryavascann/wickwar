@@ -77,6 +77,11 @@ pub mod wickwar {
             r.can_start(c.payer.key(), clock.unix_timestamp),
             MeasurementError::BadPhase
         );
+        // Each player sends this once when they press Ready. The match starts
+        // with the second call; the first only records its seat.
+        if !r.mark_ready(c.payer.key()) {
+            return Ok(());
+        }
         let (expected, _) = find_ephemeral_crank_pda(&r.key().to_bytes(), &SEED);
         require_keys_eq!(c.crank.key(), Pubkey::new_from_array(expected.to_bytes()));
         per::init_permissions(
@@ -118,7 +123,7 @@ pub mod wickwar {
         )?;
         r.crank = c.crank.key();
         r.phase = engine::SELECT;
-        r.game = engine::Game::start(clock.slot, clock.unix_timestamp).into();
+        r.game = engine::Game::begin(clock.slot, clock.unix_timestamp).into();
         Ok(())
     }
     pub fn choose(ctx: Context<Choose>, line: i8) -> Result<()> {

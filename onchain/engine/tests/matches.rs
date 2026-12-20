@@ -2,6 +2,8 @@ use serde_json::{json, Value};
 use wickwar_engine::*;
 
 const OPEN: Option<[i64; 2]> = Some([1_000_000, 1_000_000]);
+const S: u64 = SELECT_SLOTS;
+const T: i64 = SELECT_SECONDS;
 
 fn winner(label: &Value) -> u8 {
     match label.as_str() {
@@ -42,8 +44,8 @@ fn golden_matches() {
                     "{name}"
                 );
             }
-            let slot = game.start_slot + 400;
-            let time = game.start_time + 4;
+            let slot = game.start_slot + S;
+            let time = game.start_time + T;
             assert!(game.tick(&mut choices, slot, time, OPEN));
             let u = c["U"].as_i64().unwrap();
             let d = c["D"].as_i64().unwrap();
@@ -101,13 +103,13 @@ fn auto_selection_uses_integer_weights() {
 
 #[test]
 fn lock_requires_both_clocks() {
-    for (slot, time) in [(399, 4), (400, 3)] {
+    for (slot, time) in [(S - 1, T), (S, T - 1)] {
         let mut g = Game::start(0, 0);
         let mut c = [ChoiceState::default(); 2];
         g.tick(&mut c, slot, time, None);
         assert_eq!(g.phase, SELECT);
         assert!(g.choose(&mut c[0], 1, slot, time));
-        assert!(!g.choose(&mut c[0], 2, 400, 4));
+        assert!(!g.choose(&mut c[0], 2, S, T));
     }
 }
 
@@ -116,13 +118,13 @@ fn stale_open_locks_once_and_starts_candle_on_fresh_tick() {
     let mut g = Game::start(0, 0);
     let mut c = [ChoiceState::default(); 2];
     assert!(g.choose(&mut c[0], 2, 1, 1));
-    assert!(g.tick(&mut c, 400, 4, None));
+    assert!(g.tick(&mut c, S, T, None));
     assert_eq!((g.phase, c[0].locked, c[1].locked), (OPENING, 2, 0));
-    assert!(!g.choose(&mut c[0], 1, 401, 4));
+    assert!(!g.choose(&mut c[0], 1, S + 1, T));
     let locked = c;
-    assert!(g.tick(&mut c, 450, 5, OPEN));
+    assert!(g.tick(&mut c, S + 50, T + 1, OPEN));
     assert_eq!(locked, c);
-    assert_eq!((g.phase, g.start_slot, g.start_time), (CANDLE, 450, 5));
+    assert_eq!((g.phase, g.start_slot, g.start_time), (CANDLE, S + 50, T + 1));
     assert_eq!(g.open[0], OPEN.unwrap());
     assert_eq!((g.count[0], g.stale[0], g.lines[0]), (0, 0, [NONE; 2]));
     assert_eq!((g.tick_count, g.fresh_bits[0]), (2, 2));
@@ -130,18 +132,18 @@ fn stale_open_locks_once_and_starts_candle_on_fresh_tick() {
 
 #[test]
 fn grace_expires_from_selection_deadline() {
-    for (time, price, reason) in [(7, None, 1), (7, OPEN, 0), (8, OPEN, 1)] {
+    for (time, price, reason) in [(T + 3, None, 1), (T + 3, OPEN, 0), (T + 4, OPEN, 1)] {
         let mut g = Game::start(0, 0);
         let mut c = [ChoiceState::default(); 2];
-        for t in 4..7 {
-            assert!(g.tick(&mut c, 100 * t, t as i64, None));
+        for t in T..T + 3 {
+            assert!(g.tick(&mut c, S + 100 * (t - T) as u64, t, None));
             assert_eq!(g.phase, OPENING);
         }
-        assert!(g.tick(&mut c, 800, time, price));
+        assert!(g.tick(&mut c, S + 400, time, price));
         assert_eq!(g.invalid_reason, reason);
         if reason == 1 {
             assert_eq!((g.phase, g.result), (DONE, INVALID));
-            assert!(!g.tick(&mut c, 900, 9, OPEN));
+            assert!(!g.tick(&mut c, S + 500, T + 5, OPEN));
         } else {
             assert_eq!(g.phase, CANDLE);
         }
@@ -154,7 +156,7 @@ fn grace_applies_through_overtime() {
     let mut c = [ChoiceState::default(); 2];
     for round in 0..4 {
         assert_eq!(g.round, round);
-        let (s, t) = (g.start_slot + 400, g.start_time + 4);
+        let (s, t) = (g.start_slot + S, g.start_time + T);
         assert!(g.tick(&mut c, s, t, None));
         assert!(g.tick(&mut c, s + 50, t + 1, OPEN));
         assert_eq!(g.phase, CANDLE);
@@ -168,7 +170,7 @@ fn lock_failure_is_distinct_from_missing_prices() {
     let mut g = Game::start(0, 0);
     let mut c = [ChoiceState::default(); 2];
     c[0].burned = 127;
-    assert!(g.tick(&mut c, 400, 4, None));
+    assert!(g.tick(&mut c, S, T, None));
     assert_eq!((g.result, g.invalid_reason), (INVALID, 2));
 }
 
@@ -181,29 +183,59 @@ fn private_until_close_and_burned_per_player() {
     }
     assert!(g.choose(&mut c[0], 2, 1, 0));
     assert!(g.choose(&mut c[0], -2, 2, 1));
-    assert!(g.tick(&mut c, 400, 4, OPEN));
+    assert!(g.tick(&mut c, S, T, OPEN));
     assert_eq!((c[0].locked, c[1].locked), (-2, 0));
     assert_eq!(g.phase, CANDLE);
-    assert!(!g.choose(&mut c[0], 3, 450, 4));
+    assert!(!g.choose(&mut c[0], 3, S + 50, T));
     for i in 1..=39 {
         assert!(g.tick(
             &mut c,
-            400 + i * 50,
-            4 + i as i64 / 2,
+            S + i * 50,
+            T + i as i64 / 2,
             Some([999_737, 1_000_000])
         ));
-        assert!(!g.tick(&mut c, 400 + i * 50, 4 + i as i64 / 2, OPEN));
+        assert!(!g.tick(&mut c, S + i * 50, T + i as i64 / 2, OPEN));
         assert_eq!(g.lines[0], [NONE, NONE]);
     }
-    assert!(g.tick(&mut c, 2400, 24, Some([1_000_443, 1_000_000])));
+    assert!(g.tick(&mut c, S + 2000, T + 20, Some([1_000_443, 1_000_000])));
     assert_eq!((g.high[0], g.low[0]), (443, -263));
     assert_eq!(g.samples[0][39], 443);
     assert_eq!(g.lines[0], [-2, 0]);
     assert_eq!(g.score, [1, 0]);
     assert_eq!(g.phase, SELECT);
-    assert!(!g.choose(&mut c[0], -2, 2400, 24));
-    assert!(g.choose(&mut c[1], -2, 2400, 24));
-    assert!(g.choose(&mut c[0], 2, 2400, 24));
+    // The next selection opens after the reveal pause, on both clocks.
+    assert_eq!(
+        (g.start_slot, g.start_time),
+        (S + 2000 + REVEAL_SLOTS, T + 20 + REVEAL_SECONDS)
+    );
+    assert!(!g.choose(&mut c[1], -2, S + 2000, T + 20));
+    assert!(!g.choose(&mut c[1], -2, g.start_slot, g.start_time - 1));
+    assert!(g.tick(&mut c, S + 2050, T + 21, OPEN));
+    assert_eq!(g.phase, SELECT);
+    let (s, t) = (g.start_slot, g.start_time);
+    assert!(!g.choose(&mut c[0], -2, s, t));
+    assert!(g.choose(&mut c[1], -2, s, t));
+    assert!(g.choose(&mut c[0], 2, s, t));
+}
+
+#[test]
+fn a_match_opens_after_the_intro_and_selection_lasts_eight_seconds() {
+    assert_eq!((SELECT_SECONDS, SELECT_SLOTS), (8, 800));
+    let mut g = Game::begin(1_000, 50);
+    let mut c = [ChoiceState::default(); 2];
+    assert_eq!(g.phase, SELECT);
+    let (s, t) = (1_000 + INTRO_SLOTS, 50 + INTRO_SECONDS);
+    assert_eq!((g.start_slot, g.start_time), (s, t));
+    assert!(!g.choose(&mut c[0], 1, 1_000, 50));
+    assert!(g.tick(&mut c, 1_100, 51, OPEN));
+    assert_eq!(g.phase, SELECT);
+    assert!(!g.choose(&mut c[0], 1, s, t - 1));
+    assert!(g.choose(&mut c[0], 1, s, t));
+    assert!(g.choose(&mut c[1], -1, s + S - 1, t + T));
+    assert!(g.tick(&mut c, s + S - 50, t + T - 1, OPEN));
+    assert_eq!(g.phase, SELECT);
+    assert!(g.tick(&mut c, s + S, t + T, OPEN));
+    assert_eq!((g.phase, c[0].locked, c[1].locked), (CANDLE, 1, -1));
 }
 
 #[test]
@@ -211,14 +243,14 @@ fn stale_boundary_and_sample_limit() {
     for stale in [10, 11] {
         let mut g = Game::start(0, 0);
         let mut c = [ChoiceState::default(); 2];
-        assert!(g.tick(&mut c, 400, 4, OPEN));
+        assert!(g.tick(&mut c, S, T, OPEN));
         for i in 1..=40 {
             let p = if i > 1 && i <= stale + 1 {
                 None
             } else {
                 Some([1_000_138, 1_000_000])
             };
-            assert!(g.tick(&mut c, 400 + i * 50, 4 + i as i64 / 2, p));
+            assert!(g.tick(&mut c, S + i * 50, T + i as i64 / 2, p));
         }
         assert_eq!(g.samples[0][1], 138);
         assert_eq!(g.stale[0], stale as u8);
@@ -231,12 +263,12 @@ fn stale_boundary_and_sample_limit() {
 fn tick_gap_and_slot_limit() {
     let mut g = Game::start(0, 0);
     let mut c = [ChoiceState::default(); 2];
-    assert!(g.tick(&mut c, 400, 4, OPEN));
+    assert!(g.tick(&mut c, S, T, OPEN));
     let mut delayed = g;
-    assert!(delayed.tick(&mut c, 1100, 11, OPEN));
+    assert!(delayed.tick(&mut c, S + 700, T + 7, OPEN));
     assert_eq!((delayed.result, delayed.invalid_reason), (INVALID, 3));
     for i in 1..=4 {
-        assert!(g.tick(&mut c, 400 + 500 * i, 4 + i as i64 * 6, OPEN));
+        assert!(g.tick(&mut c, S + 500 * i, T + i as i64 * 6, OPEN));
     }
     assert_eq!((g.count[0], g.phase), (4, SELECT));
 }
@@ -245,11 +277,11 @@ fn tick_gap_and_slot_limit() {
 fn invalid_math_and_round_have_separate_reasons() {
     let mut g = Game::start(0, 0);
     let mut c = [ChoiceState::default(); 2];
-    assert!(g.tick(&mut c, 400, 4, OPEN));
+    assert!(g.tick(&mut c, S, T, OPEN));
     let mut bad_round = g;
     bad_round.round = 4;
-    assert!(bad_round.tick(&mut c, 450, 5, OPEN));
+    assert!(bad_round.tick(&mut c, S + 50, T + 1, OPEN));
     assert_eq!(bad_round.invalid_reason, 6);
-    assert!(g.tick(&mut c, 450, 5, Some([i64::MAX, 1])));
+    assert!(g.tick(&mut c, S + 50, T + 1, Some([i64::MAX, 1])));
     assert_eq!(g.invalid_reason, 5);
 }

@@ -18,6 +18,8 @@ pub struct Room {
     pub crank: Pubkey,
     pub settled: bool,
     pub game: Board,
+    /// Bit 0: host ready, bit 1: guest ready. Kept last so earlier offsets stay put.
+    pub ready: u8,
 }
 impl Room {
     pub fn expire(&mut self, now: i64) -> Result<()> {
@@ -33,6 +35,13 @@ impl Room {
         self.phase == DELEGATED
             && now < self.created_at + 120
             && (self.authorized(0, signer) || self.authorized(1, signer))
+    }
+
+    /// Records the signer's seat as ready. True once both players are ready.
+    pub fn mark_ready(&mut self, signer: Pubkey) -> bool {
+        let seat = if self.authorized(0, signer) { 0 } else { 1 };
+        self.ready |= 1 << seat;
+        self.ready == 3
     }
 
     pub fn authorized(&self, seat: u8, key: Pubkey) -> bool {
