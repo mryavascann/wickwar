@@ -66,7 +66,7 @@ test('get_ready only needs the signer and writable room', () => {
 })
 
 test.each([false,true])('finish includes the fee vault and sets crank writable only when live (%s)', live => {
-  const keys = check(finish(sb,room,live)[0],'finish',live?'Swwwwwrrww':'Swwwrwrrww')
+  const keys = check(finish(sb,room,live)[0],'finish',live?'Swwwwwrrwwwwr':'Swwwrwrrwwrrr')
   expect(keys).toEqual([
     String(sb),String(room),String(choiceAddress(room,0)),String(choiceAddress(room,1)),
     'FEQ3Evm9cTgno9HL4b57WsM41Kk8am5VnzGYTsnqYyaU',
@@ -75,6 +75,7 @@ test.each([false,true])('finish includes the fee vault and sets crank writable o
     'eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf',
     'MagicContext1111111111111111111111111111111',
     'EUJssY6kG5fb35s9Lc6jyh6joRPo2e2MhJqoKCqcTt5b',
+    ...start(sb,room)[0].keys.slice(-3).map(m=>String(m.pubkey)),
   ])
 })
 

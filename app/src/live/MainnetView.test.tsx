@@ -250,7 +250,7 @@ test('entry distinguishes session funds from the non-refundable MagicBlock fee',
     expect([...ticket.querySelectorAll('dt')].map(label=>label.textContent)).toEqual(['Your stake','Win','SOL'])
     expect(ticket.querySelector('dl')?.textContent).toContain('1 BONK ≈ $1')
     expect(ticket.querySelector('dl')?.textContent).toContain("Your stake back + 97% of your rival's")
-    expect(ticket.querySelector('dl')?.textContent).toContain('Up to 0.011119841 back after the fight')
+    expect(ticket.querySelector('dl')?.textContent).toContain('Up to 0.011123009 back after the fight')
     expect(ticket.textContent).not.toContain('free test')
     const details=ticket.querySelector('details')!
     expect(details.open).toBe(false)
@@ -260,14 +260,14 @@ test('entry distinguishes session funds from the non-refundable MagicBlock fee',
     const lines=[...details.querySelectorAll('li')].map(item=>item.textContent)
     expect(lines).toEqual([
       'Stake 1 BONK (about $1)',
-      'Lock 0.011119841 SOL for session funds and rent. Unused SOL returns after settlement.',
+      'Lock 0.011123009 SOL for session funds and rent. Unused SOL returns after settlement.',
       'Lock 0.0014 SOL in your wallet token accounts',
       'Spend 0.0045 SOL on MagicBlock + about 0.000005 SOL in network fees',
     ])
     const lamports=(sol:string)=>Math.round(Number(sol)*1e9)
     const detailsTotal=[...lines.join(' ').matchAll(/([\d.]+) SOL/g)].reduce((sum,[,sol])=>sum+lamports(sol),0)
     const total=ticket.querySelector('.entry-ticket-total')!.textContent!
-    expect(total).toBe('0.017024841 SOL')
+    expect(total).toBe('0.017028009 SOL')
     expect(lamports(total.split(' ')[0])).toBe(detailsTotal)
     expect(document.body.textContent).toContain('No PENGU yet')
     await act(async()=>document.querySelectorAll<HTMLButtonElement>('.roster button')[1].click())

@@ -4,7 +4,9 @@ use anchor_lang::system_program::{transfer, Transfer};
 pub use ephemeral_rollups_sdk::consts::PERMISSION_PROGRAM_ID as ACL_ID;
 use ephemeral_rollups_sdk::{
     access_control::{
-        instructions::CreateEphemeralPermissionCpi,
+        instructions::{
+            CloseEphemeralPermissionCpi, CreateEphemeralPermissionCpi, UpdateEphemeralPermissionCpi,
+        },
         structs::{EphemeralMembersArgs, EphemeralPermission, Member, TX_LOGS_FLAG},
     },
     consts::{EPHEMERAL_VAULT_ID, MAGIC_PROGRAM_ID},
@@ -211,16 +213,69 @@ pub fn init_permissions<'info>(
             permission.key(),
             EphemeralPermission::find_pda(choice.key).0
         );
-        CreateEphemeralPermissionCpi {
+        let seeds: &[&[&[u8]]] = &[&[b"choice", key.as_ref(), &[seat], &[bump]]];
+        if permission.data_is_empty() {
+            CreateEphemeralPermissionCpi {
+                payer: choice.clone(),
+                permissioned_account: choice.clone(),
+                permission: permission.clone(),
+                vault: vault.clone(),
+                magic_program: magic_program.clone(),
+                permission_program: permission_program.clone(),
+                args: private_access(owner, session),
+            }
+            .invoke_signed(seeds)?;
+        } else {
+            UpdateEphemeralPermissionCpi {
+                payer: choice.clone(),
+                authority: choice.clone(),
+                authority_is_signer: false,
+                permissioned_account: choice.clone(),
+                permission: permission.clone(),
+                vault: vault.clone(),
+                magic_program: magic_program.clone(),
+                permission_program: permission_program.clone(),
+                args: private_access(owner, session),
+            }
+            .invoke_signed(seeds)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn permission_address(choice: Pubkey) -> Pubkey {
+    EphemeralPermission::find_pda(&choice).0
+}
+
+pub fn close_permissions<'i>(
+    room: Pubkey,
+    choices: [AccountInfo<'i>; 2],
+    permissions: [&AccountInfo<'i>; 2],
+    vault: &AccountInfo<'i>,
+    magic: &AccountInfo<'i>,
+    acl: &AccountInfo<'i>,
+) -> Result<()> {
+    for (seat, (choice, permission)) in choices.into_iter().zip(permissions).enumerate() {
+        require_keys_eq!(permission.key(), permission_address(choice.key()));
+        // A missing permission needs no cleanup.
+        if permission.data_is_empty() {
+            continue;
+        }
+        let seat = [seat as u8];
+        let (expected, bump) =
+            Pubkey::find_program_address(&[b"choice", room.as_ref(), &seat], &crate::ID);
+        require_keys_eq!(choice.key(), expected);
+        CloseEphemeralPermissionCpi {
             payer: choice.clone(),
-            permissioned_account: choice.clone(),
+            authority: choice.clone(),
+            authority_is_signer: false,
+            permissioned_account: choice,
             permission: permission.clone(),
             vault: vault.clone(),
-            magic_program: magic_program.clone(),
-            permission_program: permission_program.clone(),
-            args: private_access(owner, session),
+            magic_program: magic.clone(),
+            permission_program: acl.clone(),
         }
-        .invoke_signed(&[&[b"choice", key.as_ref(), &[seat], &[bump]]])?;
+        .invoke_signed(&[&[b"choice", room.as_ref(), &seat, &[bump]]])?;
     }
     Ok(())
 }

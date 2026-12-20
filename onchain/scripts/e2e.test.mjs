@@ -8,6 +8,33 @@ import { periodAccounts, checkClaim, checkClosed, claimTime, checkReplay, checkR
 import bs58 from "bs58";
 import { tickFreshness, checkDevnet, main, privacyProbe, checkPayout, transactionLink, PROGRAM, send, validatePlan, canFinish, fund, addresses } from "./e2e.mjs";
 
+test("session reuse plans two private matches with the same PDAs and a new opponent", async () => {
+  for (const args of [[], ["--pair", "2,3"]]) {
+    const { matches } = await main(["--kuru", "--reuse-session", ...args]);
+    assert.equal(matches.length, 2);
+    const [first, second] = matches.map(m => m.accounts);
+    for (const field of ["a","sessionA","room","choiceA","choiceB","permissionA","permissionB"])
+      assert.ok(first[field].equals(second[field]), field);
+    for (const field of ["b","sessionB"]) assert.ok(!first[field].equals(second[field]));
+    for (const m of matches) {
+      assert.ok(m.flow.includes("TEE privacy probe") && m.flow.includes("settle"));
+      for (const ix of ["tick","finish"])
+        assert.deepEqual(m.instructions[ix].slice(-3), ["permissionA","permissionB","permissionProgram"]);
+    }
+    assert.doesNotMatch(JSON.stringify(matches), /secretKey/);
+  }
+});
+
+test("unstarted finish keeps uncreated crank and permissions read-only", async () => {
+  const { finishPrivileges } = await import("./e2e.mjs");
+  const { accounts } = await main(["--kuru"]);
+  for (const live of [true, false]) {
+    const ix = { keys: [accounts.crank, accounts.permissionA, accounts.permissionB].map(pubkey => ({ pubkey })) };
+    finishPrivileges(ix, accounts, live);
+    assert.deepEqual(ix.keys.map(m => m.isWritable), [live, live, live]);
+  }
+});
+
 test("mint setup signs real SPL transactions with capped transfers, correct units and no freeze authority", async () => {
   const keys = Array.from({ length: 7 }, () => Keypair.generate());
   const report = { accounts: addresses(keys), signatures: [] };
@@ -60,7 +87,7 @@ test("offline Anchor encoding catches account schema changes before funding", as
 
 test("room holds rent, tick budget including Hydra rent, and the host share until delegation", () => {
   const rent = 3_000_000;
-  const funded = rent + 1_019_840 + 4_500_000;
+  const funded = rent + 1_023_008 + 4_500_000;
   checkRoomFunding(funded, rent);
   for (const delta of [-4_500_000, -19_840, -1, 1])
     assert.throws(() => checkRoomFunding(funded + delta, rent), /room funding/);

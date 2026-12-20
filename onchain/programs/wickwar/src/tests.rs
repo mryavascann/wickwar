@@ -12,7 +12,7 @@ fn host_funds_half_of_three_sessions_in_addition_to_crank_costs() {
     // Keep the offline e2e funding check in sync with Hydra and the SDK.
     assert_eq!(
         funds::room_top_up(ephemeral_rent(bytes as u32)),
-        1_019_840 + HOST_SHARE
+        1_023_008 + HOST_SHARE
     );
 }
 
@@ -425,7 +425,7 @@ fn tick_layout() {
         Pubkey::new_unique(),
         coins::feeds([0, 1]),
     );
-    assert_eq!(m.len(), 12);
+    assert_eq!(m.len(), 15);
     assert_eq!(d, crate::instruction::Tick::DISCRIMINATOR);
 }
 #[test]
@@ -727,6 +727,9 @@ fn hydra_schedule_matches_anchor_metas() {
         hydra_program: hydra_api::ephemeral::ID,
         magic_context: MAGIC_CONTEXT_ID,
         magic_fee_vault: FEE_VAULT,
+        permission_a: per::permission_address(choice(0)),
+        permission_b: per::permission_address(choice(1)),
+        permission_program: per::ACL_ID,
     }
     .to_account_metas(None);
     assert_eq!(m.len(), expected.len());

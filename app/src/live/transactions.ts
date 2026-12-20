@@ -164,12 +164,16 @@ function hydraAccounts(payer: PublicKey, room: PublicKey, crankWritable: boolean
   ]
 }
 
+function permissionAccounts(room:PublicKey,live=true){
+  const meta=live?write:read
+  return [
+    meta(pda(ACL,'permission:',choiceAddress(room,0))),
+    meta(pda(ACL,'permission:',choiceAddress(room,1))),read(ACL),
+  ]
+}
+
 export function start(payer: PublicKey, room: PublicKey) {
-  return [instruction('start_match',[
-    ...hydraAccounts(payer,room,true),
-    write(pda(ACL,'permission:',choiceAddress(room,0))),
-    write(pda(ACL,'permission:',choiceAddress(room,1))),read(ACL),
-  ])]
+  return [instruction('start_match',[...hydraAccounts(payer,room,true),...permissionAccounts(room)])]
 }
 
 export function choose(session: PublicKey, room: PublicKey, side: Seat, line: number) {
@@ -180,7 +184,7 @@ export function choose(session: PublicKey, room: PublicKey, side: Seat, line: nu
 }
 
 export function finish(payer: PublicKey, room: PublicKey, crankLive: boolean) {
-  return [instruction('finish',[...hydraAccounts(payer,room,crankLive),write(CONTEXT),write(FEE_VAULT)])]
+  return [instruction('finish',[...hydraAccounts(payer,room,crankLive),write(CONTEXT),write(FEE_VAULT),...permissionAccounts(room,crankLive)])]
 }
 
 export function expire(room: PublicKey) {

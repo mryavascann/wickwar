@@ -47,11 +47,11 @@ test('the PENGU host receipt uses the transaction stake, session transfer and ac
   expect(receiptLines(plan.receipt)).toEqual([
     'Stake 500 dPENGU (about $1)',
     'Receive 10000 dPENGU in test tokens. Your wallet may show +9500 dPENGU as unknown.',
-    'Lock 0.00915174 SOL for session funds and rent. Unused SOL returns after settlement.',
+    'Lock 0.009157308 SOL for session funds and rent. Unused SOL returns after settlement.',
     'Lock 0.000033 SOL in your wallet token accounts',
     'Spend 0.0045 SOL on MagicBlock + about 0.000005 SOL in network fees',
   ])
-  expect(plan.requiredLamports).toBe(13_689_740)
+  expect(plan.requiredLamports).toBe(13_695_308)
   await expect(checkEntry(rpc,wallet,0,stake,reserve,items,pengu)).resolves.toEqual(block)
 })
 

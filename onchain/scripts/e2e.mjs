@@ -210,9 +210,9 @@ const instructions = Object.fromEntries(Object.entries({
   get_ready: "signer room",
   start_match: "payer room choiceA choiceB crank vault magicProgram hydraProgram permissionA permissionB permissionProgram",
   choose: "signer room choice",
-  tick: "room choiceA choiceB instructionsSysvar feedA feedB crank vault magicProgram hydraProgram magicContext magicFeeVault",
+  tick: "room choiceA choiceB instructionsSysvar feedA feedB crank vault magicProgram hydraProgram magicContext magicFeeVault permissionA permissionB permissionProgram",
   expire: "room",
-  finish: "payer room choiceA choiceB crank vault magicProgram hydraProgram magicContext magicFeeVault",
+  finish: "payer room choiceA choiceB crank vault magicProgram hydraProgram magicContext magicFeeVault permissionA permissionB permissionProgram",
   settle: "payer room vaultA vaultB mintA mintB aa ab ba bb poolA poolB league pair a b choiceA choiceB player tokenProgram systemProgram",
   claim: "player mintLo mintHi league record poolLo poolHi ataLo ataHi tokenProgram associatedTokenProgram systemProgram",
 }).map(([name, fields]) => [name, fields.split(" ")]));
@@ -529,6 +529,11 @@ async function writeReport(report) {
 }
 
 
+export function finishPrivileges(instruction, acc, live) {
+  for (const key of [acc.crank, acc.permissionA, acc.permissionB])
+    instruction.keys.find(meta => meta.pubkey.equals(key)).isWritable = live;
+}
+
 async function run(keys, plan, program, l1) {
   const [a, b, mintA, mintB, , , payer] = keys;
   const acc = plan.accounts;
@@ -610,7 +615,10 @@ async function run(keys, plan, program, l1) {
   let opened = false;
   let tee;
   const finish = async () => {
-    await send(report, "TEE", tee[0], "finish", a, [await ix("finish", [], { payer: acc.a })]);
+    const instruction = await ix("finish", [], { payer: acc.a });
+    const state = decode(program, "room", await tee[0].getAccountInfo(acc.room));
+    finishPrivileges(instruction, acc, !state.crank.equals(PublicKey.default));
+    await send(report, "TEE", tee[0], "finish", a, [instruction]);
   };
   async function recover() {
     const info = await l1.getAccountInfo(acc.room);
@@ -713,7 +721,7 @@ export async function main(args) {
     "Expected --pair i,j with distinct indices from 0 to 5");
   const { values } = parseArgs({ args, options: {
     payer: { type: "string" }, program: { type: "string" }, kuru: { type: "boolean" },
-    claim: { type: "boolean" }, pair: { type: "string" },
+    "reuse-session": { type: "boolean" }, claim: { type: "boolean" }, pair: { type: "string" },
   } });
   requireOk((values.program ?? (values.kuru && PROGRAM)) === PROGRAM, "Expected WickWar devnet --program");
   let pair;
@@ -743,6 +751,12 @@ export async function main(args) {
   };
   if (pair) plan.flow.splice(1, 2, ...pair.map(i => "faucet " + COINS[i].name + " (" + COINS[i].decimals + ")"));
   if (plan.claim) plan.flow.push("wait for period end + 60 seconds", "claim");
+  const runs = [{ keys, plan }];
+  if (values["reuse-session"]) {
+    // Keep the host PDA seeds. Use a new guest and fresh disposable mints.
+    const next = keys.map((k, i) => [1, 5].includes(i) || (!pair && [2, 3].includes(i)) ? Keypair.generate() : k);
+    runs.push({ keys: next, plan: { ...plan, accounts: addresses(next, pair) } });
+  }
   const raw = await readFile(IDL, "utf8").catch(error => {
     if (values.kuru && error.code === "ENOENT") return null;
     throw new RunError("Cannot read target-out/wickwar.json");
@@ -751,10 +765,13 @@ export async function main(args) {
   if (values.kuru && idl && !idl.instructions.some(i => i.name === "claim")) {
     return { ...plan, idlChecked: false, warning: "Pre-pool IDL. Rebuild before validating or running live." };
   }
-  const program = raw === null ? null : await validatePlan(plan, idl);
-  if (values.kuru) return { ...plan, idlChecked: Boolean(program) };
-  await checkDevnet(program.provider.connection);
-  await run(keys, plan, program, program.provider.connection);
+  for (const item of runs) {
+    item.program = idl && await validatePlan(item.plan, idl);
+    item.plan.idlChecked = Boolean(item.program);
+  }
+  if (values.kuru) return runs.length === 1 ? plan : { matches: runs.map(r => r.plan) };
+  await checkDevnet(runs[0].program.provider.connection);
+  for (const item of runs) await run(item.keys, item.plan, item.program, item.program.provider.connection);
 }
 
 if (import.meta.main) {

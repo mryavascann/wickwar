@@ -78,7 +78,7 @@ async function entryPlan(rpc:Connection,wallet:PublicKey,seat:0|1,stake:bigint,
   if(networkFee===null) throw Error('Fee unavailable')
   const accountRent=rents.reduce((total,{size,rent})=>total+rent*sizes.filter(n=>n===size).length,0)
   const walletRent=accounts.filter(emptyPda).length*rents[0].rent
-  const buffer=seat===0?1_000_000+ephemeralRent(560):2*ephemeralRent(134)
+  const buffer=seat===0?1_000_000+ephemeralRent(659):2*ephemeralRent(134)
   // The room reimburses the guest before MagicBlock charges for all three accounts.
   const magicBlockFee=seat===0?HOST_SHARE:DELEGATION_FEE-HOST_SHARE
   const matchLock=reserve+accountRent+buffer

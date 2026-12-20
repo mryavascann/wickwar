@@ -179,6 +179,8 @@ pub mod wickwar {
                 &c.vault,
                 &c.magic_context,
                 &c.magic_program,
+                [&c.permission_a, &c.permission_b],
+                &c.permission_program,
                 ctx.bumps.room,
                 None,
                 Some(c.magic_fee_vault.to_account_info()),
@@ -223,6 +225,8 @@ pub mod wickwar {
             &c.vault,
             &c.magic_context,
             &c.magic_program,
+            [&c.permission_a, &c.permission_b],
+            &c.permission_program,
             ctx.bumps.room,
             // The room pays for the commit, as in tick: the payer is not
             // delegated and the rollup refuses changes to it.
@@ -241,6 +245,8 @@ fn finalize<'i>(
     vault: &AccountInfo<'i>,
     context: &AccountInfo<'i>,
     magic: &AccountInfo<'i>,
+    permissions: [&AccountInfo<'i>; 2],
+    acl: &AccountInfo<'i>,
     bump: u8,
     payer: Option<AccountInfo<'i>>,
     fee: Option<AccountInfo<'i>>,
@@ -254,6 +260,14 @@ fn finalize<'i>(
         if !crank.data_is_empty() {
             hydra_cpi::cancel(&room, crank, &room, vault, magic, seeds)?;
         }
+        per::close_permissions(
+            r.key(),
+            [a.to_account_info(), b.to_account_info()],
+            permissions,
+            vault,
+            magic,
+            acl,
+        )?;
         r.crank = Pubkey::default();
     }
     // An interrupted candle must never expose even its burn bits.
@@ -289,7 +303,11 @@ fn advance_tick(
     let [expected_a, expected_b] = coins::feeds(pair);
     require_keys_eq!(*feed_a.key, expected_a, MeasurementError::InvalidFeed);
     require_keys_eq!(*feed_b.key, expected_b, MeasurementError::InvalidFeed);
-    let prices = oracle::read_pair(now.unix_timestamp, [feed_a, feed_b], [expected_a, expected_b]);
+    let prices = oracle::read_pair(
+        now.unix_timestamp,
+        [feed_a, feed_b],
+        [expected_a, expected_b],
+    );
     let lines = engine::pair_lines(pair[0], pair[1]);
     let mut game = engine::Game::from(&room.game);
     if !game.tick_oracle(seats, now.slot, now.unix_timestamp, prices, lines) {
@@ -304,7 +322,7 @@ fn scheduled_tick(
     room: Pubkey,
     crank: Pubkey,
     [feed_a, feed_b]: [Pubkey; 2],
-) -> ([SchedMeta; 12], Vec<u8>) {
+) -> ([SchedMeta; 15], Vec<u8>) {
     let choice =
         |i: u8| Pubkey::find_program_address(&[b"choice", room.as_ref(), &[i]], &crate::ID).0;
     let w = |k: Pubkey| SchedMeta::writable(k.to_bytes());
@@ -324,6 +342,9 @@ fn scheduled_tick(
             ro(hydra_api::ephemeral::ID),
             w(MAGIC_CONTEXT_ID),
             w(FEE_VAULT),
+            w(per::permission_address(choice(0))),
+            w(per::permission_address(choice(1))),
+            ro(per::ACL_ID),
         ],
         anchor_lang::InstructionData::data(&crate::instruction::Tick {}),
     )
@@ -407,6 +428,15 @@ pub struct Tick<'info> {
     /// CHECK: Pinned program or account address.
     #[account(mut,address=FEE_VAULT)]
     pub magic_fee_vault: UncheckedAccount<'info>,
+    /// CHECK: PDA checked by the instruction handler.
+    #[account(mut)]
+    pub permission_a: UncheckedAccount<'info>,
+    /// CHECK: PDA checked by the instruction handler.
+    #[account(mut)]
+    pub permission_b: UncheckedAccount<'info>,
+    /// CHECK: Pinned program or account address.
+    #[account(address=per::ACL_ID)]
+    pub permission_program: UncheckedAccount<'info>,
 }
 #[derive(Accounts)]
 pub struct Finish<'info> {
@@ -436,6 +466,13 @@ pub struct Finish<'info> {
     /// CHECK: Pinned program or account address.
     #[account(mut,address=FEE_VAULT)]
     pub magic_fee_vault: UncheckedAccount<'info>,
+    /// CHECK: Validated and writable only for started matches in finalize.
+    pub permission_a: UncheckedAccount<'info>,
+    /// CHECK: Validated and writable only for started matches in finalize.
+    pub permission_b: UncheckedAccount<'info>,
+    /// CHECK: Pinned program or account address.
+    #[account(address=per::ACL_ID)]
+    pub permission_program: UncheckedAccount<'info>,
 }
 
 #[error_code]

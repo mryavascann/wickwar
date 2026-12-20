@@ -60,9 +60,9 @@ test('entry checks the staking ATA and total SOL including rent and fee',async()
   await expect(check()).rejects.toThrow('1 BONK')
   await expect(checkEntry(rpc,wallet,1,2000000n,8000000,items)).rejects.toThrow('2 PENGU')
   data.writeBigUInt64LE(100000n,64)
-  const hostTotal=17_024_840+4_500_000
+  const hostTotal=17_028_008+4_500_000
   vi.mocked(rpc.getBalance).mockResolvedValue(hostTotal-1)
-  await expect(check()).rejects.toThrow("need 0.021524840 SOL")
+  await expect(check()).rejects.toThrow("need 0.021528008 SOL")
   vi.mocked(rpc.getBalance).mockResolvedValue(hostTotal)
   await expect(check()).resolves.toBeDefined()
   data.set(MINTS[1].toBytes())
