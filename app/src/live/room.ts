@@ -1,6 +1,6 @@
 import { PublicKey } from '@solana/web3.js'
 
-const discriminator = [156,199,67,27,222,23,185,94]
+export const discriminator = [156,199,67,27,222,23,185,94]
 
 // Fixed-size Borsh layout in onchain/programs/wickwar/src/state.rs.
 export function decodeRoom(bytes: Uint8Array) {

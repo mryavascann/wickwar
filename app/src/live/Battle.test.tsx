@@ -106,3 +106,12 @@ test('later live duels keep the pick window interactive without tips',()=>{
   expect(document.querySelector('.live-tip')).toBeNull()
   expect(buttons().filter(button=>!button.disabled)).toHaveLength(7)
 })
+
+test('a PENGU host is the local fighter with the same idle view as a PENGU guest',async()=>{
+  const room=fixture()
+  act(()=>root.render(<Battle room={room} seat={1}/>))
+  const move=document.querySelector('.scene')!.getAttribute('data-move')
+  act(()=>root.render(<Battle room={room} seat={0} hostCoin={1}/>))
+  expect(document.querySelector('.board')!.textContent).toContain('You · PENGU')
+  expect(document.querySelector('.scene')!.getAttribute('data-move')).toBe(move)
+})

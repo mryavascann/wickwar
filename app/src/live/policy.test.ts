@@ -42,3 +42,7 @@ test('uses chain time and waits for both choices before settlement',()=>{
   expect(next(3,40)).toBe('settle')
   expect(action({phase:3,settled:true,createdAt:10,game:{lastTime:20}},50,false,true,0)).toBe('sweep')
 })
+
+test('a PENGU host receives the BONK prize in the correct units',()=>{
+  expect(winnings([2000000n,100000n],1,1)).toBe('PENGU wins 0.97 dBONK + 2 dPENGU returned')
+})

@@ -34,6 +34,14 @@ function pda(program: PublicKey, ...seeds: (string | PublicKey | Uint8Array)[]) 
 }
 
 export const MINTS = net.mints ? [new PublicKey(net.mints[0]),new PublicKey(net.mints[1])] as const : [pda(PROGRAM,'test_mint',Uint8Array.of(0)), pda(PROGRAM,'test_mint',Uint8Array.of(1))] as const
+export function coinIndex(mint:PublicKey){
+  if(mint.equals(MINTS[0])) return 0
+  if(mint.equals(MINTS[1])) return 1
+  throw Error('Unknown mint')
+}
+export function validPair(a:PublicKey,b:PublicKey){
+  return MINTS.some((mint,i)=>mint.equals(a) && MINTS[1-i].equals(b))
+}
 export const roomAddress = (wallet: PublicKey, session: PublicKey) => pda(PROGRAM,'room',wallet,session)
 export const choiceAddress = (room: PublicKey, side: Seat) => pda(PROGRAM,'choice',room,Uint8Array.of(side))
 export const ata = (wallet: PublicKey, mint: PublicKey) => pda(ASSOCIATED,wallet,TOKEN,mint)
@@ -83,6 +91,12 @@ function ensureAta(payer: PublicKey, owner: PublicKey, mint: PublicKey) {
   })
 }
 
+export function hasEntryFaucet(items:TransactionInstruction[],wallet:PublicKey,mint:PublicKey){
+  return items.some(item=>item.programId.equals(PROGRAM) &&
+    item.data.subarray(0,8).equals(Buffer.from(discriminators.faucet)) &&
+    item.keys[0]?.pubkey.equals(wallet) && item.keys[1]?.pubkey.equals(mint) && item.data[8]===coinIndex(mint))
+}
+
 function prepare(wallet: PublicKey, session: PublicKey, side: Seat, lamports: number) {
   const mint = MINTS[side]
   return [
@@ -92,18 +106,19 @@ function prepare(wallet: PublicKey, session: PublicKey, side: Seat, lamports: nu
   ]
 }
 
-export function create(wallet: PublicKey, session: PublicKey, stake: readonly [bigint,bigint], lamports: number) {
+export function create(wallet: PublicKey, session: PublicKey, stake: readonly [bigint,bigint], lamports: number, hostMint=MINTS[0]) {
+  const host=coinIndex(hostMint)
   if (stake.some(n => n <= 0n)) throw new Error('Invalid stake')
   const room = roomAddress(wallet,session)
-  return [...prepare(wallet,session,0,lamports),instruction('create_room',[
-    signer(wallet),write(room),...MINTS.map(read),write(ata(wallet,MINTS[0])),
+  return [...prepare(wallet,session,host,lamports),instruction('create_room',[
+    signer(wallet),write(room),read(hostMint),read(MINTS[1-host]),write(ata(wallet,hostMint)),
     write(vault(room,0)),write(choiceAddress(room,0)),read(TOKEN),read(SYSTEM),
-  ],u64(stake[0]),u64(stake[1]),session.toBytes())]
+  ],u64(stake[host]),u64(stake[1-host]),session.toBytes())]
 }
 
-export function join(wallet: PublicKey, session: PublicKey, room: PublicKey, lamports: number) {
-  return [...prepare(wallet,session,1,lamports),instruction('join_room',[
-    signer(wallet),write(room),read(MINTS[1]),write(ata(wallet,MINTS[1])),
+export function join(wallet: PublicKey, session: PublicKey, room: PublicKey, lamports: number, guestMint=MINTS[1]) {
+  return [...prepare(wallet,session,coinIndex(guestMint),lamports),instruction('join_room',[
+    signer(wallet),write(room),read(guestMint),write(ata(wallet,guestMint)),
     write(vault(room,1)),write(choiceAddress(room,1)),read(TOKEN),read(SYSTEM),
   ],session.toBytes()),delegateInstruction(wallet,room)]
 }
@@ -154,9 +169,9 @@ export function expire(room: PublicKey) {
   return [instruction('expire',[write(room)])]
 }
 
-export function cancel(wallet: PublicKey, room: PublicKey) {
-  return [ensureAta(wallet,wallet,MINTS[0]),instruction('cancel_room',[
-    signer(wallet),write(room),write(vault(room,0)),write(ata(wallet,MINTS[0])),write(choiceAddress(room,0)),read(TOKEN),
+export function cancel(wallet: PublicKey, room: PublicKey, mint=MINTS[0]) {
+  return [ensureAta(wallet,wallet,mint),instruction('cancel_room',[
+    signer(wallet),write(room),write(vault(room,0)),write(ata(wallet,mint)),write(choiceAddress(room,0)),read(TOKEN),
   ])]
 }
 
@@ -180,16 +195,17 @@ export function claim(wallet:PublicKey,week:number){
   ],u64(BigInt(week)))]
 }
 
-export function settle(payer: PublicKey, room: PublicKey, a: PublicKey, b: PublicKey, createdAt: number, result:number) {
+export function settle(payer: PublicKey, room: PublicKey, a: PublicKey, b: PublicKey, createdAt: number, result:number, hostMint=MINTS[0]) {
+  const mints=[hostMint,MINTS[1-coinIndex(hostMint)]]
   const day = Math.floor(createdAt / PERIOD.day)
   const period = periodAccounts(Math.floor(createdAt / PERIOD.seconds),result===2?b:a)
   const ordered = [a.toBuffer(),b.toBuffer()].sort(Buffer.compare)
-  const recipients = [a,b].flatMap(owner => MINTS.map(mint => ({owner,mint})))
+  const recipients = [a,b].flatMap(owner => mints.map(mint => ({owner,mint})))
   // A player can close an empty ATA during the duel. Recreate it before paying out.
   return [budget(), ...recipients.map(({owner,mint}) => ensureAta(payer,owner,mint)),instruction('settle',[
-    signer(payer),write(room),write(vault(room,0)),write(vault(room,1)),...MINTS.map(read),
+    signer(payer),write(room),write(vault(room,0)),write(vault(room,1)),...mints.map(read),
     ...recipients.map(({owner,mint}) => write(ata(owner,mint))),
-    ...MINTS.map(mint => write(period.pools[period.ordered.findIndex(m=>m.equals(mint))])),
+    ...mints.map(mint => write(period.pools[period.ordered.findIndex(m=>m.equals(mint))])),
     write(period.league),write(pda(PROGRAM,'pair',...ordered,u64(BigInt(day)))),
     write(a),write(b),write(choiceAddress(room,0)),write(choiceAddress(room,1)),write(period.record),
     read(TOKEN),read(SYSTEM),

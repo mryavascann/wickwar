@@ -1,0 +1,72 @@
+import {PublicKey,SystemInstruction,type AccountInfo,type Connection} from '@solana/web3.js'
+import {expect,test,vi} from 'vitest'
+import {checkEntry,estimateEntry,readWalletCoins,receiptLines} from './entry'
+import {MINTS,PROGRAM,TOKEN,ata,create,join,roomAddress} from './transactions'
+
+const wallet=new PublicKey(Buffer.alloc(32,1))
+const session=new PublicKey(Buffer.alloc(32,2))
+const [bonk,pengu]=MINTS
+const block={blockhash:PROGRAM.toBase58(),lastValidBlockHeight:100}
+const reserve=8_000_000
+const stakes=[500_000_000n,500_000_000_000n] as const
+
+function token(mint:PublicKey,amount:bigint):AccountInfo<Buffer>{
+  const data=Buffer.alloc(165)
+  mint.toBuffer().copy(data)
+  wallet.toBuffer().copy(data,32)
+  data.writeBigUInt64LE(amount,64)
+  data[108]=1
+  return {data,owner:TOKEN,executable:false,lamports:16500}
+}
+
+function mockRpc(accounts:(AccountInfo<Buffer>|null)[],balance=1e9){
+  const mocks={
+    getMultipleAccountsInfo:vi.fn(async()=>accounts),
+    getLatestBlockhash:vi.fn(async()=>block),
+    getBalance:vi.fn(async()=>balance),
+    getFeeForMessage:vi.fn(async()=>({value:5000})),
+    getMinimumBalanceForRentExemption:vi.fn(async(size:number)=>size*100),
+  }
+  return {rpc:mocks as unknown as Connection,mocks}
+}
+
+test('reads the two wallet ATAs in coin order and ignores an account with the wrong mint',async()=>{
+  const {rpc,mocks}=mockRpc([token(pengu,900n),token(pengu,1200n)])
+  await expect(readWalletCoins(rpc,wallet)).resolves.toEqual([0n,1200n])
+  expect(mocks.getMultipleAccountsInfo).toHaveBeenCalledWith([ata(wallet,bonk),ata(wallet,pengu)])
+})
+
+test('the PENGU host receipt uses the transaction stake, session transfer and actual faucet',async()=>{
+  const items=create(wallet,session,[stakes[1],stakes[0]],reserve,pengu)
+  const stake=items.at(-1)!.data.readBigUInt64LE(8)
+  const transfer=SystemInstruction.decodeTransfer(items.at(-2)!)
+  const {rpc}=mockRpc([null,null])
+  const plan=await estimateEntry(rpc,wallet,0,stake,Number(transfer.lamports),items,pengu)
+  expect(receiptLines(plan.receipt)).toEqual([
+    'Stake 500 dPENGU (about $1)',
+    'Receive 10000 dPENGU in test tokens. Phantom may show +9500 dPENGU as unknown.',
+    'Lock 0.00915164 SOL for session funds and rent. Unused SOL returns after settlement.',
+    'Lock 0.000033 SOL in your wallet token accounts',
+    'Spend 0.0045 SOL on MagicBlock + about 0.000005 SOL in network fees',
+  ])
+  expect(plan.requiredLamports).toBe(13_689_640)
+  await expect(checkEntry(rpc,wallet,0,stake,reserve,items,pengu)).resolves.toEqual(block)
+})
+
+test('a BONK guest without a faucet must cover the stake from the BONK ATA',async()=>{
+  const room=roomAddress(session,wallet)
+  const items=join(wallet,session,room,reserve,bonk).filter((_,i)=>i!==3)
+  const {rpc}=mockRpc([token(bonk,stakes[1]),null])
+  const plan=await estimateEntry(rpc,wallet,1,stakes[1],reserve,items,bonk)
+  expect(receiptLines(plan.receipt)).toEqual([
+    'Stake 5000000 dBONK (about $1)',
+    'Lock 0.008096216 SOL for session funds and rent. Unused SOL returns after settlement.',
+    'Lock 0.0000165 SOL in your wallet token accounts',
+    'Spend 0.0045 SOL on MagicBlock + about 0.000005 SOL in network fees',
+  ])
+  await expect(checkEntry(rpc,wallet,1,stakes[1],reserve,items,bonk)).resolves.toEqual(block)
+  const insufficient=mockRpc([token(bonk,stakes[1]-1n),token(pengu,stakes[1])])
+  await expect(checkEntry(insufficient.rpc,wallet,1,stakes[1],reserve,items,bonk)).rejects.toThrow('You need 5000000 dBONK')
+  const broke=mockRpc([token(bonk,stakes[1]),null],plan.requiredLamports-1)
+  await expect(checkEntry(broke.rpc,wallet,1,stakes[1],reserve,items,bonk)).rejects.toThrow('SOL for entry')
+})

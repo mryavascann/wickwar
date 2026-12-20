@@ -145,3 +145,49 @@ test('a prefunded closed PDA cannot block sweeping after a missed final round',a
   expect(duel.complete).toBe(true)
   await expect(duel.choose(1,0)).rejects.toThrow()
 })
+
+test('PENGU host and BONK guest keep coin quotes separate from room order',async()=>{
+  vi.clearAllMocks()
+  const {duel,bytes,wallet,session,l1,tee,addr}=setup()
+  const [bonk,pengu]=ix.MINTS
+  duel.address=undefined
+  duel.stakes=[99n,202n]
+  await duel.enter(pengu)
+  const create=vi.mocked(net.send).mock.calls[0][2]
+  expect(create[3].data[8]).toBe(1)
+  expect(create.at(-1)!.keys.slice(2,5).map(k=>k.pubkey)).toEqual([pengu,bonk,ix.ata(wallet.publicKey,pengu)])
+  expect([8,16].map(i=>create.at(-1)!.data.readBigUInt64LE(i))).toEqual([202n,99n])
+  bytes.set(pengu.toBytes(),136)
+  bytes.set(bonk.toBytes(),168)
+  bytes.writeBigUInt64LE(202n,200)
+  bytes.writeBigUInt64LE(99n,208)
+  await duel.tick()
+  await duel.cancel()
+  expect(vi.mocked(net.send).mock.calls[1][2].at(-1)!.keys[3].pubkey).toEqual(ix.ata(wallet.publicKey,pengu))
+  const guest={...wallet,publicKey:ix.PROGRAM}
+  const visitor=new Duel(guest,session,l1,tee,addr)
+  await visitor.enter()
+  const join=vi.mocked(net.send).mock.calls[2][2]
+  expect(join[3].data[8]).toBe(0)
+  expect(join.at(-2)!.keys.slice(2,4).map(k=>k.pubkey)).toEqual([bonk,ix.ata(guest.publicKey,bonk)])
+  bytes[224]=3
+  await duel.tick()
+  const settle=vi.mocked(net.send).mock.calls[3][2].at(-1)!
+  expect(settle.keys.slice(4,8).map(k=>k.pubkey)).toEqual([pengu,bonk,ix.ata(wallet.publicKey,pengu),ix.ata(wallet.publicKey,bonk)])
+  bytes.set(pengu.toBytes(),168)
+  await expect(visitor.tick()).rejects.toThrow('Invalid room')
+})
+
+test('a changed rival stake cannot be signed and leaves the lobby available',async()=>{
+  vi.clearAllMocks()
+  const {l1,tee,addr,session,wallet}=setup()
+  const visitor=new Duel({...wallet,publicKey:ix.PROGRAM},session,l1,tee)
+  visitor.stakes=[100n,201n]
+  await expect(visitor.joinRival(addr,ix.MINTS[1],201n)).rejects.toThrow('Invalid invitation')
+  expect(visitor.address).toBeUndefined()
+  expect(visitor.stakes).toEqual([100n,201n])
+  expect(net.send).not.toHaveBeenCalled()
+  await visitor.joinRival(addr,ix.MINTS[1],200n)
+  expect(visitor.address).toEqual(addr)
+  expect(net.send).toHaveBeenCalledOnce()
+})

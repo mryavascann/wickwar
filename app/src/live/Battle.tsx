@@ -12,6 +12,7 @@ import './battle.css'
 type Props = {
   room: Room
   seat: 0 | 1
+  hostCoin?: 0 | 1
   onChoose?: (line:number, round:number)=>Promise<void>
 }
 const sides = ['BONK','PENGU'] as const
@@ -124,14 +125,15 @@ export function Battle(props:Props) {
   // independently of the next pick window and candle.
   const [played,setPlayed] = useState(()=>Math.max(0,history.length-Number(phase!==2)))
   const reveal = history[played]
-  const clip = battle(sides[seat],reveal)
+  const coin = seat===0 ? props.hostCoin??0 : 1-(props.hostCoin??0)
+  const clip = battle(sides[coin],reveal)
   const finish = useCallback(()=>setPlayed(n=>n+1),[])
   return <section className="live-battle">
     <div className="board">
-      <div><Fighter side={sides[seat]}/><b>You · {sides[seat]}</b></div>
+      <div><Fighter side={sides[coin]}/><b>You · {sides[coin]}</b></div>
       <div><small>{done?'FINAL':game.round===3?'OVERTIME':'ROUND '+(game.round+1)+' / 3'}</small>
         <strong>{game.score[seat]} – {game.score[1-seat]}</strong></div>
-      <div><Fighter side={sides[1-seat]}/><b>Rival · {sides[1-seat]}</b></div>
+      <div><Fighter side={sides[1-coin]}/><b>Rival · {sides[1-coin]}</b></div>
     </div>
     <div className={reveal?'live-stage reveal':'live-stage'}>
       <div className="arena"><Scene {...clip} preload={!done} onEnd={reveal?finish:undefined}/></div>

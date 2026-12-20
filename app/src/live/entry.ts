@@ -1,6 +1,6 @@
-import {Transaction,type Connection,type PublicKey,type TransactionInstruction} from '@solana/web3.js'
-import {MINTS,TOKEN,ata,emptyPda} from './transactions'
-import {format} from './policy'
+import {Transaction,type AccountInfo,type Connection,type PublicKey,type TransactionInstruction} from '@solana/web3.js'
+import {MINTS,TOKEN,ata,coinIndex,emptyPda,hasEntryFaucet} from './transactions'
+import {FAUCET,format} from './policy'
 
 export class EntryError extends Error {}
 
@@ -10,36 +10,96 @@ const ephemeralRent=(bytes:number)=>(bytes+60)*32
 const DELEGATION_FEE=3*3_000_000
 const HOST_SHARE=DELEGATION_FEE/2
 
-export async function checkEntry(rpc:Connection,wallet:PublicKey,side:0|1,stake:bigint,
-  reserve:number,items:TransactionInstruction[]){
-  const accounts=await rpc.getMultipleAccountsInfo(MINTS.map(m=>ata(wallet,m)))
-  const source=accounts[side]
-  if(!source?.owner.equals(TOKEN) || source.data.length!==165 || source.data[108]!==1 ||
-     !source.data.subarray(0,32).equals(MINTS[side].toBuffer()) ||
-     !source.data.subarray(32,64).equals(wallet.toBuffer()) || source.data.readBigUInt64LE(64)<stake)
-    throw new EntryError('You need '+format(stake,side)+' in your associated token account.')
+type TokenAccount=AccountInfo<Buffer>|null
+
+function tokenBalance(account:TokenAccount,wallet:PublicKey,mint:PublicKey){
+  if(!account?.owner.equals(TOKEN) || account.data.length!==165 || account.data[108]!==1 ||
+     !account.data.subarray(0,32).equals(mint.toBuffer()) ||
+     !account.data.subarray(32,64).equals(wallet.toBuffer())) return undefined
+  return account.data.readBigUInt64LE(64)
+}
+
+const readTokenAccounts=(rpc:Connection,wallet:PublicKey)=>rpc.getMultipleAccountsInfo(MINTS.map(mint=>ata(wallet,mint)))
+
+export async function readWalletCoins(rpc:Connection,wallet:PublicKey){
+  const [bonk,pengu]=await readTokenAccounts(rpc,wallet)
+  return [tokenBalance(bonk,wallet,MINTS[0])??0n,tokenBalance(pengu,wallet,MINTS[1])??0n] as const
+}
+
+export type EntryReceipt = {
+  coin:0|1
+  stake:bigint
+  testTokens:bigint
+  matchLock:number
+  walletRent:number
+  magicBlockFee:number
+  networkFee:number
+}
+
+const sol=(lamports:number)=>(lamports/1e9).toFixed(9).replace(/\.?0+$/,'')+' SOL'
+
+export function receiptLines(receipt:EntryReceipt){
+  const {coin,stake,testTokens,matchLock,walletRent,magicBlockFee,networkFee}=receipt
+  const delta=testTokens>stake?' Phantom may show +'+format(testTokens-stake,coin)+' as unknown.':''
+  return [
+    'Stake '+format(stake,coin)+' (about $1)',
+    ...(testTokens ? ['Receive '+format(testTokens,coin)+' in test tokens.'+delta] : []),
+    'Lock '+sol(matchLock)+' for session funds and rent. Unused SOL returns after settlement.',
+    ...(walletRent ? ['Lock '+sol(walletRent)+' in your wallet token accounts'] : []),
+    'Spend '+sol(magicBlockFee)+' on MagicBlock + about '+sol(networkFee)+' in network fees',
+  ]
+}
+
+async function entryPlan(rpc:Connection,wallet:PublicKey,seat:0|1,stake:bigint,
+  reserve:number,items:TransactionInstruction[],accounts:TokenAccount[],coin:0|1,testTokens:bigint){
 
   const block=await rpc.getLatestBlockhash()
   const message=new Transaction({feePayer:wallet,...block}).add(...items).compileMessage()
   // Vault, choice and any missing receiving ATA. Host creates the room and
   // funds the 12-account Hydra tick. Guest delegates three accounts and
   // funds two permissions. Delegation buffers close within this transaction.
-  const sizes=[165,44,...accounts.filter(emptyPda).map(()=>165),
-    ...(side===0?[1109]:[96,96,96,104,104,133])]
-  const [balance,{value:fee},rents]=await Promise.all([
-    rpc.getBalance(wallet),rpc.getFeeForMessage(message),
+  const sizes=[165,44,...(seat===0?[1109]:[96,96,96,104,104,133])]
+  const [{value:networkFee},rents]=await Promise.all([
+    rpc.getFeeForMessage(message),
     Promise.all([...new Set(sizes)].map(async size=>{
       const rent=await rpc.getMinimumBalanceForRentExemption(size)
       if(!rent) throw Error('Rent unavailable')
-      return rent*sizes.filter(n=>n===size).length
+      return {size,rent}
     }))
   ])
-  if(fee===null) throw Error('Fee unavailable')
+  if(networkFee===null) throw Error('Fee unavailable')
+  const accountRent=rents.reduce((total,{size,rent})=>total+rent*sizes.filter(n=>n===size).length,0)
+  const walletRent=accounts.filter(emptyPda).length*rents[0].rent
+  const buffer=seat===0?1_000_000+ephemeralRent(560):2*ephemeralRent(134)
   // The room reimburses the guest before MagicBlock charges for all three accounts.
-  const extra=side===0
-    ? 1_000_000+ephemeralRent(560)+HOST_SHARE
-    : DELEGATION_FEE-HOST_SHARE+2*ephemeralRent(134)
-  const total=reserve+fee+extra+rents.reduce((a,b)=>a+b,0)
-  if(balance<total) throw new EntryError('You need '+(total/1e9).toFixed(9)+' SOL for entry, rent and fees.')
+  const magicBlockFee=seat===0?HOST_SHARE:DELEGATION_FEE-HOST_SHARE
+  const matchLock=reserve+accountRent+buffer
+  const receipt:EntryReceipt={coin,stake,testTokens,matchLock,walletRent,magicBlockFee,networkFee}
+  return {block,receipt,requiredLamports:matchLock+walletRent+magicBlockFee+networkFee}
+}
+
+export async function estimateEntry(rpc:Connection,wallet:PublicKey,seat:0|1,stake:bigint,
+  reserve:number,items:TransactionInstruction[],mint=MINTS[seat]){
+  const coin=coinIndex(mint)
+  const testTokens=hasEntryFaucet(items,wallet,mint)?FAUCET[coin]:0n
+  const accounts=await readTokenAccounts(rpc,wallet)
+  return entryPlan(rpc,wallet,seat,stake,reserve,items,accounts,coin,testTokens)
+}
+
+export async function checkEntry(rpc:Connection,wallet:PublicKey,seat:0|1,stake:bigint,
+  reserve:number,items:TransactionInstruction[],mint=MINTS[seat]){
+  const coin=coinIndex(mint)
+  const testTokens=hasEntryFaucet(items,wallet,mint)?FAUCET[coin]:0n
+  const accounts=await readTokenAccounts(rpc,wallet)
+  const source=accounts[coin]
+  const held=tokenBalance(source,wallet,mint)
+  if((held===undefined && (!testTokens || !emptyPda(source))) || (held??0n)+testTokens<stake)
+    throw new EntryError('You need '+format(stake,coin)+' in your associated token account.')
+
+  const [balance,{block,requiredLamports}]=await Promise.all([
+    rpc.getBalance(wallet),
+    entryPlan(rpc,wallet,seat,stake,reserve,items,accounts,coin,testTokens),
+  ])
+  if(balance<requiredLamports) throw new EntryError('You need '+(requiredLamports/1e9).toFixed(9)+' SOL for entry, rent and fees.')
   return block
 }

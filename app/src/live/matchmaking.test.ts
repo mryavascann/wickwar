@@ -1,0 +1,63 @@
+import {PublicKey} from '@solana/web3.js'
+import bs58 from 'bs58'
+import {expect,test,vi} from 'vitest'
+import {findRivals} from './matchmaking'
+import {MINTS,PROGRAM,roomAddress} from './transactions'
+
+const key=(value:number)=>new PublicKey(new Uint8Array(32).fill(value))
+const player=key(1)
+const now=1900000000
+const discriminator=Uint8Array.of(156,199,67,27,222,23,185,94)
+
+function waitingRoom(host:PublicKey,createdAt:number,mintA=MINTS[0],mintB=MINTS[1],phase=10){
+  const session=key(2)
+  const data=Buffer.alloc(1109)
+  data.set(discriminator)
+  data.set(host.toBytes(),8)
+  data.set(session.toBytes(),72)
+  data.set(mintA.toBytes(),136)
+  data.set(mintB.toBytes(),168)
+  data.writeBigUInt64LE(12345n,200)
+  data.writeBigUInt64LE(67890n,208)
+  data.writeBigInt64LE(BigInt(createdAt),216)
+  data[224]=phase
+  return {pubkey:roomAddress(host,session),account:{owner:PROGRAM,data,executable:false,lamports:1}}
+}
+
+test('requests waiting rooms and returns only the two newest eligible rivals',async ()=>{
+  const newest=waitingRoom(key(3),now-9)
+  const next=waitingRoom(key(4),now-40)
+  const wrongMint=waitingRoom(key(5),now-1,MINTS[1],MINTS[0])
+  const own=waitingRoom(player,now-1)
+  const badTag=waitingRoom(key(6),now-1)
+  badTag.account.data[0]=0
+  const getProgramAccounts=vi.fn().mockResolvedValue([
+    next, wrongMint, own, badTag,
+    waitingRoom(key(7),now-1,MINTS[0],MINTS[1],11),
+    waitingRoom(key(8),now-901), waitingRoom(key(9),now-900),
+    waitingRoom(key(10),now+1), waitingRoom(key(11),now-1,key(12)), newest,
+  ])
+  await expect(findRivals({getProgramAccounts},player,MINTS[1],now)).resolves.toEqual([
+    {address:newest.pubkey,rival:key(3),rivalMint:MINTS[0],stake:12345n,guestStake:67890n,createdAt:now-9},
+    {address:next.pubkey,rival:key(4),rivalMint:MINTS[0],stake:12345n,guestStake:67890n,createdAt:now-40},
+  ])
+  expect(getProgramAccounts).toHaveBeenCalledWith(PROGRAM,{filters:[
+    {dataSize:1109},
+    {memcmp:{offset:0,bytes:bs58.encode(discriminator)}},
+    {memcmp:{offset:224,bytes:bs58.encode(Uint8Array.of(10))}},
+  ]})
+})
+
+test('includes a PENGU host at the 15-minute cutoff for a BONK player',async ()=>{
+  const room=waitingRoom(key(3),now-900,MINTS[1],MINTS[0])
+  const getProgramAccounts=vi.fn().mockResolvedValue([room,waitingRoom(key(4),now-901,MINTS[1],MINTS[0])])
+  await expect(findRivals({getProgramAccounts},player,MINTS[0],now)).resolves.toEqual([
+    {address:room.pubkey,rival:key(3),rivalMint:MINTS[1],stake:12345n,guestStake:67890n,createdAt:now-900},
+  ])
+})
+
+test('reports RPC refusal with a short create option',async ()=>{
+  const getProgramAccounts=vi.fn().mockRejectedValue(Error('Method disabled'))
+  await expect(findRivals({getProgramAccounts},player,MINTS[1],now))
+    .rejects.toThrow('Rival search is unavailable. You can still create a duel.')
+})

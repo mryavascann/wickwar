@@ -21,11 +21,20 @@ type Props={
   side:Side|null
   rival:'waiting'|'searching'|'found'
   onPick?:(side:Side)=>void
+  cards?:{labels?:readonly string[],disabled:boolean}
   help?:boolean
   children?:ReactNode
 }
-export function Select({side,rival,onPick,children,help}:Props){
+export function Select({side,rival,onPick,children,help,cards}:Props){
   const other:Side=side==='BONK'?'PENGU':'BONK'
+  const roster=<div className="roster">
+    <h2>{help?'Pick your guide':'Choose your fighter'}</h2>
+    {(['BONK','PENGU'] as const).map((s,i)=><button key={s} disabled={cards?.disabled}
+      aria-pressed={cards?side===s:undefined} onClick={()=>onPick?.(s)}>
+      <Pose side={s}/><b>{s}{cards?.labels && <small>{cards.labels[i]}</small>}</b>
+    </button>)}
+    {!cards && <p>Free trial · Hit the farthest line in 20 seconds.</p>}
+  </div>
   return <section className="select">
     <div className="city"/>
     <div className="logo">
@@ -39,13 +48,7 @@ export function Select({side,rival,onPick,children,help}:Props){
           <strong><em>P{i+1}</em> {fighter || (!i?'Select':rival==='searching'?'Searching…':'Waiting')}</strong>
         </div>)}
     </div>
-    {children || (side ? <strong className="fight">{rival==='found'?'FIGHT':'VS'}</strong> :
-      <div className="roster">
-        <h2>{help?'Pick your guide':'Choose your fighter'}</h2>
-        {(['BONK','PENGU'] as const).map(s=><button key={s} onClick={()=>onPick?.(s)}>
-          <Pose side={s}/><b>{s}</b>
-        </button>)}
-        <p>Free trial · Hit the farthest line in 20 seconds.</p>
-      </div>)}
+    {cards && roster}
+    {children || (side ? <strong className="fight">{rival==='found'?'FIGHT':'VS'}</strong> : roster)}
   </section>
 }

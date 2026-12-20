@@ -5,9 +5,10 @@ import {Battle} from './Battle'
 import {Duel,sessionReserve} from './duel'
 import {Pool} from './Pool'
 import {net,explorer} from './config'
-import {EntryError} from './entry'
+import {EntryError,readWalletCoins,receiptLines} from './entry'
 import {verifiedRpc,validateMints,login,phantom,quote,reason} from './network'
-import {MINTS} from './transactions'
+import {findRivals,type Rival} from './matchmaking'
+import {MINTS,coinIndex} from './transactions'
 import {format,winnings} from './policy'
 import {Select} from '../components/Select'
 import {Music} from '../components/Music'
@@ -23,8 +24,40 @@ export default function Live(){
   return params.has('pool')?<Pool/>:<Match/>
 }
 
+const fighters=['BONK','PENGU'] as const
+const short=(key:PublicKey)=>key.toBase58().slice(0,4)+'…'+key.toBase58().slice(-4)
+
+function Entry({duel,coin,stake,target,busy,onConfirm,onFind}:{
+  duel:Duel,coin:0|1,stake:bigint,target?:PublicKey,busy:boolean,onConfirm:()=>void,onFind?:()=>void
+}){
+  const [lines,setLines]=useState<string[]>()
+  const [retry,refresh]=useReducer(x=>x+1,0)
+  useEffect(()=>{
+    let stopped=false
+    duel.preview(MINTS[coin],stake,target).then(({receipt})=>{
+      if(!stopped) setLines(receiptLines(receipt))
+    },()=>{if(!stopped) setLines([])})
+    return ()=>{stopped=true}
+  },[duel,coin,stake,target,retry])
+  return <>
+    {lines?.length ? <div className="entry-summary">
+      <strong>Before you sign · {net.name}</strong>
+      {lines.map(line=><div key={line}>{line}</div>)}
+    </div> : lines ? <button className="secondary" onClick={()=>{setLines(undefined);refresh()}}>Fees unavailable · Retry</button>
+      : <p>Checking fees…</p>}
+    <div className="entry-actions">
+      <button className="primary" disabled={busy || !lines?.length} onClick={onConfirm}>{target?'Join':'Create duel'}</button>
+      {onFind && <button className="secondary" disabled={busy} onClick={onFind}>Find rival</button>}
+    </div>
+  </>
+}
+
 function Match(){
   const [duel,setDuel]=useState<Duel>()
+  const [picked,pick]=useState<0|1>(0)
+  const [coins,setCoins]=useState<readonly bigint[]>()
+  const [rival,setRival]=useState<Rival>()
+  const [notice,setNotice]=useState('')
   const [missing,setMissing]=useState(false)
   const [busy,setBusy]=useState('')
   const [error,setError]=useState('')
@@ -91,8 +124,30 @@ function Match(){
     setMissing(mints.some(m=>!m))
     if(!d.address && !setup) d.stakes=await quote(tee)
     setDuel(d)
+    try{setCoins(await readWalletCoins(l1,owner.publicKey))}
+    catch{setNotice('Wallet balances unavailable.')}
+  }
+
+  async function search(d:Duel){
+    setNotice('')
+    try{
+      const [best]=await findRivals(d.l1,d.wallet.publicKey,MINTS[picked])
+      setRival(best)
+      if(!best) setNotice('No rival yet. Create a duel so others can find you.')
+    }catch{setNotice('Search unavailable. You can still create a duel.')}
+  }
+
+  function resetSearch(){
+    setRival(undefined)
+    setNotice('')
+    setError('')
   }
   const canEnter=duel && !missing && !setup && !duel.playing && (!address || room?.phase===10)
+  const hostCoin=room?coinIndex(room.mintA):picked
+  const coin=room?coinIndex(duel.seat===0?room.mintA:room.mintB):picked
+  const target=duel?.address??rival?.address
+  const stake=rival?.guestStake??duel?.stakes?.[coin]
+  const labels=coins?.map((amount,i)=>amount?'You hold '+format(amount,i):'No '+(net.mainnet?'':'d')+fighters[i]+' yet')
   return <>
     <header className="network">{net.header}</header>
     <main className={battle?'duel game playing':'duel game lobby'}>
@@ -101,26 +156,35 @@ function Match(){
         {!playing && <a href={net.live+'&pool'}>Pool</a>}
         <a href={location.pathname}>Free trial</a>
       </nav>
-      {!battle && <Select side={invite===null?'BONK':'PENGU'}
-        rival={room && !room.b.equals(PublicKey.default)?'found':playing?'searching':'waiting'}>
+      {!battle && <Select side={invite!==null && !room?null:fighters[coin]}
+        cards={(invite===null || !!room) && !playing && !setup && !missing && (!address || canEnter)?{labels,disabled:!!busy || !!address}:undefined}
+        onPick={side=>{pick(side==='BONK'?0:1);resetSearch()}}
+        rival={room && (!room.b.equals(PublicKey.default) || duel.seat===undefined) || rival?'found':playing?'searching':'waiting'}>
         <section className="intro">
         {!duel && <>
-          <p>{invite!==null?'You’re invited to play PENGU.':'Create a room as BONK and invite a friend to play PENGU.'} Pick a line the live price will touch in 20 seconds. Each line burns after one use.</p>
+          <p>{invite!==null?'Connect to see your invited side.':'Choose a fighter, then find a rival or create a duel.'} Pick a line the live price will touch in 20 seconds. Each line burns after one use.</p>
           {net.mainnet && <p>Real tokens. About $1 per side.</p>}
           <button className="primary" disabled={!!busy} onClick={()=>run('Connecting…',connect,'Check Phantom, the invitation and your '+net.name+' connection. Try again.')}>Connect Phantom</button>
         </>}
-        {duel?.stakes && <div className="stakes">{duel.stakes.map((n,i)=>
-          <div key={i}><small>{i?'PENGU · Guest':'BONK · Host'}</small><b>{format(n,i)}</b></div>)}</div>}
+        {duel?.stakes && (!rival || playing) && <div className="stakes">{duel.stakes.map((n,i)=>
+          <div key={i}><small>{fighters[i]} · {i===hostCoin?'Host':'Guest'}</small><b>{format(n,i)}</b></div>)}</div>}
         {duel && missing && (setup?
           <button className="primary" disabled={!!busy} onClick={()=>run('Initializing…',async()=>{await duel.setup();setMissing(false)},'Mint setup failed. Check the deployed program.')}>Initialize test mints</button>
           :<p>Test mints are not initialized yet.</p>)}
         {duel && !missing && setup && <a href={net.live}>Mints ready · Open lobby</a>}
-        {canEnter && <>
-          <p>{!net.mainnet && 'About $1 per side in test tokens. '} Prices are checked before signing. Includes {duel.reserve/1e9} {net.name} SOL for session costs. Unused SOL returns after settlement.</p>
-          <p>MagicBlock fee: about 0.0045 SOL per player, not refunded.</p>
-          <button className="primary" disabled={!!busy} onClick={()=>run('Confirm in Phantom…',()=>duel.enter(),'Entry failed. Check '+net.name+' SOL and transaction status. Both stakes must be within 10% of $1.')}>{address?'Join':'Create duel'}</button>
+        {canEnter && stake!==undefined && <>
+          {notice && <p role="status">{notice}</p>}
+          {target && <p>Rival {short(rival?.rival??room!.a)} · {format(rival?.stake??room!.stake[0],1-coin)}</p>}
+          {net.mainnet && coins && coins[coin]<stake &&
+            <a href={'https://jup.ag/swap/SOL-'+MINTS[coin]} target="_blank" rel="noreferrer">Get {fighters[coin]} on Jupiter ↗</a>}
+          <Entry key={[coin,stake,target].join('-')} duel={duel} coin={coin} stake={stake} target={target} busy={!!busy}
+            onFind={target?undefined:()=>run('Searching…',()=>search(duel),'Search unavailable.')}
+            onConfirm={()=>run('Confirm in Phantom…',()=>rival
+              ? duel.joinRival(rival.address,MINTS[coin],stake)
+              : duel.enter(MINTS[coin],stake),'Entry failed. Check '+net.name+' SOL and transaction status. Both stakes must be within 10% of $1.')}/>
+          {rival && <button className="secondary" disabled={!!busy} onClick={resetSearch}>Back to lobby</button>}
         </>}
-        {room && !room.settled && room.phase>=10 && <h2>{stages[room.phase]}</h2>}
+        {room && !canEnter && !room.settled && room.phase>=10 && <h2>{stages[room.phase]}</h2>}
         {room?.settled && room.phase!==3 && <><h2>Room closed</h2>{duel?.complete && <a href={net.live}>New duel</a>}</>}
         {duel?.seat===0 && room?.phase===10 && !room.settled && <>
           <label>Invite your rival<input readOnly value={link} onFocus={e=>e.target.select()}/></label>
@@ -132,8 +196,8 @@ function Match(){
       </Select>}
       <Music track={!battle?'menu':room.phase!==3?'battle':room.game.result===duel.seat!+1?'win':
         room.game.result===1 || room.game.result===2?'lose':'menu'}/>
-      {battle && <Battle room={room} seat={duel.seat!} onChoose={duel.active?(line,round)=>duel.choose(line,round):undefined}/>}
-      {room?.phase===3 && <section className="results"><h2>{winnings(room.stake,room.game.result)}</h2>
+      {battle && <Battle hostCoin={hostCoin} room={room} seat={duel.seat!} onChoose={duel.active?(line,round)=>duel.choose(line,round):undefined}/>}
+      {room?.phase===3 && <section className="results"><h2>{winnings(room.stake,room.game.result,hostCoin)}</h2>
         <p>{room.settled?'Settled on '+net.name:'Waiting for settlement…'}</p>
         {duel?.complete && <a href={net.live}>New duel</a>}</section>}
       {playing && <p className="hint">{duel.active || !room?'Keep this tab open until the session SOL returns.':'Original session unavailable. Return to the original tab to play.'}</p>}

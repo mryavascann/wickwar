@@ -14,9 +14,9 @@ export function stakeFor(data:Uint8Array, decimals:number, now:number, id:Uint8A
   return units
 }
 
+export const FAUCET=[1_000_000_000_000n,10_000_000_000n] as const
 export function acceptable(stakes:Stakes, quote:Stakes){
-  const faucet=[1_000_000_000_000n,10_000_000_000n]
-  return stakes.every((v,i)=>v>0n && (net.mainnet || v<=faucet[i]) && v*10n>=9n*quote[i] && v*10n<=11n*quote[i])
+  return stakes.every((v,i)=>v>0n && (net.mainnet || v<=FAUCET[i]) && v*10n>=9n*quote[i] && v*10n<=11n*quote[i])
 }
 
 export function format(value:bigint,i:number){
@@ -25,10 +25,11 @@ export function format(value:bigint,i:number){
   return String(value/scale)+(fraction?'.'+fraction:'')+(net.mainnet?' ':' d')+(i===0?'BONK':'PENGU')
 }
 
-export function winnings(stakes:Stakes,result:number){
+export function winnings(stakes:Stakes,result:number,hostCoin:0|1=0){
   if(result!==1 && result!==2) return (result===3?'Draw':'Void')+' · Full refund'
   const win=result-1, other=1-win
-  return (win?'PENGU':'BONK')+' wins '+format(stakes[other]-stakes[other]*3n/100n,other)+' + '+format(stakes[win],win)+' returned'
+  const coin=win===0?hostCoin:1-hostCoin
+  return (coin?'PENGU':'BONK')+' wins '+format(stakes[other]-stakes[other]*3n/100n,1-coin)+' + '+format(stakes[win],coin)+' returned'
 }
 
 type State={phase:number,createdAt:number,settled:boolean,game:{lastTime:number}}
