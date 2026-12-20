@@ -9,6 +9,8 @@ import { clips } from './scene/timeline'
 import { advance, choose, duration, remaining, retry, roundIndex, start, suggested, type Match } from './engine/match'
 import { score, outcome } from './engine/rules'
 import recordings from './data/replays.json'
+import '@fontsource/bangers/latin-400.css'
+import '@fontsource/reggae-one/latin-400.css'
 import './style.css'
 
 import {Select} from './components/Select'

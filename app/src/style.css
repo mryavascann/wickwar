@@ -228,7 +228,8 @@ button.level small{position:absolute;left:calc(97.2vw - 62px);padding:4px;backgr
 .arena.reveal .scene,.reveal .arena .scene{width:min(100vw,177.78dvh)}
 @media(prefers-reduced-motion:reduce){.fight:after{animation:none}}
 
-:root{--display-font:Arial Black, Arial, sans-serif}
+/* Bangers for titles and menus; Reggae One for the calls during a fight. */
+:root{--display-font:Bangers,'Arial Black',Arial,sans-serif;--accent-font:'Reggae One','Arial Black',Arial,sans-serif}
 .arena .round-banner{
  position:absolute;z-index:2;top:calc(var(--hud) + 4dvh);inset-inline:30%;
  text-align:center;color:white;pointer-events:none;text-wrap:balance;
@@ -236,11 +237,12 @@ button.level small{position:absolute;left:calc(97.2vw - 62px);padding:4px;backgr
  animation:round-impact 300ms ease-out 400ms backwards
 }
 .round-banner strong{
- display:block;font:italic 900 clamp(18px,3.1vw,56px)/1 var(--display-font);
+ display:block;font:400 clamp(18px,3.1vw,56px)/1.1 var(--accent-font);
  -webkit-text-stroke:1.5px #090e20;paint-order:stroke fill
 }
 .round-banner [data-coin="BONK"]{color:#ff952e}
 .round-banner [data-coin="PENGU"]{color:#6ee4ff}
+.round-banner strong:not([data-coin]){color:#ffd54a}
 .round-banner span{display:block;margin-top:4px;font:bold clamp(12px,1.4vw,22px)/1.2 Arial,sans-serif}
 @media(max-aspect-ratio:5/4){
  .arena .round-banner{inset-inline:4%;top:calc(var(--hud) + 10vw + 9px)}
@@ -255,3 +257,6 @@ button.level small{position:absolute;left:calc(97.2vw - 62px);padding:4px;backgr
  100%{transform:none}
 }
 @media(prefers-reduced-motion:reduce){.arena .round-banner{animation:none}}
+nav strong,h1,h2,.slot strong,.roster h2,.board small,.board strong,.lobby .intro .ready,.entry-ticket h2{
+ font-family:var(--display-font);font-weight:400;font-style:normal;letter-spacing:.02em}
+.fight,.round-countdown strong{font-family:var(--accent-font);font-weight:400;font-style:normal;letter-spacing:0}

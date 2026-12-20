@@ -10,6 +10,8 @@
     "art": "node scripts/art.mjs"
   },
   "dependencies": {
+    "@fontsource/bangers": "5.3.1",
+    "@fontsource/reggae-one": "5.3.2",
     "@solana/web3.js": "^1.99.0",
     "@wallet-standard/app": "^1.1.1",
     "bs58": "^6.0.0",

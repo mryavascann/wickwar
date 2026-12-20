@@ -10,11 +10,11 @@
 .start-screen.closing {opacity:0}
 .start-screen .city {position:absolute; opacity:.74}
 .start-screen strong {
-  font:italic 1000 min(17vw,20dvh,185px)/1 Arial,sans-serif;
-  letter-spacing:-.065em; transform:skew(-5deg); margin-bottom:10dvh;
+  font:400 min(17vw,20dvh,185px)/1 var(--display-font);
+  letter-spacing:.02em; transform:skew(-5deg); margin-bottom:10dvh;
 }
 .start-screen b {
-  color:var(--lime); font:900 clamp(20px,5vw,42px)/1.4 monospace;
+  color:var(--lime); font:400 clamp(20px,5vw,42px)/1.4 var(--accent-font);
   letter-spacing:.12em; padding-left:.12em; animation:press-start .85s ease-in-out infinite alternate;
 }
 .start-screen small {color:white; margin-top:10px; text-shadow:0 2px 5px black}
