@@ -1,3 +1,4 @@
+import {ROOM_SIZE} from './room'
 import {expect,test,vi} from 'vitest'
 import {Keypair,type Connection,SYSVAR_CLOCK_PUBKEY,SystemProgram} from '@solana/web3.js'
 import {Duel,sessionReserve} from './duel'
@@ -12,7 +13,7 @@ function setup(){
   const wallet={name:'Phantom',publicKey:Keypair.generate().publicKey,sign:vi.fn()}
   const session=Keypair.generate()
   const addr=ix.roomAddress(wallet.publicKey,session.publicKey)
-  const bytes=Buffer.alloc(1110)
+  const bytes=Buffer.alloc(ROOM_SIZE)
   bytes.set([156,199,67,27,222,23,185,94])
   bytes.set(wallet.publicKey.toBytes(),8)
   bytes.set(session.publicKey.toBytes(),72)
@@ -82,7 +83,7 @@ test('guest can ready first, and a fresh client respects its on-chain bit',async
   expect(net.send).not.toHaveBeenCalled()
   await d.ready()
   expect(net.send).toHaveBeenCalledWith(tee,session,ix.getReady(session.publicKey,addr),true,expect.any(Function))
-  bytes[1109]=2
+  bytes[ROOM_SIZE-1]=2
   const reload=new Duel(guest,Keypair.generate(),l1,tee,addr)
   await reload.tick()
   expect(reload.recovery).toBeUndefined()
@@ -94,7 +95,7 @@ test('a reloaded tab needs an explicit ready click and can retry a refused signa
   vi.clearAllMocks()
   const {wallet,l1,tee,addr,bytes,delegate}=setup()
   bytes[224]=12
-  bytes[1109]=2
+  bytes[ROOM_SIZE-1]=2
   delegate()
   const reload=new Duel(wallet,Keypair.generate(),l1,tee,addr)
   await reload.tick()
@@ -127,7 +128,7 @@ test('ready reads the rival bit again before signing',async()=>{
   bytes[224]=12
   delegate()
   await duel.tick()
-  bytes[1109]=2
+  bytes[ROOM_SIZE-1]=2
   await duel.ready()
   expect(net.send).toHaveBeenCalledWith(tee,session,ix.start(session.publicKey,addr),true,expect.any(Function))
 })
@@ -143,12 +144,12 @@ test('only two ready bits trigger automatic start, with a 1.5s guest fallback',a
   const time=vi.spyOn(Date,'now').mockReturnValue(100000)
   try{
     for(const bits of [0,1,2]){
-      bytes[1109]=bits
+      bytes[ROOM_SIZE-1]=bits
       await duel.tick()
       await guest.tick()
     }
     expect(net.send).not.toHaveBeenCalled()
-    bytes[1109]=3
+    bytes[ROOM_SIZE-1]=3
     await duel.tick()
     await guest.tick()
     time.mockReturnValue(101499)

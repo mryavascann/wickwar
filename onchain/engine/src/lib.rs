@@ -65,6 +65,12 @@ impl ChoiceState {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub struct OraclePair {
+    pub prices: [i64; 2],
+    pub published: [i64; 2],
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct Game {
     pub phase: u8,
     pub round: u8,
@@ -87,6 +93,7 @@ pub struct Game {
     pub invalid_reason: u8,
     pub tick_count: u16,
     pub fresh_bits: [u8; 45],
+    pub lock_time: i64,
 }
 
 impl Default for Game {
@@ -113,6 +120,7 @@ impl Default for Game {
             invalid_reason: 0,
             tick_count: 0,
             fresh_bits: [0; 45],
+            lock_time: 0,
         }
     }
 }
@@ -163,7 +171,25 @@ impl Game {
         true
     }
 
-    /// None denotes a failed oracle validation. No fallback opening price is allowed.
+    /// Live feeds must pass age and skew validation before entering the engine.
+    pub fn tick_oracle(
+        &mut self,
+        choices: &mut [ChoiceState; 2],
+        slot: u64,
+        time: i64,
+        pair: Option<OraclePair>,
+        lines: [i32; 3],
+    ) -> bool {
+        let prices = pair.filter(|p| match self.phase {
+            // Future publications are invalid, so the locking tick cannot open.
+            SELECT => !self.expired(slot, time),
+            OPENING => p.published.iter().all(|&t| t > self.lock_time),
+            _ => true,
+        });
+        self.tick_with_thresholds(choices, slot, time, prices.map(|p| p.prices), lines, lines)
+    }
+
+    /// Replay prevalidated prices. None denotes a failed oracle validation.
     pub fn tick(
         &mut self,
         choices: &mut [ChoiceState; 2],
@@ -213,6 +239,7 @@ impl Game {
                     return self.invalidate(LOCK_FAILED);
                 }
             }
+            self.lock_time = time;
             self.phase = OPENING;
         }
         if self.phase == OPENING {

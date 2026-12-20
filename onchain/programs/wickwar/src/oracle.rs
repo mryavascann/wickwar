@@ -83,6 +83,19 @@ pub fn fresh_pair(now: i64, a: i64, b: i64) -> bool {
     is_fresh(now, a) && is_fresh(now, b) && a.abs_diff(b) <= 2
 }
 
+pub fn read_pair(
+    now: i64,
+    feeds: [&AccountInfo; 2],
+    expected: [Pubkey; 2],
+) -> Option<wickwar_engine::OraclePair> {
+    let a = read_feed(feeds[0], expected[0]).ok()?;
+    let b = read_feed(feeds[1], expected[1]).ok()?;
+    fresh_pair(now, a.publish_time, b.publish_time).then_some(wickwar_engine::OraclePair {
+        prices: [a.mantissa, b.mantissa],
+        published: [a.publish_time, b.publish_time],
+    })
+}
+
 #[cfg(test)]
 pub(super) fn test_feed_data(feed: Pubkey, price: i64, time: i64) -> Vec<u8> {
     let update = OraclePriceUpdate {

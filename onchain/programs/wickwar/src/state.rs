@@ -150,6 +150,7 @@ pub struct Board {
     pub invalid_reason: u8,
     pub tick_count: u16,
     pub fresh_bits: [u8; 45],
+    pub lock_time: i64,
 }
 impl Default for Board {
     fn default() -> Self {
@@ -180,6 +181,7 @@ impl From<engine::Game> for Board {
             invalid_reason: g.invalid_reason,
             tick_count: g.tick_count,
             fresh_bits: g.fresh_bits,
+            lock_time: g.lock_time,
         }
     }
 }
@@ -207,6 +209,7 @@ impl From<&Board> for engine::Game {
             invalid_reason: g.invalid_reason,
             tick_count: g.tick_count,
             fresh_bits: g.fresh_bits,
+            lock_time: g.lock_time,
         }
     }
 }

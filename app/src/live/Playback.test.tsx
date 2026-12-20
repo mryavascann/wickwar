@@ -3,7 +3,7 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {expect,test,vi} from 'vitest'
 import {Battle} from './Battle'
-import {decodeRoom} from './room'
+import {decodeRoom,ROOM_SIZE} from './room'
 
 const stage=vi.hoisted(()=>({load:vi.fn(),draw:vi.fn(),preload:vi.fn(),destroy:vi.fn()}))
 vi.mock('../scene/stage',()=>({createStage:async()=>stage}))
@@ -13,7 +13,7 @@ test('a delayed reveal survives the candle transition and polling until its last
   let frame:FrameRequestCallback
   vi.stubGlobal('requestAnimationFrame',(cb:FrameRequestCallback)=>{frame=cb;return 1})
   vi.stubGlobal('cancelAnimationFrame',vi.fn())
-  const bytes=new Uint8Array(1110)
+  const bytes=new Uint8Array(ROOM_SIZE)
   bytes.set([156,199,67,27,222,23,185,94])
   bytes[224]=1
   const room=decodeRoom(bytes)

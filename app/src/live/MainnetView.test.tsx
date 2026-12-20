@@ -4,7 +4,7 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {afterEach,expect,test,vi} from 'vitest'
 import type {Duel as Match} from './duel'
-import type {Room} from './room'
+import {ROOM_SIZE,type Room} from './room'
 
 vi.mock('./network',()=>({
   verifiedRpc:vi.fn(async()=>{throw Error('Unexpected network')}),
@@ -239,7 +239,7 @@ test('entry distinguishes session funds from the non-refundable MagicBlock fee',
     const {verifiedRpc}=await import('./network')
     vi.mocked(verifiedRpc).mockResolvedValueOnce({
       getMultipleAccountsInfo:vi.fn().mockResolvedValueOnce([{},{}]).mockResolvedValue([null,null]),
-      getMinimumBalanceForRentExemption:async(size:number)=>size===1110?700001:700000,
+      getMinimumBalanceForRentExemption:async(size:number)=>size===ROOM_SIZE?700001:700000,
       getLatestBlockhash:async()=>({blockhash:PublicKey.default.toBase58(),lastValidBlockHeight:100}),
       getFeeForMessage:async()=>({value:5000})
     } as never)

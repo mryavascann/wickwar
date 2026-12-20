@@ -1,7 +1,7 @@
 import { PublicKey } from '@solana/web3.js'
 
 export const discriminator = [156,199,67,27,222,23,185,94]
-export const ROOM_SIZE = 1110
+export const ROOM_SIZE = 1118
 
 // Fixed-size Borsh layout in onchain/programs/wickwar/src/state.rs.
 export function decodeRoom(bytes: Uint8Array) {
@@ -36,7 +36,8 @@ export function decodeRoom(bytes: Uint8Array) {
       score:pair(u8), sums:pair(u8), open:rounds(()=>pair(i64)), high:rounds(i32), low:rounds(i32),
       count:rounds(u8), stale:rounds(u8), samples:rounds(()=>Array.from({length:40},i32)),
       lines:rounds(()=>pair(i8)), hits:rounds(()=>pair(bool)), winners:rounds(u8),
-      invalidReason:u8(), tickCount:view.getUint16(take(2),true), freshBits:Array.from({length:45},u8)
+      invalidReason:u8(), tickCount:view.getUint16(take(2),true), freshBits:Array.from({length:45},u8),
+      lockTime:Number(i64())
     },
     ready:u8()
   }

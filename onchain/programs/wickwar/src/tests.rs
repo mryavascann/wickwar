@@ -409,6 +409,7 @@ fn room_roundtrip() {
     assert_eq!(restored.invalid_reason, 1);
     assert_eq!(restored.tick_count, 2);
     assert_eq!(restored.fresh_bits[0], 1);
+    assert_eq!(restored.lock_time, game.last_time);
     let mut room = Room::default();
     room.invalidate(engine::TIMEOUT);
     assert_eq!(room.game.invalid_reason, 7);
@@ -560,7 +561,7 @@ fn claim_boundary_and_sizes() {
         [League::INIT_SPACE, Player::INIT_SPACE, Pair::INIT_SPACE],
         [33, 8, 1]
     );
-    assert_eq!([Room::INIT_SPACE + 8, Choice::INIT_SPACE + 8], [1110, 44]);
+    assert_eq!([Room::INIT_SPACE + 8, Choice::INIT_SPACE + 8], [1118, 44]);
 }
 
 #[test]
@@ -674,6 +675,25 @@ fn wrong_feed_cannot_advance_the_tick_and_fresh_prices_follow_coin_order() {
         assert_eq!(seats, before);
     }
     assert!(advance_tick(&mut room, &mut seats, &now, [&wif, &popcat]).unwrap());
+    assert_eq!(room.phase, engine::OPENING);
+    assert_eq!(room.game.lock_time, now.unix_timestamp);
+    let next = Clock {
+        slot: now.slot + 1,
+        unix_timestamp: now.unix_timestamp + 1,
+        ..Clock::default()
+    };
+    wif.try_borrow_mut_data()
+        .unwrap()
+        .copy_from_slice(&oracle::test_feed_data(wif_feed, 125, next.unix_timestamp));
+    popcat
+        .try_borrow_mut_data()
+        .unwrap()
+        .copy_from_slice(&oracle::test_feed_data(
+            popcat_feed,
+            25,
+            next.unix_timestamp,
+        ));
+    assert!(advance_tick(&mut room, &mut seats, &next, [&wif, &popcat]).unwrap());
     assert_eq!(room.phase, engine::CANDLE);
     assert_eq!(room.game.open[0], [1_250_000, 250_000]);
 }

@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { Battle } from './Battle'
-import { decodeRoom } from './room'
+import { decodeRoom, ROOM_SIZE } from './room'
 
 vi.mock('../scene/Scene',()=>({
   Scene:({move,idle}:{move:string,idle:boolean})=><div className="scene" data-move={move} data-idle={idle}/>
@@ -22,7 +22,7 @@ afterEach(()=>{
 })
 
 function fixture(){
-  const data = new Uint8Array(1110)
+  const data = new Uint8Array(ROOM_SIZE)
   data.set([156,199,67,27,222,23,185,94])
   data[224] = data[258] = 1
   data.fill(9,1041,1049)

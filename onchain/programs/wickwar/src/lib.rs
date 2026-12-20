@@ -289,20 +289,10 @@ fn advance_tick(
     let [expected_a, expected_b] = coins::feeds(pair);
     require_keys_eq!(*feed_a.key, expected_a, MeasurementError::InvalidFeed);
     require_keys_eq!(*feed_b.key, expected_b, MeasurementError::InvalidFeed);
-    let prices = match (
-        oracle::read_feed(feed_a, expected_a),
-        oracle::read_feed(feed_b, expected_b),
-    ) {
-        (Ok(a), Ok(b))
-            if oracle::fresh_pair(now.unix_timestamp, a.publish_time, b.publish_time) =>
-        {
-            Some([a.mantissa, b.mantissa])
-        }
-        _ => None,
-    };
+    let prices = oracle::read_pair(now.unix_timestamp, [feed_a, feed_b], [expected_a, expected_b]);
     let lines = engine::pair_lines(pair[0], pair[1]);
     let mut game = engine::Game::from(&room.game);
-    if !game.tick_with_thresholds(seats, now.slot, now.unix_timestamp, prices, lines, lines) {
+    if !game.tick_oracle(seats, now.slot, now.unix_timestamp, prices, lines) {
         return Ok(false);
     }
     room.phase = game.phase;

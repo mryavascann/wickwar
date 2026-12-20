@@ -1,3 +1,4 @@
+import {ROOM_SIZE} from './room'
 import {PublicKey,SystemInstruction,type AccountInfo,type Connection} from '@solana/web3.js'
 import {expect,test,vi} from 'vitest'
 import {checkEntry,estimateEntry,readWalletCoins,receiptLines} from './entry'
@@ -42,7 +43,7 @@ test('the PENGU host receipt uses the transaction stake, session transfer and ac
   const transfer=SystemInstruction.decodeTransfer(items.at(-2)!)
   const {rpc,mocks}=mockRpc([null,null])
   const plan=await estimateEntry(rpc,wallet,0,stake,Number(transfer.lamports),items,pengu)
-  expect(mocks.getMinimumBalanceForRentExemption).toHaveBeenCalledWith(1110)
+  expect(mocks.getMinimumBalanceForRentExemption).toHaveBeenCalledWith(ROOM_SIZE)
   expect(receiptLines(plan.receipt)).toEqual([
     'Stake 500 dPENGU (about $1)',
     'Receive 10000 dPENGU in test tokens. Your wallet may show +9500 dPENGU as unknown.',
