@@ -67,12 +67,16 @@
 .lobby .roster button[aria-pressed=true]{border-color:var(--lime);box-shadow:0 0 0 2px var(--lime)}
 .lobby .roster button:disabled[aria-pressed=true]{opacity:1}
 .lobby .roster small{display:block;font:500 12px Arial;overflow-wrap:anywhere;margin:3px}
+.lobby .roster button:has(small){min-height:142px}
+.lobby .roster button:has(small) .turntable-card{bottom:72px}
 .lobby .roster+.intro{margin-top:2dvh}
 .lobby .stakes{margin:0 auto 12px;gap:6px}
 .lobby .stakes>div{padding:8px;min-width:0}
 .entry-actions{display:flex;gap:10px;align-items:stretch}
 .entry-actions button{padding:12px 6px}
-.entry-actions .secondary{border-color:#92e6ff;font-size:16px}
+.entry-actions + small{display:block;margin:6px auto;color:var(--muted);line-height:1.4}
+.lobby .intro h2 span{color:var(--lime);font-variant-numeric:tabular-nums}
+.lobby .intro p[role=alert]{color:#ffab90}
 @media(max-width:800px){
  .lobby .roster{width:94%}
  .lobby .slots{height:17dvh}

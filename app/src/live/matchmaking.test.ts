@@ -1,7 +1,7 @@
 import {PublicKey} from '@solana/web3.js'
 import bs58 from 'bs58'
 import {expect,test,vi} from 'vitest'
-import {findRivals} from './matchmaking'
+import {findRivals,openRooms} from './matchmaking'
 import {MINTS,PROGRAM,roomAddress} from './transactions'
 
 const key=(value:number)=>new PublicKey(new Uint8Array(32).fill(value))
@@ -23,6 +23,20 @@ function waitingRoom(host:PublicKey,createdAt:number,mintA=MINTS[0],mintB=MINTS[
   data[224]=phase
   return {pubkey:roomAddress(host,session),account:{owner:PROGRAM,data,executable:false,lamports:1}}
 }
+
+test('counts all eligible rooms by guest mint in a single request',async ()=>{
+  const getProgramAccounts=vi.fn().mockResolvedValue([
+    waitingRoom(key(3),now-1,MINTS[1],MINTS[0]),
+    waitingRoom(key(4),now-2),waitingRoom(key(5),now-3),waitingRoom(key(6),now-4),
+    waitingRoom(player,now),waitingRoom(key(7),now-901),
+    waitingRoom(key(8),now,MINTS[0],MINTS[0]),
+  ])
+  const rooms=await openRooms({getProgramAccounts},player,now)
+  expect(getProgramAccounts).toHaveBeenCalledTimes(1)
+  expect(rooms).toHaveLength(4)
+  expect(rooms.filter(room=>room.guestMint.equals(MINTS[0])).map(room=>room.rival)).toEqual([key(3)])
+  expect(rooms.filter(room=>room.guestMint.equals(MINTS[1]))).toHaveLength(3)
+})
 
 test('requests waiting rooms and returns only the two newest eligible rivals',async ()=>{
   const newest=waitingRoom(key(3),now-9)

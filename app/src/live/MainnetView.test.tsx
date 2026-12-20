@@ -3,6 +3,8 @@ import {PublicKey} from '@solana/web3.js'
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {expect,test,vi} from 'vitest'
+import type {Duel as Match} from './duel'
+import type {Room} from './room'
 
 vi.mock('./network',()=>({
   verifiedRpc:vi.fn(async()=>{throw Error('Unexpected network')}),
@@ -10,7 +12,7 @@ vi.mock('./network',()=>({
   walletChoices:()=>[{name:'Phantom',icon:''}],watchWallets:()=>()=>{},
   validateMints:vi.fn(),login:vi.fn(),quote:vi.fn(async()=>[100000n,2000000n]),reason:(e:unknown)=>String(e)
 }))
-vi.mock('./matchmaking',()=>({findRivals:vi.fn()}))
+vi.mock('./matchmaking',()=>({findRivals:vi.fn(),openRooms:vi.fn(async()=>[]),MAX_AGE_SECONDS:900}))
 vi.mock('./Battle',()=>({Battle:()=>null}))
 vi.mock('./transactions',async()=>{
   const {net}=await import('./config')
@@ -21,6 +23,75 @@ vi.mock('./transactions',async()=>{
     create:()=>[{keys:[],programId:MINTS[0],data:Buffer.alloc(0)}]}
 })
 const buttonNamed=(name:string)=>[...document.querySelectorAll('button')].find(b=>b.textContent===name)!
+
+test.each([false,true])('room polling and listing lifetime (invited: %s)',async invited=>{
+  vi.resetModules()
+  history.replaceState(null,'','?live&net=mainnet'+(invited?'&room='+PublicKey.default:''))
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+  vi.useFakeTimers()
+  const root=createRoot(document.body)
+  try{
+    const {default:Live}=await import('./Live')
+    const {verifiedRpc}=await import('./network')
+    const {Duel}=await import('./duel')
+    const {MINTS}=await import('./transactions')
+    const {findRivals,openRooms}=await import('./matchmaking')
+    const room={a:MINTS[1],b:PublicKey.default,sessionA:MINTS[1],mintA:MINTS[0],mintB:MINTS[1],
+      phase:10,stake:[100000n,2000000n],createdAt:Math.floor(Date.now()/1000)} as Room
+    vi.spyOn(Duel.prototype,'tick').mockImplementation(async function(this:Match){
+      this.room=room
+      this.stakes=room.stake
+    })
+    vi.spyOn(Duel.prototype,'enter').mockImplementation(async function(this:Match){
+      this.address=MINTS[1]
+      this.seat=0
+      room.createdAt=Math.floor(Date.now()/1000)
+    })
+    vi.mocked(verifiedRpc).mockResolvedValueOnce({
+      getMultipleAccountsInfo:vi.fn().mockResolvedValueOnce([{},{}]).mockResolvedValue([null,null]),
+      getMinimumBalanceForRentExemption:async()=>700000,
+      getLatestBlockhash:async()=>({blockhash:PublicKey.default.toBase58(),lastValidBlockHeight:100}),
+      getFeeForMessage:async()=>({value:5000})
+    } as never)
+    vi.mocked(openRooms).mockResolvedValueOnce([{guestMint:MINTS[1],address:MINTS[0],rival:MINTS[1],
+      rivalMint:MINTS[0],stake:100000n,guestStake:2000000n,createdAt:room.createdAt}])
+    vi.mocked(findRivals).mockResolvedValueOnce([])
+    await act(async()=>root.render(<Live/>))
+    await act(async()=>buttonNamed('Connect Phantom').click())
+    if(invited){
+      expect(buttonNamed('Join').disabled).toBe(false)
+      expect(buttonNamed('Quick match')).toBeUndefined()
+      expect(openRooms).not.toHaveBeenCalled()
+      return
+    }
+    const advance=(ms:number)=>act(async()=>{await vi.advanceTimersByTimeAsync(ms)})
+    expect(document.querySelector('.roster button + button small')?.textContent).toContain('No PENGU yet · 1 rival waiting')
+    expect(document.body.textContent).toContain('1 rival waiting for PENGU')
+    await advance(10000)
+    expect(openRooms).toHaveBeenCalledTimes(2)
+    expect(document.body.textContent).toContain('No one is waiting. Quick match opens your room.')
+    await act(async()=>buttonNamed('Quick match').click())
+    await advance(42000)
+    expect(document.body.textContent).toContain('Waiting for a rival 0:42')
+    expect(buttonNamed('Copy invite')).toBeDefined()
+    expect(buttonNamed('Cancel room')).toBeDefined()
+    await advance(858000)
+    expect(document.body.textContent).toContain('Your room is listed for 15 minutes.')
+    await advance(1000)
+    expect(document.body.textContent).toContain('Your room is no longer listed. Cancel to get your stake back, then open a new one.')
+    room.phase=1
+    room.b=MINTS[1]
+    await advance(20000)
+    expect(document.querySelector('.playing')).toBeTruthy()
+    expect(openRooms).toHaveBeenCalledTimes(2)
+  }finally{
+    act(()=>root.unmount())
+    vi.restoreAllMocks()
+    vi.resetAllMocks()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
 
 test('entry distinguishes session funds from the non-refundable MagicBlock fee',async()=>{
   vi.resetModules()
@@ -71,20 +142,35 @@ test('entry distinguishes session funds from the non-refundable MagicBlock fee',
     const {MINTS}=await import('./transactions')
     const {Duel}=await import('./duel')
     const join=vi.spyOn(Duel.prototype,'joinRival').mockResolvedValue(undefined)
-    vi.mocked(findRivals).mockResolvedValueOnce([]).mockRejectedValueOnce(Error('RPC unavailable'))
+    const enter=vi.spyOn(Duel.prototype,'enter').mockResolvedValue(undefined)
+    expect(document.body.textContent).toContain('Joins a waiting rival, or opens your room so the next player finds you.')
+    let finishSearch!:()=>void, finishEntry!:()=>void
+    vi.mocked(findRivals).mockReturnValueOnce(new Promise(resolve=>{finishSearch=()=>resolve([])}))
+      .mockRejectedValueOnce(Error('RPC unavailable'))
       .mockResolvedValueOnce([{address:MINTS[0],rival:MINTS[1],rivalMint:MINTS[0],stake:102000n,guestStake:2050000n,createdAt:1}])
-    await act(async()=>buttonNamed('Find rival').click())
-    expect(document.body.textContent).toContain('No rival yet')
-    await act(async()=>buttonNamed('Find rival').click())
-    expect(document.body.textContent).toContain('Search unavailable')
-    expect(buttonNamed('Create duel').disabled).toBe(false)
-    await act(async()=>buttonNamed('Find rival').click())
+    enter.mockReturnValueOnce(new Promise(resolve=>{finishEntry=resolve}))
+    await act(async()=>buttonNamed('Quick match').click())
+    expect(document.body.textContent).toContain('Looking for a rival…')
+    expect(buttonNamed('Quick match').disabled).toBe(true)
+    expect(enter).not.toHaveBeenCalled()
+    await act(async()=>finishSearch())
+    expect(document.body.textContent).toContain('Confirm in Phantom…')
+    expect(enter).toHaveBeenCalledWith(MINTS[1],2000000n)
+    await act(async()=>finishEntry())
+    await act(async()=>buttonNamed('Quick match').click())
+    expect(enter).toHaveBeenCalledTimes(2)
+    expect(document.body.textContent).toContain('Search unavailable. Opening your room so rivals can find you.')
+    await act(async()=>buttonNamed('Quick match').click())
+    expect(enter).toHaveBeenCalledTimes(2)
+    expect(buttonNamed('Back to lobby').disabled).toBe(false)
+    expect(document.querySelector('.slot + .slot')?.textContent).toContain('P2 BONK')
     expect(document.body.textContent).toContain('1.02 BONK')
     expect(document.querySelector('.entry-ticket dl')?.textContent).toContain('2.05 PENGU ≈ $1')
     expect(join).not.toHaveBeenCalled()
     await act(async()=>buttonNamed('Join').click())
     expect(join).toHaveBeenCalledWith(MINTS[0],MINTS[1],2050000n)
     join.mockRestore()
+    enter.mockRestore()
   }finally{
     act(()=>root.unmount())
     vi.clearAllMocks()
@@ -115,11 +201,11 @@ test('devnet prints a test token ticket after a fee preview retry',async()=>{
     await act(async()=>root.render(<Live/>))
     await act(async()=>buttonNamed('Connect Phantom').click())
     expect(document.body.textContent).toContain('Printing your ticket…')
-    expect(buttonNamed('Create duel').disabled).toBe(true)
+    expect(buttonNamed('Quick match').disabled).toBe(true)
     await act(async()=>rejectFee(Error('Fee unavailable')))
-    expect(buttonNamed('Create duel').disabled).toBe(true)
+    expect(buttonNamed('Quick match').disabled).toBe(true)
     await act(async()=>buttonNamed('Ticket unavailable · Retry').click())
-    expect(buttonNamed('Create duel').disabled).toBe(false)
+    expect(buttonNamed('Quick match').disabled).toBe(false)
     const ticket=document.querySelector('.entry-ticket')!
     expect(ticket.querySelector('.entry-ticket-test')?.textContent).toBe('+10000000 free test dBONK')
     expect(ticket.querySelectorAll('details li')[1]?.textContent).toBe(

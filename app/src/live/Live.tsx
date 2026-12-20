@@ -8,7 +8,7 @@ import {net,explorer} from './config'
 import {EntryError,formatSol,readWalletCoins,receiptLines} from './entry'
 import {verifiedRpc,validateMints,login,connectWallet,quote,reason} from './network'
 import {WalletButton} from './WalletButton'
-import {findRivals,type Rival} from './matchmaking'
+import {findRivals,openRooms,MAX_AGE_SECONDS,type Rival} from './matchmaking'
 import {MINTS,coinIndex} from './transactions'
 import {format,winnings} from './policy'
 import {Select} from '../components/Select'
@@ -29,8 +29,47 @@ export default function Live(){
 const fighters=['BONK','PENGU'] as const
 const short=(key:PublicKey)=>key.toBase58().slice(0,4)+'…'+key.toBase58().slice(-4)
 
-function Entry({duel,coin,stake,target,busy,onConfirm,onFind}:{
-  duel:Duel,coin:0|1,stake:bigint,target?:PublicKey,busy:boolean,onConfirm:()=>void,onFind?:()=>void
+function WaitingRoom({createdAt}:{createdAt:number}){
+  const elapsed=()=>Math.max(0,Math.floor(Date.now()/1000)-createdAt)
+  const [seconds,setSeconds]=useState(elapsed)
+  useEffect(()=>{
+    const timer=window.setInterval(()=>setSeconds(elapsed()),1000)
+    return ()=>clearInterval(timer)
+  },[createdAt])
+  return <>
+    <h2>{stages[10]} <span>{Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}</span></h2>
+    {seconds>MAX_AGE_SECONDS
+      ? <p role="alert">Your room is no longer listed. Cancel to get your stake back, then open a new one.</p>
+      : <p>Your room is listed for {MAX_AGE_SECONDS/60} minutes.</p>}
+  </>
+}
+
+const waiting=(count:number)=>count+(count===1?' rival':' rivals')+' waiting'
+
+function useRivalCounts(duel?:Duel){
+  const [counts,setCounts]=useState<number[]>()
+  useEffect(()=>{
+    if(!duel) return
+    let stopped=false, pending=false
+    async function scan(d:Duel){
+      if(pending || d.address || d.playing) return
+      pending=true
+      try{
+        const rooms=await openRooms(d.l1,d.wallet.publicKey)
+        if(!stopped) setCounts(MINTS.map(mint=>rooms.filter(r=>r.guestMint.equals(mint)).length))
+      }catch{
+        if(!stopped) setCounts(undefined)
+      }finally{pending=false}
+    }
+    void scan(duel)
+    const timer=window.setInterval(()=>void scan(duel),10000)
+    return ()=>{stopped=true;clearInterval(timer)}
+  },[duel])
+  return duel?counts:undefined
+}
+
+function Entry({duel,coin,stake,target,busy,onConfirm}:{
+  duel:Duel,coin:0|1,stake:bigint,target?:PublicKey,busy:boolean,onConfirm:()=>void
 }){
   const [ticket,setTicket]=useState<Awaited<ReturnType<Duel['preview']>>|null>()
   const [retry,refresh]=useReducer(x=>x+1,0)
@@ -70,9 +109,9 @@ function Entry({duel,coin,stake,target,busy,onConfirm,onFind}:{
     </section> : ticket===null ? <button className="secondary" onClick={()=>{setTicket(undefined);refresh()}}>Ticket unavailable · Retry</button>
       : <p role="status">Printing your ticket…</p>}
     <div className="entry-actions">
-      <button className="primary" disabled={busy || !ticket} onClick={onConfirm}>{target?'Join':'Create duel'}</button>
-      {onFind && <button className="secondary" disabled={busy} onClick={onFind}>Find rival</button>}
+      <button className="primary" disabled={busy || !ticket} onClick={onConfirm}>{target?'Join':'Quick match'}</button>
     </div>
+    {!target && <small>Joins a waiting rival, or opens your room so the next player finds you.</small>}
   </>
 }
 
@@ -152,13 +191,17 @@ function Match(){
     catch{setNotice('Wallet balances unavailable.')}
   }
 
-  async function search(d:Duel){
+  async function quickMatch(d:Duel,stake:bigint){
     setNotice('')
     try{
       const [best]=await findRivals(d.l1,d.wallet.publicKey,MINTS[picked])
-      setRival(best)
-      if(!best) setNotice('No rival yet. Create a duel so others can find you.')
-    }catch{setNotice('Search unavailable. You can still create a duel.')}
+      if(best){
+        setRival(best)
+        return
+      }
+    }catch{setNotice('Search unavailable. Opening your room so rivals can find you.')}
+    setBusy('Confirm in '+d.wallet.name+'…')
+    await d.enter(MINTS[picked],stake)
   }
 
   function resetSearch(){
@@ -171,7 +214,12 @@ function Match(){
   const coin=room?coinIndex(duel.seat===0?room.mintA:room.mintB):picked
   const target=duel?.address??rival?.address
   const stake=rival?.guestStake??duel?.stakes?.[coin]
-  const labels=coins?.map((amount,i)=>amount?'You hold '+format(amount,i):'No '+(net.mainnet?'':'d')+fighters[i]+' yet')
+  const counts=useRivalCounts(canEnter && !address?duel:undefined)
+  const summary=counts?.map((n,i)=>n?waiting(n)+' for '+fighters[i]:'').filter(Boolean).join(' · ')
+  const labels=coins || counts?fighters.map((fighter,i)=>{
+    const balance=coins?(coins[i]?'You hold '+format(coins[i],i):'No '+(net.mainnet?'':'d')+fighter+' yet'):''
+    return [balance,counts?.[i]?waiting(counts[i]):''].filter(Boolean).join(' · ')
+  }):undefined
   return <>
     <header className="network">{net.header}</header>
     <main className={battle?'duel game playing':'duel game lobby'}>
@@ -186,7 +234,7 @@ function Match(){
         rival={room && (!room.b.equals(PublicKey.default) || duel.seat===undefined) || rival?'found':playing?'searching':'waiting'}>
         <section className="intro">
         {!duel && <>
-          <p>{invite!==null?'Connect to see your invited side.':'Choose a fighter, then find a rival or create a duel.'} Pick a line the live price will touch in 20 seconds. Each line burns after one use.</p>
+          <p>{invite!==null?'Connect to see your invited side.':'Choose a fighter, then use Quick match.'} Pick a line the live price will touch in 20 seconds. Each line burns after one use.</p>
           {net.mainnet && <p>Real tokens. About $1 per side.</p>}
           <WalletButton disabled={!!busy} onPick={name=>run('Connecting…',()=>connect(name),'Check '+name+', the invitation and your '+net.name+' connection. Try again.')}/>
         </>}
@@ -196,19 +244,22 @@ function Match(){
           <button className="primary" disabled={!!busy} onClick={()=>run('Initializing…',async()=>{await duel.setup();setMissing(false)},'Mint setup failed. Check the deployed program.')}>Initialize test mints</button>
           :<p>Test mints are not initialized yet.</p>)}
         {duel && !missing && setup && <a href={net.live}>Mints ready · Open lobby</a>}
+        {notice && (canEnter || (playing && (!room || room.phase===10) && !room?.settled)) && <p role="status">{notice}</p>}
         {canEnter && stake!==undefined && <>
-          {notice && <p role="status">{notice}</p>}
+          {!target && counts && <p>{summary || 'No one is waiting. Quick match opens your room.'}</p>}
           {target && <p>Rival {short(rival?.rival??room!.a)} · {format(rival?.stake??room!.stake[0],1-coin)}</p>}
           {net.mainnet && coins && coins[coin]<stake &&
             <a href={'https://jup.ag/swap/SOL-'+MINTS[coin]} target="_blank" rel="noreferrer">Get {fighters[coin]} on Jupiter ↗</a>}
           <Entry key={[coin,stake,target].join('-')} duel={duel} coin={coin} stake={stake} target={target} busy={!!busy}
-            onFind={target?undefined:()=>run('Searching…',()=>search(duel),'Search unavailable.')}
-            onConfirm={()=>run('Confirm in '+duel.wallet.name+'…',()=>rival
+            onConfirm={()=>!target
+              ? run('Looking for a rival…',()=>quickMatch(duel,stake),'Entry failed.')
+              : run('Confirm in '+duel.wallet.name+'…',()=>rival
               ? duel.joinRival(rival.address,MINTS[coin],stake)
               : duel.enter(MINTS[coin],stake),'Entry failed.')}/>
           {rival && <button className="secondary" disabled={!!busy} onClick={resetSearch}>Back to lobby</button>}
         </>}
-        {room && !canEnter && !room.settled && room.phase>=10 && <h2>{stages[room.phase]}</h2>}
+        {room && !canEnter && !room.settled && room.phase>=10 && (room.phase===10
+          ? <WaitingRoom createdAt={room.createdAt}/> : <h2>{stages[room.phase]}</h2>)}
         {room?.settled && room.phase!==3 && <><h2>Room closed</h2>{duel?.complete && <a href={net.live}>New duel</a>}</>}
         {duel?.seat===0 && room?.phase===10 && !room.settled && <>
           <label>Invite your rival<input readOnly value={link} onFocus={e=>e.target.select()}/></label>
