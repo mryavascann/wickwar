@@ -1,6 +1,6 @@
 import {net,decimals} from './config'
 import { getWallets } from '@wallet-standard/app'
-import { Connection, Keypair, PublicKey, SystemProgram, Transaction, type TransactionInstruction, SYSVAR_CLOCK_PUBKEY } from '@solana/web3.js'
+import { ComputeBudgetProgram, Connection, Keypair, PublicKey, SystemProgram, Transaction, type TransactionInstruction, SYSVAR_CLOCK_PUBKEY } from '@solana/web3.js'
 import bs58 from 'bs58'
 import nacl from 'tweetnacl'
 import { FEEDS, VALIDATOR, TOKEN } from './transactions'
@@ -67,10 +67,33 @@ export async function phantom(wallets=getWallets().get()){
         account,chain:net.chain,transaction:tx.serialize({requireAllSignatures:false})
       })
       const signed=Transaction.from(signedTransaction)
-      if(!original.equals(signed.serializeMessage())) throw Error('Transaction changed')
+      if(!original.equals(signed.serializeMessage())){
+        const change=walletChange(tx,signed)
+        if(change){
+          console.error('Wallet changed the transaction',change)
+          throw Error('Transaction changed: '+change)
+        }
+      }
       return signed
     }
   }
+}
+// Phantom may add a priority fee and Lighthouse guard checks when it signs.
+// Accept only those additions: every one of our instructions must remain, in
+// order and unchanged, with the same fee payer and blockhash.
+const WALLET_ADDITIONS=[ComputeBudgetProgram.programId.toBase58(),'L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95']
+export function walletChange(sent:Transaction,signed:Transaction){
+  if(!signed.feePayer?.equals(sent.feePayer!)) return 'fee payer'
+  if(signed.recentBlockhash!==sent.recentBlockhash) return 'blockhash'
+  const same=(a:TransactionInstruction,b:TransactionInstruction)=>a.programId.equals(b.programId)
+    && a.data.equals(b.data) && a.keys.length===b.keys.length
+    && a.keys.every((k,i)=>k.pubkey.equals(b.keys[i].pubkey) && k.isSigner===b.keys[i].isSigner)
+  let next=0
+  for(const ix of signed.instructions){
+    if(next<sent.instructions.length && same(ix,sent.instructions[next])) next++
+    else if(!WALLET_ADDITIONS.includes(ix.programId.toBase58())) return 'added '+ix.programId.toBase58()
+  }
+  return next===sent.instructions.length?undefined:'removed or edited instruction '+next
 }
 export type Wallet=Awaited<ReturnType<typeof phantom>>
 export const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))

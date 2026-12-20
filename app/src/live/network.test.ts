@@ -1,5 +1,5 @@
 import {describe,expect,it,test,vi} from 'vitest'
-import {Keypair, SystemProgram, Transaction, type Connection} from '@solana/web3.js'
+import {ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction, type Connection} from '@solana/web3.js'
 import nacl from 'tweetnacl'
 import bs58 from 'bs58'
 import {verifiedRpc, login, send, sweep, phantom, reason} from './network'
@@ -63,5 +63,42 @@ describe('failure reason', () => {
     expect(reason(Error('Blockhash not found'))).toBe('Blockhash not found')
     expect(reason('x'.repeat(400)).length).toBeLessThanOrEqual(160)
     expect(reason(undefined)).toBe('unknown error')
+  })
+})
+
+describe('wallet additions', () => {
+  const LIGHTHOUSE = new PublicKey('L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95')
+  async function walletThat(change:(tx:Transaction)=>Transaction){
+    const owner=Keypair.generate(), account={publicKey:owner.publicKey.toBytes()}
+    const signTransaction=vi.fn(async({transaction})=>{
+      const original=Transaction.from(transaction)
+      const tx=change(original)
+      tx.feePayer=original.feePayer
+      tx.recentBlockhash=original.recentBlockhash
+      tx.sign(owner)
+      return [{signedTransaction:tx.serialize()}]
+    })
+    const wallet=await phantom([{name:'Phantom',features:{
+      'standard:connect':{connect:async()=>({accounts:[account]})},
+      'solana:signTransaction':{signTransaction}
+    }}] as never)
+    return {owner,wallet}
+  }
+  it('accepts priority fees and guard checks that Phantom adds around our instructions', async () => {
+    const {owner,wallet}=await walletThat(tx=>new Transaction().add(
+      ComputeBudgetProgram.setComputeUnitLimit({units:300000}),
+      ComputeBudgetProgram.setComputeUnitPrice({microLamports:1000}),
+      ...tx.instructions,
+      new TransactionInstruction({programId:LIGHTHOUSE,keys:[],data:Buffer.from([1,2,3])})))
+    const rpc=mockRpc()
+    await send(rpc,wallet,[transfer(owner,2000)])
+    expect(rpc.sendRawTransaction).toHaveBeenCalledOnce()
+  })
+  it('rejects any other added instruction and names its program', async () => {
+    const {owner,wallet}=await walletThat(tx=>new Transaction().add(...tx.instructions,
+      new TransactionInstruction({programId:SystemProgram.programId,keys:[],data:Buffer.from([9])})))
+    const rpc=mockRpc()
+    await expect(send(rpc,wallet,[transfer(owner,2000)])).rejects.toThrow(/Transaction changed: .*11111111111111111111111111111111/)
+    expect(rpc.sendRawTransaction).not.toHaveBeenCalled()
   })
 })
