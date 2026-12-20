@@ -22,8 +22,7 @@ test('six canonical mints, feeds and fifteen unordered pairs',()=>{
       expect(near).toBeGreaterThan(0)
       expect(mid).toBeGreaterThan(near!)
       expect(far).toBeGreaterThan(mid!)
-      // FARTCOIN moves about twice as far as BONK/PENGU in 20 seconds.
-      if(i===4 || j===4) expect(far).toBeGreaterThan(700)
+      if(i===4 || j===4) expect(far).toBe([653,606,705,721,0,707][i===4?j:i])
     }
     expect(validPair(m,PublicKey.default)).toBe(false)
   }

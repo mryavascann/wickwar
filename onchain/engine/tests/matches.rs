@@ -19,6 +19,9 @@ fn winner(label: &Value) -> u8 {
 fn thresholds_match_spec() {
     let lines: std::collections::BTreeMap<String, [i32; 3]> =
         serde_json::from_str(include_str!("../../../spec/lines.json")).unwrap();
+    let shipped: std::collections::BTreeMap<String, [i32; 3]> =
+        serde_json::from_str(include_str!("../../../app/src/data/lines.json")).unwrap();
+    assert_eq!(shipped, lines);
     assert_eq!(lines.len(), 15);
     for i in 0..6 {
         for j in i + 1..6 {

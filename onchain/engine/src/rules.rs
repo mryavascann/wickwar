@@ -4,23 +4,23 @@ pub const UP: [i32; 3] = [138, 263, 443];
 pub const DOWN: [i32; 3] = UP;
 // Packed upper triangle in coin-index order. Each row supplies both directions.
 // BONK/PENGU keeps its calibrated lines. Every other pair is that row scaled per line by the
-// pair's touch-quantile ratio to BONK/PENGU over the same 90 minutes of TEE prices (20 Dec 2026).
+// pair's touch-quantile ratio to BONK/PENGU over two pooled 90-minute TEE price windows (20 Dec 2026).
 const PAIR_LINES: [[i32; 3]; 15] = [
     [138, 263, 443], // 0-1
-    [122, 267, 538], // 0-2
-    [137, 276, 526], // 0-3
-    [280, 500, 786], // 0-4
-    [139, 276, 476], // 0-5
-    [62, 201, 464], // 1-2
-    [69, 231, 444], // 1-3
-    [238, 451, 725], // 1-4
-    [104, 221, 413], // 1-5
-    [21, 172, 558], // 2-3
-    [257, 504, 849], // 2-4
-    [63, 197, 502], // 2-5
-    [232, 480, 832], // 3-4
-    [82, 211, 460], // 3-5
-    [259, 486, 804], // 4-5
+    [135, 320, 573], // 0-2
+    [137, 291, 547], // 0-3
+    [228, 393, 653], // 0-4
+    [143, 286, 523], // 0-5
+    [114, 290, 523], // 1-2
+    [115, 279, 535], // 1-3
+    [197, 352, 606], // 1-4
+    [122, 273, 506], // 1-5
+    [49, 299, 669], // 2-3
+    [235, 424, 705], // 2-4
+    [98, 295, 639], // 2-5
+    [215, 408, 721], // 3-4
+    [99, 233, 502], // 3-5
+    [225, 412, 707], // 4-5
 ];
 
 pub fn pair_lines(i: usize, j: usize) -> [i32; 3] {
