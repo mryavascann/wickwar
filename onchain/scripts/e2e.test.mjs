@@ -258,3 +258,97 @@ test("TEE feed layout, signed precision and freshness match the oracle", () => {
   assert.equal(freshPair(100n, 101n, 101n), false);
   assert.equal(summarize([false, null, false, false].map(fresh => ({ fresh }))).longestStale, 0.5);
 });
+
+test("pair plans match all Rust test mints, decimals and ordered feeds", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const rust = await readFile(new URL("../programs/wickwar/src/coins.rs", import.meta.url), "utf8");
+  const coins = [...rust.matchAll(/test_mint: pubkey!\("([^"]+)"\)[\s\S]*?decimals: (\d+),\s+feed: pubkey!\("([^"]+)"\)/g)];
+  assert.equal(coins.length, 6);
+  for (const pair of [[2,3], [3,2], [1,0], [4,5]]) {
+    const plan = await main(["--kuru", "--pair", pair.join(",")]);
+    assert.deepEqual(plan.pair, pair);
+    assert.equal(plan.idlChecked, true);
+    const { mintA, mintB, feedA, feedB, mintLo, mintHi, poolA, poolLo, poolHi } = plan.accounts;
+    assert.deepEqual([mintA, mintB].map(String), pair.map(i => coins[i][1]));
+    assert.deepEqual(plan.stake, pair.map(i => 10 ** Number(coins[i][2])));
+    assert.deepEqual([feedA, feedB].map(String), [...pair].sort().map(i => coins[i][3]));
+    assert.ok(poolA.equals(mintA.equals(mintLo) ? poolLo : poolHi));
+    if (pair[0] === 2) {
+      assert.deepEqual(plan.flow.slice(1, 3), ["faucet dWIF (6)", "faucet dPOPCAT (9)"]);
+      assert.deepEqual(plan.stake, [1_000_000, 1_000_000_000]);
+      const fixed = periodAccounts(plan.accounts, 0);
+      assert.ok(fixed.poolA.equals(PublicKey.findProgramAddressSync([
+        Buffer.from("pool"), Buffer.alloc(8), mintLo.toBuffer(), mintHi.toBuffer(), mintA.toBuffer(),
+      ], new PublicKey(PROGRAM))[0]));
+    }
+  }
+});
+
+test("pair input rejects invalid indices and leaves the disposable plan unchanged", async () => {
+  for (const value of ["2,2", "0,6", "x,1", "-1,2", "2,", "1,2,3"])
+    await assert.rejects(main(["--kuru", "--pair=" + value]), e => e.constructor.name === "RunError" && /pair/.test(e.message));
+  const plan = await main(["--kuru"]);
+  assert.ok(!("pair" in plan));
+  assert.deepEqual(plan.stake, [100_000, 1_000_000]);
+  assert.deepEqual(plan.flow.slice(0, 3), ["fund", "dBONK (5)", "dPENGU (6)"]);
+});
+
+test("pair funding creates four idempotent ATAs and requests each caller's own mint", async () => {
+  const { pairFunding } = await import("./e2e.mjs");
+  const { accounts: c, pair } = await main(["--kuru", "--pair", "3,2"]);
+  const ixs = pairFunding(c, pair);
+  assert.equal(ixs.length, 6);
+  for (const [i, [owner, mint]] of [[c.a,c.mintA], [c.a,c.mintB], [c.b,c.mintA], [c.b,c.mintB]].entries()) {
+    const ix = ixs[i];
+    assert.ok(ix.programId.equals(c.associatedTokenProgram));
+    assert.deepEqual([...ix.data], [1]);
+    assert.deepEqual(ix.keys.map(k => String(k.pubkey)), [c.payer, getAssociatedTokenAddressSync(mint, owner),
+      owner, mint, c.systemProgram, c.tokenProgram].map(String));
+  }
+  for (const [i, [caller, mint, ata]] of [[c.a,c.mintA,c.aa], [c.b,c.mintB,c.bb]].entries()) {
+    const ix = ixs[4+i];
+    assert.equal(String(ix.programId), PROGRAM);
+    assert.deepEqual([...ix.data], [0,98,59,30,144,142,113,12,pair[i]]);
+    assert.deepEqual(ix.keys.map(k => String(k.pubkey)), [caller, mint, ata, c.tokenProgram].map(String));
+    assert.deepEqual(ix.keys.map(k => [k.isSigner,k.isWritable]), [[true,false],[false,true],[false,true],[false,false]]);
+  }
+});
+
+test("settlement charges only the stake and claims respect shared pools", async () => {
+  const before = { a: ["173000000","0"], b: ["0","818000000000"], pools: ["1","7"] };
+  const after = { a: ["173000000","970000000"], b: ["0","817000000000"], pools: ["1","30000007"], vaults: ["0","0"] };
+  checkPayout(before, after, "A", [1_000_000, 1_000_000_000]);
+  const { claimShare } = await import("./e2e.mjs");
+  const share = claimShare({ wins: [2,2], snapshot: true, pot: [400,8] }, { wins: [0,1] }, after.pools, true);
+  assert.deepEqual(share, [2n,100n]);
+  assert.deepEqual(claimShare({ wins: [2,3], snapshot: false }, { wins: [1,0] }, after.pools, false), [0n,0n]);
+  checkClaim(after, { ...after, a: ["173000000","980000002"], pools: ["1","20000005"] }, "A", [0n,10000002n]);
+});
+
+test("pair funding signs with both players and the payer without creating mints", async () => {
+  const plan = await main(["--kuru", "--pair", "2,3"]);
+  const keys = Array.from({ length: 7 }, () => Keypair.generate());
+  keys.splice(2, 2, plan.accounts.mintA, plan.accounts.mintB);
+  const accounts = addresses(keys, plan.pair);
+  const transactions = [];
+  const rpc = {
+    getLatestBlockhash: async () => ({ blockhash: PROGRAM, lastValidBlockHeight: 1 }),
+    sendRawTransaction: async bytes => {
+      const tx = Transaction.from(bytes);
+      assert.ok(tx.verifySignatures());
+      transactions.push(tx);
+      return bs58.encode(tx.signature);
+    },
+    getSignatureStatuses: async () => ({ value: [{ confirmationStatus: "confirmed" }] }),
+  };
+  await fund(rpc, { accounts, signatures: [], pair: plan.pair }, keys[6], keys.slice(2,4), keys.slice(0,2));
+  assert.deepEqual(transactions.map(tx => tx.instructions.length), [2,6]);
+  assert.deepEqual(transactions[1].signatures.map(s => String(s.publicKey)).sort(),
+    [accounts.a, accounts.b, accounts.payer].map(String).sort());
+  assert.equal(transactions[1].serialize().length, plan.transactionBytes.pairFunding);
+});
+
+test("missing and negative pair arguments raise run errors", async () => {
+  for (const args of [["--pair"], ["--pair", "-1,2"]])
+    await assert.rejects(main(["--kuru", ...args]), e => e.constructor.name === "RunError");
+});

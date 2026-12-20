@@ -4,12 +4,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 import anchor from "@anchor-lang/core";
 import sdk from "@magicblock-labs/ephemeral-rollups-sdk";
 import {
-  Connection, ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction,
+  Connection, ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction,
   SYSVAR_INSTRUCTIONS_PUBKEY, SYSVAR_CLOCK_PUBKEY,
 } from "@solana/web3.js";
 import {
   TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID, MINT_SIZE, getAssociatedTokenAddressSync, createInitializeMint2Instruction,
-  createAssociatedTokenAccountInstruction, createMintToInstruction, unpackAccount,
+  createAssociatedTokenAccountInstruction, createAssociatedTokenAccountIdempotentInstruction, createMintToInstruction, unpackAccount,
 } from "@solana/spl-token";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
@@ -25,7 +25,7 @@ const FUND = 25_000_000; // Per player, in lamports.
 const HOST_SHARE = 4_500_000;
 const RESULTS = new URL("../results/", import.meta.url);
 const IDL = new URL("../target-out/wickwar.json", import.meta.url);
-const key = kp => kp.publicKey;
+const key = kp => kp instanceof PublicKey ? kp : kp.publicKey;
 const camel = name => name.replace(/_(.)/g, (_, c) => c.toUpperCase());
 
 class RunError extends Error {}
@@ -125,6 +125,17 @@ export async function send(report, chain, rpc, label, payer, instructions, ...si
 function pda(owner, ...seeds) {
   return PublicKey.findProgramAddressSync(seeds.map(s => s instanceof PublicKey ? s.toBuffer() : Buffer.from(s)), owner)[0];
 }
+// Keep the index order in programs/wickwar/src/coins.rs.
+const COINS = [
+  ["BONK", 5, "4WWpu2fva3uZjmZS95fezYFfoydmYi3PU7ApnqG9cYss"],
+  ["PENGU", 6, "4guYu7di8tSfFgt7hWntxr2v4ZJLf6yp4X8Dq7ECEbqW"],
+  ["WIF", 6, "Cy6KSY9DCcJ5HiKL3H4ir6XiSC1PczCCJj7LEe9Y8A7x"],
+  ["POPCAT", 9, "AuiyyRtjbTfrnoALr48n8yzXTNYN96Q2Rrh9bBirLHdc"],
+  ["FARTCOIN", 6, "CVFcoSKcJZGMDv9xJWNERXxHjs7KcT3RYBPLCHdG2Jok"],
+  ["MEW", 5, "2rJdmzvSY6AAH5DvE2rXsMtg8nfLkuwTmGz9eMTGu6BM"],
+].map(([name, decimals, feed], i) => ({
+  name: "d" + name, decimals, feed: new PublicKey(feed), mint: pda(new PublicKey(PROGRAM), "test_mint", [i]),
+}));
 const PERIOD = 900;
 export const claimTime = week => (week + 1) * PERIOD + 60;
 
@@ -141,7 +152,10 @@ export function periodAccounts({ a, b, mintA, mintB }, createdAt, result) {
     return bytes;
   };
   const week = le(Math.floor(Number(createdAt) / PERIOD));
-  const pool = mint => pda(program, "pool", week, mint);
+  // funds::pool_pair_seed retains the legacy seeds for disposable and BONK/PENGU markets.
+  const scoped = COINS.slice(2).some(c => c.mint.equals(mintA) || c.mint.equals(mintB));
+  const seeds = scoped ? [mintLo, mintHi] : [];
+  const pool = mint => pda(program, "pool", week, ...seeds, mint);
   const player = pda(program, "player", week, mintLo, mintHi, winner);
   return {
     mintLo, mintHi, player, record: player,
@@ -151,7 +165,7 @@ export function periodAccounts({ a, b, mintA, mintB }, createdAt, result) {
     pair: pda(program, "pair", ...wallets, le(day)),
   };
 }
-export function addresses(keys) {
+export function addresses(keys, pair = [0, 1]) {
   const ownerProgram = new PublicKey(PROGRAM);
   const [a, b, mintA, mintB, sessionA, sessionB, payer] = keys.map(key);
   const room = pda(ownerProgram, "room", a, sessionA);
@@ -174,8 +188,8 @@ export function addresses(keys) {
     magicFeeVault: sdk.magicFeeVaultPdaFromValidator(new PublicKey(VALIDATOR)),
     permissionProgram: sdk.PERMISSION_PROGRAM_ID,
     permissionA: sdk.permissionPdaFromAccount(choiceA), permissionB: sdk.permissionPdaFromAccount(choiceB),
-    feedA: new PublicKey("4WWpu2fva3uZjmZS95fezYFfoydmYi3PU7ApnqG9cYss"),
-    feedB: new PublicKey("4guYu7di8tSfFgt7hWntxr2v4ZJLf6yp4X8Dq7ECEbqW"),
+    feedA: COINS[Math.min(...pair)].feed,
+    feedB: COINS[Math.max(...pair)].feed,
   };
   for (const suffix of ["Room", "ChoiceA", "ChoiceB"]) {
     const account = accounts[suffix[0].toLowerCase() + suffix.slice(1)];
@@ -219,7 +233,7 @@ export async function validatePlan(plan, idl) {
   const acc = plan.accounts;
   const ix = builder(program, acc);
   const args = {
-    create_room: [STAKE.map(n => new anchor.BN(n)), acc.sessionA],
+    create_room: [plan.stake.map(n => new anchor.BN(n)), acc.sessionA],
     join_room: [acc.sessionB], choose: [-1], claim: [new anchor.BN(0)],
   };
   plan.transactionBytes = {};
@@ -238,13 +252,44 @@ export async function validatePlan(plan, idl) {
       requireAllSignatures: false, verifySignatures: false,
     }).length;
   }
+  if (plan.pair) {
+    const tx = new Transaction({ feePayer: acc.payer, recentBlockhash: PROGRAM });
+    tx.add(...pairFunding(acc, plan.pair));
+    plan.transactionBytes.pairFunding = tx.serialize({ requireAllSignatures: false, verifySignatures: false }).length;
+  }
   return program;
 }
 
-export async function fund(rpc, report, payer, mints) {
+// The local IDL omits the devnet-only faucet. Encode global:faucet + index (u8)
+// with the account order and privileges in drip::Faucet.
+export function pairFunding(c, pair) {
+  const ata = (address, owner, mint) =>
+    createAssociatedTokenAccountIdempotentInstruction(c.payer, address, owner, mint);
+  const faucet = (caller, mint, destination, index) => new TransactionInstruction({
+    programId: c.ownerProgram,
+    keys: [
+      { pubkey: caller, isSigner: true, isWritable: false },
+      { pubkey: mint, isSigner: false, isWritable: true },
+      { pubkey: destination, isSigner: false, isWritable: true },
+      { pubkey: c.tokenProgram, isSigner: false, isWritable: false },
+    ],
+    data: Buffer.from([0, 98, 59, 30, 144, 142, 113, 12, index]),
+  });
+  return [
+    ata(c.aa, c.a, c.mintA), ata(c.ab, c.a, c.mintB),
+    ata(c.ba, c.b, c.mintA), ata(c.bb, c.b, c.mintB),
+    faucet(c.a, c.mintA, c.aa, pair[0]), faucet(c.b, c.mintB, c.bb, pair[1]),
+  ];
+}
+
+export async function fund(rpc, report, payer, mints, players = []) {
   const { a, b, aa, ab, ba, bb } = report.accounts;
   const ix = [a, b].map(toPubkey => SystemProgram.transfer({ fromPubkey: key(payer), toPubkey, lamports: FUND }));
   await send(report, "L1", rpc, "fund players", payer, ix);
+  if (report.pair) {
+    await send(report, "L1", rpc, "pair faucets", payer, pairFunding(report.accounts, report.pair), ...players);
+    return;
+  }
   const lamports = await rpc.getMinimumBalanceForRentExemption(MINT_SIZE);
   for (const [i, mint] of mints.entries()) {
     const token = key(mint);
@@ -290,16 +335,18 @@ export function delegationBalances({ transaction, meta }, { payer, room }) {
   return { payerDeltaLamports, hostShareLamports, payerDeltaWithoutShareLamports: payerDeltaLamports - hostShareLamports };
 }
 
-export function checkPayout(before, after, winner) {
-  const [a, b] = [BigInt(before.a[0]), BigInt(before.b[1])];
+export function checkPayout(before, after, winner, stake = [before.a[0], before.b[1]]) {
+  const [a, b] = stake.map(BigInt);
   const fee = n => n * 3n / 100n;
-  const expected = {
-    A: [a, b - fee(b), 0n, 0n, 0n, fee(b)],
-    B: [0n, 0n, a - fee(a), b, fee(a), 0n],
-    refund: [a, 0n, 0n, b, 0n, 0n],
+  const delta = {
+    A: [0n, b - fee(b), 0n, -b, 0n, fee(b)],
+    B: [-a, 0n, a - fee(a), 0n, fee(a), 0n],
+    refund: [0n, 0n, 0n, 0n, 0n, 0n],
   }[winner];
+  const prior = [...before.a, ...before.b, ...(before.pools ?? [0, 0])];
+  const expected = delta && prior.map((n, i) => String(BigInt(n) + delta[i]));
   const actual = [...after.a, ...after.b, ...after.pools, ...after.vaults];
-  requireOk(expected && isDeepStrictEqual(actual, [...expected, 0n, 0n].map(String)), "Unexpected payout");
+  requireOk(expected && isDeepStrictEqual(actual, [...expected, "0", "0"]), "Unexpected payout");
 }
 
 export function checkClosed(accounts) {
@@ -312,15 +359,27 @@ export function checkReplay({ err, logs }) {
   "Replay did not fail on the closed record");
 }
 
-// This run uses new mints and wallets, so one decisive win owns the entire pot.
-export function checkClaim(before, after, winner) {
+// League::share weights only the leading mint(s). Frozen pots are in mint byte order.
+export function claimShare(league, record, pools, reversed) {
+  const wins = league.wins.map(BigInt);
+  const leaders = [0, 1].filter(i => wins[i] >= wins[1 - i]);
+  const sum = counts => leaders.reduce((total, i) => total + BigInt(counts[i]), 0n);
+  const total = sum(wins);
+  requireOk(total > 0n, "No league wins");
+  const pot = league.snapshot ? [...league.pot] : pools;
+  if (league.snapshot && reversed) pot.reverse();
+  return pot.map(n => BigInt(n) * sum(record.wins) / total);
+}
+
+export function checkClaim(before, after, winner, share = before.pools.map(BigInt)) {
   requireOk(["A", "B"].includes(winner), "Claim requires a decisive match");
   for (const side of ["a", "b"]) {
     const expected = before[side].map((amount, i) =>
-      String(BigInt(amount) + (side === winner.toLowerCase() ? BigInt(before.pools[i]) : 0n)));
+      String(BigInt(amount) + (side === winner.toLowerCase() ? share[i] : 0n)));
     requireOk(isDeepStrictEqual(after[side], expected), "Unexpected claim payout");
   }
-  requireOk(isDeepStrictEqual(after.pools, ["0", "0"]), "Pool was not drained");
+  const remaining = before.pools.map((n, i) => String(BigInt(n) - share[i]));
+  requireOk(isDeepStrictEqual(after.pools, remaining), "Unexpected remaining pool");
 }
 
 function decode(program, type, account) {
@@ -418,6 +477,8 @@ async function writeReport(report) {
   const base = "e2e-" + report.startedAt.replaceAll(":", "-");
   const lines = [
     "# WickWar devnet", "",
+    report.pair ? "Token arrays use raw units in " + report.pair.map(i => COINS[i].name).join(", ") +
+      " order. Lamports use A, B, payer order." :
     "Token arrays use raw units in dBONK, dPENGU order. Lamports use A, B, payer order.",
     "TEE links use the public RPC address without a token. Private transactions may require login.", "",
     "| Network | Step | Status | Signature |", "|---|---|---|---|",
@@ -435,7 +496,8 @@ async function run(keys, plan, program, l1) {
   const acc = plan.accounts;
   const ix = builder(program, acc);
   const report = {
-    startedAt: new Date().toISOString(), accounts: acc, stake: STAKE,
+    startedAt: new Date().toISOString(), accounts: acc, stake: plan.stake,
+    ...(plan.pair && { pair: plan.pair }),
     signatures: [], stage: "preflight", roundsSubmitted: 0, passed: false,
   };
   const budget = ComputeBudgetProgram.setComputeUnitLimit({ units: 800_000 });
@@ -453,11 +515,13 @@ async function run(keys, plan, program, l1) {
     report.tickFreshness = tickFreshness(result.game);
     report.room = { phase: result.phase, game: result.game };
     report.outcome = [null, "A", "B", "refund", "refund"][result.game.result];
+    if (plan.pair) report.poolsBeforeSettle = (await balances(l1, acc)).pools;
     await send(report, "L1", l1, "settle", payer, [budget, await ix("settle")]);
     checkClosed(await l1.getMultipleAccountsInfo([acc.room, acc.choiceA, acc.choiceB, acc.vaultA, acc.vaultB]));
     report.room.settled = true;
     report.after = await balances(l1, acc);
-    checkPayout(report.before, report.after, report.outcome);
+    const prior = plan.pair ? { ...report.before, pools: report.poolsBeforeSettle } : report.before;
+    checkPayout(prior, report.after, report.outcome, plan.stake);
   };
 
   const claim = async () => {
@@ -473,11 +537,19 @@ async function run(keys, plan, program, l1) {
       return false;
     }, (PERIOD + 120) * 1000, "claim eligibility");
     report.stage = "claim";
+    let beforeClaim = report.after;
+    let share;
+    if (plan.pair) {
+      beforeClaim = report.beforeClaim = await balances(l1, acc);
+      const [league, record] = await l1.getMultipleAccountsInfo([acc.league, acc.record]);
+      share = claimShare(decode(program, "league", league), decode(program, "player", record),
+        beforeClaim.pools, acc.mintA.equals(acc.mintHi));
+    }
     const instruction = await ix("claim", [new anchor.BN(report.week)], { player: key(winner) });
     await send(report, "L1", l1, "claim", winner, [budget, instruction]);
     checkClosed([await l1.getAccountInfo(acc.record)]);
     report.afterClaim = await balances(l1, acc);
-    checkClaim(report.after, report.afterClaim, report.outcome);
+    checkClaim(beforeClaim, report.afterClaim, report.outcome, share);
     // Different budget avoids duplicate-signature rejection. Never broadcast a second claim.
     report.stage = "simulate claim replay";
     const replay = new Transaction({ feePayer: key(winner) }).add(
@@ -516,7 +588,9 @@ async function run(keys, plan, program, l1) {
       await send(report, "L1", l1, "cancel_room", a, [await ix("cancel_room")]);
       checkClosed(await l1.getMultipleAccountsInfo([acc.room, acc.choiceA, acc.vaultA]));
       report.after = await balances(l1, acc);
-      checkPayout(report.before, report.after, "refund");
+      // A cancelled room never touches the shared pools.
+      const prior = plan.pair ? { ...report.before, pools: report.after.pools } : report.before;
+      checkPayout(prior, report.after, "refund", plan.stake);
       return "Cancelled and refunded";
     }
     if (state.phase === 11) {
@@ -538,11 +612,11 @@ async function run(keys, plan, program, l1) {
     report.stage = "login";
     tee = await Promise.all([a, b].map(teeLogin));
     report.stage = "fund";
-    await fund(l1, report, payer, [mintA, mintB]);
+    await fund(l1, report, payer, [mintA, mintB], [a, b]);
     report.before = await balances(l1, acc);
     report.stage = "create_room";
     opened = true;
-    const create = await ix("create_room", [STAKE.map(x => new anchor.BN(x)), acc.sessionA]);
+    const create = await ix("create_room", [plan.stake.map(x => new anchor.BN(x)), acc.sessionA]);
     await send(report, "L1", l1, "create_room", payer, [budget, create], a);
     report.stage = "join_room";
     await send(report, "L1", l1, "join_room", payer, [budget, await ix("join_room", [acc.sessionB])], b);
@@ -585,12 +659,22 @@ async function run(keys, plan, program, l1) {
 }
 
 export async function main(args) {
+  const pairFlag = args.indexOf("--pair");
+  if (pairFlag !== -1) requireOk(args[pairFlag + 1] && !args[pairFlag + 1].startsWith("-"),
+    "Expected --pair i,j with distinct indices from 0 to 5");
   const { values } = parseArgs({ args, options: {
     payer: { type: "string" }, program: { type: "string" }, kuru: { type: "boolean" },
-    claim: { type: "boolean" },
+    claim: { type: "boolean" }, pair: { type: "string" },
   } });
   requireOk((values.program ?? (values.kuru && PROGRAM)) === PROGRAM, "Expected WickWar devnet --program");
-  const keys = Array.from({ length: 7 }, () => Keypair.generate());
+  let pair;
+  if (values.pair !== undefined) {
+    requireOk(/^[0-5],[0-5]$/.test(values.pair) && values.pair[0] !== values.pair[2],
+      "Expected --pair i,j with distinct indices from 0 to 5");
+    pair = values.pair.split(",").map(Number);
+  }
+  const keys = Array.from({ length: 7 }, (_, i) =>
+    pair && (i === 2 || i === 3) ? COINS[pair[i - 2]].mint : Keypair.generate());
   if (!values.kuru) {
     requireOk(values.payer, "--payer <path-to-keypair.json> is required");
     try {
@@ -601,11 +685,14 @@ export async function main(args) {
     } catch { throw new RunError("Cannot load --payer"); }
   }
   const plan = {
-    instructions, accounts: addresses(keys), stake: STAKE, lamportsPerPlayer: FUND, claim: Boolean(values.claim),
+    ...(pair && { pair }),
+    instructions, accounts: addresses(keys, pair), stake: pair ? pair.map(i => 10 ** COINS[i].decimals) : STAKE,
+    lamportsPerPlayer: FUND, claim: Boolean(values.claim),
     flow: ["fund", "dBONK (5)", "dPENGU (6)", "create_room", "join_room", "delegate_match",
       "TEE get_ready B", "TEE start_match", "TEE privacy probe", "TEE choose x2 per round", "Hydra tick", "undelegate", "settle"],
     recovery: ["cancel_room", "expire or TEE finish", "settle"],
   };
+  if (pair) plan.flow.splice(1, 2, ...pair.map(i => "faucet " + COINS[i].name + " (" + COINS[i].decimals + ")"));
   if (plan.claim) plan.flow.push("wait for period end + 60 seconds", "claim");
   const raw = await readFile(IDL, "utf8").catch(error => {
     if (values.kuru && error.code === "ENOENT") return null;
