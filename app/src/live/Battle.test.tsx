@@ -258,3 +258,14 @@ test('POPCAT sees both final lines from its own side',()=>{
   act(()=>root.render(<Battle hostCoin={0} guestCoin={3} room={room} seat={1}/>))
   expect([...document.querySelectorAll('td')].map(el=>el.textContent)).toEqual(['1','+2 Hit','-1 Hit','You win'])
 })
+
+test('an authenticated pick restores the selection without sending a move',()=>{
+  const room=fixture()
+  const onChoose=vi.fn()
+  const render=(privatePick?:number)=>act(()=>root.render(
+    <Battle hostCoin={0} guestCoin={1} room={room} seat={0} privatePick={privatePick} onChoose={onChoose}/>))
+  render()
+  render(0)
+  expect(buttons()[3].getAttribute('aria-pressed')).toBe('true')
+  expect(onChoose).not.toHaveBeenCalled()
+})

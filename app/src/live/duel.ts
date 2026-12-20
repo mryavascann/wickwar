@@ -3,7 +3,7 @@ import {guestAmount} from './matchmaking'
 import {net,explorer} from './config'
 import {sendSwap} from './swapBatch'
 import {checkEntry,estimateEntry,EntryError,type Ticket} from './entry'
-import {Keypair,PublicKey,SYSVAR_CLOCK_PUBKEY,type Connection,type TransactionInstruction} from '@solana/web3.js'
+import {Keypair,PublicKey,SYSVAR_CLOCK_PUBKEY,type AccountInfo,type Connection,type TransactionInstruction} from '@solana/web3.js'
 import {decodeRoom,type Room} from './room'
 import * as ix from './transactions'
 import {login,quote,send,sweep,wait,type Wallet} from './network'
@@ -40,6 +40,7 @@ export class Duel {
   private fallbackStep?:Step
   private nextBaseRead=0
   private delegated=false
+  privatePick?:number
   private pending?:Step
   private submitted=false
   private sendingReady=false
@@ -200,37 +201,65 @@ export class Duel {
   }
 
   async choose(line:number,round:number){
-    if(!this.active || this.room?.settled || this.room?.phase!==1 || this.room.game.round!==round || !canSendPick(this.room.game))
+    if(!this.delegated || !this.active || this.room?.settled || this.room?.phase!==1 || this.room.game.round!==round || !canSendPick(this.room.game))
       throw Error('Selection closed')
-    await this.submit('Round '+(round+1),ix.choose(this.session.publicKey,this.address!,this.seat!,line),true)
+    const key=this.address!, seat=this.seat!
+    const items=ix.choose(this.session.publicKey,key,seat,line)
+    try{
+      await this.submit('Round '+(round+1),items,true)
+    }catch(error){
+      // A dropped confirmation can leave a valid pick. Check the room and
+      // our private Choice in the same authenticated TEE snapshot.
+      const accepted=await this.hasPick(key,seat,round,line).catch(()=>false)
+      if(!accepted) throw error
+    }
+  }
+
+  private async hasPick(key:PublicKey,seat:0|1,round:number,line:number){
+    const [room,choice]=await this.tee.getMultipleAccountsInfo([key,ix.choiceAddress(key,seat)])
+    if(!room?.owner.equals(ix.PROGRAM)) return false
+    const r=decodeRoom(room.data)
+    return r.phase===1 && r.game.round===round && !r.settled && this.pendingLine(choice,seat)===line
+  }
+
+  private pendingLine(choice:AccountInfo<Buffer>|null|undefined,seat:0|1){
+    if(!choice?.owner.equals(ix.PROGRAM)) return
+    const {data}=choice
+    if(data.length!==44 || [220,136,1,221,134,178,41,92].some((byte,i)=>data[i]!==byte) ||
+      !this.wallet.publicKey.equals(new PublicKey(data.subarray(8,40))) || data[40]!==seat) return
+    const line=data.readInt8(41)
+    if(Math.abs(line)<=3) return line
   }
 
   private async read(join?:{base:readonly bigint[],picked?:PublicKey,expectedStake?:bigint}){
     const key=this.address!
     const clock=SYSVAR_CLOCK_PUBKEY
-    let ready=false
     let accounts
     if(!this.delegated || Date.now()>=this.nextBaseRead){
-      const base=await this.l1.getMultipleAccountsInfo([key,clock,ix.choiceAddress(key,0),ix.choiceAddress(key,1)])
+      const base=await this.l1.getMultipleAccountsInfo([key,clock])
       if(!base[0] || ix.emptyPda(base[0])){
         // Only a previously observed participant can finish from a closed PDA.
-        if(!this.room || this.seat===undefined || !base.slice(2).every(ix.emptyPda)) throw Error('Missing room')
+        if(!this.room || this.seat===undefined) throw Error('Missing room')
         this.room.settled=true
         this.pending='sweep'
         return
       }
       this.delegated=base[0].owner.equals(ix.DELEGATION)
-      if(!this.delegated){
-        accounts=base
-        ready=base.slice(2).every(info=>info?.owner.equals(ix.PROGRAM))
-      }
+      if(!this.delegated) accounts=base
       this.nextBaseRead=Date.now()+3000
     }
     if(!accounts && Date.now()-this.lastLogin>300000){
       this.tee=await login(this.session)
       this.lastLogin=Date.now()
     }
-    const [account,time]=accounts??await this.tee.getMultipleAccountsInfo([key,clock])
+    // Only request our own PDA after observing an open round. A closing
+    // permission must never block the room clock or manual recovery.
+    const keys=[key,clock]
+    if(!accounts && this.active && this.room?.phase===1) keys.push(ix.choiceAddress(key,this.seat!))
+    const [account,time,choice]=accounts??await this.tee.getMultipleAccountsInfo(keys).catch(error=>{
+      if(keys.length===2) throw error
+      return this.tee.getMultipleAccountsInfo([key,clock])
+    })
     if(!time || !account?.owner.equals(ix.PROGRAM)) throw Error('Waiting for room')
     const r=decodeRoom(account.data)
     if(!ix.roomAddress(r.a,r.sessionA).equals(key) || !ix.validPair(r.mintA,r.mintB))
@@ -252,6 +281,7 @@ export class Duel {
     offer[ix.coinIndex(r.mintA)]=r.stake[0]
     offer[ix.coinIndex(r.mintB)]=r.stake[1]
     this.seat=seat
+    this.privatePick=r.phase===1 && this.active && seat!==undefined?this.pendingLine(choice,seat):undefined
     if(this.seat===0 && r.phase===10 && r.b.equals(PublicKey.default)){
       for(const {index} of playable){
         const amount=guestAmount(r,ix.MINTS[index])
@@ -265,7 +295,7 @@ export class Duel {
     }
     const now=Number(time.data.readBigInt64LE(32))
     this.clockOffset=now*1000-Date.now()
-    this.pending=action(r,now,this.delegated,ready,Date.now()-this.doneAt)??undefined
+    this.pending=action(r,now,this.delegated,Date.now()-this.doneAt)??undefined
   }
 
   async tick(){

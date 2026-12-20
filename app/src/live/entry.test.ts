@@ -45,28 +45,32 @@ test('the PENGU host receipt uses the transaction stake, session transfer and ac
   const {rpc,mocks}=mockRpc([null,null])
   const plan=await estimateEntry(rpc,wallet,0,stake,Number(transfer.lamports),items,pengu)
   expect(mocks.getMinimumBalanceForRentExemption).toHaveBeenCalledWith(ROOM_SIZE)
+  expect(mocks.getMinimumBalanceForRentExemption.mock.calls).toEqual([[165],[ROOM_SIZE]])
   expect(receiptLines(plan.receipt)).toEqual([
     'Stake 500 dPENGU (about $1)',
     'Receive 10000 dPENGU in test tokens. Your wallet may show +9500 dPENGU as unknown.',
-    'Lock 0.009157308 SOL for session funds and rent. Unused SOL returns after settlement.',
+    'Lock 0.00917198 SOL for session funds and rent. Unused SOL returns after settlement.',
     'Lock 0.000033 SOL in your wallet token accounts',
-    'Spend 0.0045 SOL on MagicBlock + about 0.000005 SOL in network fees',
+    'Spend 0.0015 SOL on MagicBlock + about 0.000005 SOL in network fees',
   ])
-  expect(plan.requiredLamports).toBe(13_695_308)
+  expect(plan.requiredLamports).toBe(10_709_980)
   await expect(checkEntry(rpc,wallet,0,stake,reserve,items,pengu)).resolves.toEqual(block)
 })
 
 test('a BONK guest without a faucet must cover the stake from the BONK ATA',async()=>{
   const room=roomAddress(session,wallet)
   const items=join(wallet,session,room,reserve,bonk,pengu).filter((_,i)=>i!==3)
-  const {rpc}=mockRpc([token(bonk,stakes[1]),null])
+  const {rpc,mocks}=mockRpc([token(bonk,stakes[1]),null])
   const plan=await estimateEntry(rpc,wallet,1,stakes[1],reserve,items,bonk)
+  expect(mocks.getMinimumBalanceForRentExemption.mock.calls).toEqual([[165]])
   expect(receiptLines(plan.receipt)).toEqual([
     'Stake 5000000 dBONK (about $1)',
-    'Lock 0.008096216 SOL for session funds and rent. Unused SOL returns after settlement.',
+    'Lock 0.0080165 SOL for session funds and rent. Unused SOL returns after settlement.',
+    'Lock about 0.0003756 SOL in delegation rent until the room returns.',
     'Lock 0.0000165 SOL in your wallet token accounts',
-    'Spend 0.0045 SOL on MagicBlock + about 0.000005 SOL in network fees',
+    'Spend 0.0015 SOL on MagicBlock + about 0.000005 SOL in network fees',
   ])
+  expect(plan.requiredLamports).toBe(9_913_600)
   await expect(checkEntry(rpc,wallet,1,stakes[1],reserve,items,bonk)).resolves.toEqual(block)
   const insufficient=mockRpc([token(bonk,stakes[1]-1n),token(pengu,stakes[1])])
   await expect(checkEntry(insufficient.rpc,wallet,1,stakes[1],reserve,items,bonk)).rejects.toThrow('You need 5000000 dBONK')

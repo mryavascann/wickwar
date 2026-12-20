@@ -130,9 +130,11 @@ function Entry({duel,coin,stake,target,host,busy,onConfirm}:{
           <dt>{i?'Limit':'Swap'}</dt><dd>{line}</dd>
         </div>)}
         <div>
-          <dt>SOL</dt>
+          <dt>SOL needed</dt>
           <dd><strong className="entry-ticket-total">{formatSol(ticket.requiredLamports)} SOL</strong>
-            <small className="entry-ticket-return">Up to {formatSol(ticket.receipt.matchLock)} back after the fight</small>
+            <small className="entry-ticket-return">
+              Up to {formatSol(ticket.receipt.matchLock+ticket.receipt.delegationRent)} SOL back after the fight
+            </small>
           </dd>
         </div>
       </dl>
@@ -364,7 +366,7 @@ function Match(){
       </Select>}
       <Music track={!battle?'menu':room.phase!==3?'battle':room.game.result===duel.seat!+1?'win':
         room.game.result===1 || room.game.result===2?'lose':'menu'}/>
-      {battle && <Battle guestCoin={guestCoin!} hostCoin={hostCoin} room={room} seat={duel.seat!} onChoose={duel.active?(line,round)=>duel.choose(line,round):undefined}/>}
+      {battle && <Battle privatePick={duel.privatePick} guestCoin={guestCoin!} hostCoin={hostCoin} room={room} seat={duel.seat!} onChoose={duel.active?(line,round)=>duel.choose(line,round):undefined}/>}
       {room?.phase===3 && <section className="results"><h2>{winnings(room.stake,room.game.result,hostCoin,guestCoin!)}</h2>
         <p>{room.settled?'Settled on '+net.name:'Waiting for settlement…'}</p>
         {newDuel}</section>}

@@ -19,6 +19,7 @@ type Props = {
   seat: 0 | 1
   hostCoin: number
   guestCoin: number
+  privatePick?: number
   onChoose?: (line:number, round:number)=>Promise<void>
 }
 const sides=coins.map(c=>c.name)
@@ -51,8 +52,9 @@ function Candle({game,selected,view,thresholds}:Market & {game:Room['game'],sele
   </div>
 }
 
-function LiveRound({room:{phase,game},history,onChoose,view,thresholds}:Market & Pick<Props,'room'|'onChoose'> & {history:Round[]}) {
-  const [selected,setSelected] = useState<number|null>(null)
+function LiveRound({room:{phase,game},history,onChoose,privatePick,view,thresholds}:Market & Pick<Props,'room'|'onChoose'|'privatePick'> & {history:Round[]}) {
+  const [confirmed,setSelected] = useState<number|null>(null)
+  const selected=confirmed??(privatePick===undefined?null:view.convert(privatePick))
   const [pending,setPending] = useState(false)
   const [failed,setFailed] = useState(false)
   const sending = useRef(false)
@@ -148,7 +150,7 @@ export function Battle(props:Props) {
         {reveal && readyRound===played && <RoundBanner round={reveal} self={sides[coin]} rival={sides[rival]}/>}
       </div>
       {noShow && <div className="status round-countdown"><strong>{readyOutcome(game.result,seat)}</strong></div>}
-      {!done && <LiveRound view={view} thresholds={pairLines(coin,rival)} key={game.round} room={room} history={history} onChoose={onChoose}/>}
+      {!done && <LiveRound privatePick={props.privatePick} view={view} thresholds={pairLines(coin,rival)} key={game.round} room={room} history={history} onChoose={onChoose}/>}
     </div>
     {showTips && <Guide live round={game.round}/>}
     {phase===2 && <p className="hint">Change in ppm · {game.count[game.round]} / 40 samples · {game.stale[game.round]} stale</p>}

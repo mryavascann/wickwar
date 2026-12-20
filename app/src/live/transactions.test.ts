@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { ComputeBudgetProgram, PublicKey, SystemInstruction, Transaction, type TransactionInstruction } from '@solana/web3.js'
+import { ComputeBudgetProgram, PublicKey, SystemInstruction, SystemProgram, Transaction, type TransactionInstruction } from '@solana/web3.js'
 import { expect, test, vi } from 'vitest'
 vi.hoisted(()=>{vi.stubGlobal('location',{search:'?live&net=devnet'})})
 import {
-  PROGRAM, MINTS, roomAddress, choiceAddress, ata, setupMints, create, join, delegate,
+  PROGRAM, DELEGATION, TOKEN, MINTS, roomAddress, choiceAddress, ata, setupMints, create, join, delegate,
   getReady, start, choose, cancel, finish, expire, settle, claim, periodAccounts,
 } from './transactions'
 
@@ -13,6 +13,8 @@ const room = roomAddress(a,sa)
 const stake = [123456789012n,987654321n] as const
 const funds = 8_000_000
 const created = 1797638400
+const vault = (side:number) => PublicKey.findProgramAddressSync([Buffer.from('vault'),room.toBuffer(),Buffer.of(side)],PROGRAM)[0]
+const system = SystemProgram.programId
 
 function check(ix: TransactionInstruction, name: string, flags: string) {
   expect(ix.programId).toEqual(PROGRAM)
@@ -37,21 +39,22 @@ test('devnet mint addresses, caller-only faucet and session funding precede the 
     expect(check(faucet,'faucet','swwr').slice(0,3)).toEqual([wallet,MINTS[i],ata(wallet,MINTS[i])].map(String))
     expect(faucet.data[8]).toBe(i)
     expect(SystemInstruction.decodeTransfer(transfer)).toEqual({fromPubkey:wallet,toPubkey:session,lamports:BigInt(funds)})
-    const keys = i ? check(entry,'join_room','Swrwwwrr') : check(entry,'create_room','Swrrwwwrr')
-    expect(keys[1]).toBe(String(room))
-    expect(keys.at(-3)).toBe(String(choiceAddress(room,i ? 1 : 0)))
+    const keys = i ? check(entry,'join_room','Swrwwrr') : check(entry,'create_room','Swrrwwrr')
+    expect(keys).toEqual([wallet,room,...(i ? [MINTS[1]] : MINTS.slice(0,2)),
+      ata(wallet,MINTS[i]),vault(i),TOKEN,system].map(String))
     expect(entry.data.subarray(-32)).toEqual(session.toBuffer())
     if (!i) expect([entry.data.readBigUInt64LE(8),entry.data.readBigUInt64LE(16)]).toEqual(stake)
   }
   expect(() => create(a,sa,[0n,1n],funds)).toThrow()
 })
 
-test('join atomically delegates all three PDAs and fits one wallet signature', () => {
+test('join atomically delegates the room and fits one wallet signature', () => {
   const joinTx = join(b,sb,room,funds,MINTS[1],MINTS[0])
   expect(joinTx.at(-1)).toEqual(delegate(b,room).at(-1))
-  const keys = check(joinTx.at(-1)!,'delegate_match','Swwwwwwwwwwwwrrr')
-  expect(keys.slice(4,7)).toEqual(['AmNy7ghxx6v1d817h71LtKzi8ZNtGdDh3KctdKccNA32',
-    '2F93HPqvefQjDhSoB8TNTnHt7VUnX1JZooewjgJx3P7o','71Z1kTrEtE9dMmUsmYptG9eCh2iC5zniQMwDsSKEFWPk'])
+  const keys = check(joinTx.at(-1)!,'delegate_match','Swwwwrrr')
+  expect(keys).toEqual([String(b),String(room),'AmNy7ghxx6v1d817h71LtKzi8ZNtGdDh3KctdKccNA32',
+    '2F93HPqvefQjDhSoB8TNTnHt7VUnX1JZooewjgJx3P7o','71Z1kTrEtE9dMmUsmYptG9eCh2iC5zniQMwDsSKEFWPk',
+    ...[PROGRAM,DELEGATION,system].map(String)])
   for (const [payer,ixs] of [[a,create(a,sa,stake,funds)],[b,joinTx],[sa,settle(sa,room,a,b,created,1,MINTS[0],MINTS[1])],[a,claim(a,10)]] as const) {
     const tx = new Transaction({feePayer:payer,recentBlockhash:String(PROGRAM)}).add(...ixs)
     expect(tx.compileMessage().header.numRequiredSignatures).toBe(1)
@@ -66,11 +69,11 @@ test('get_ready only needs the signer and writable room', () => {
   expect(items[0].data).toEqual(Buffer.of(1,199,37,96,77,105,46,215))
 })
 
-test.each([false,true])('finish includes the fee vault and sets crank writable only when live (%s)', live => {
+test.each([false,true])('finish includes the fee vault and makes temporary accounts writable only after start (%s)', live => {
   const items = finish(sb,room,live)
   expect(items).toHaveLength(2)
-  expect(items[0]).toEqual(ComputeBudgetProgram.setComputeUnitLimit({units:600_000}))
-  const keys = check(items[1],'finish',live?'Swwwwwrrwwwwr':'Swwwrwrrwwrrr')
+  expect(items[0]).toEqual(ComputeBudgetProgram.setComputeUnitLimit({units:660_000}))
+  const keys = check(items[1],'finish',live?'Swwwwwrrwwwwr':'Swrrrwrrwwrrr')
   expect(keys).toEqual([
     String(sb),String(room),String(choiceAddress(room,0)),String(choiceAddress(room,1)),
     'FEQ3Evm9cTgno9HL4b57WsM41Kk8am5VnzGYTsnqYyaU',
@@ -79,14 +82,25 @@ test.each([false,true])('finish includes the fee vault and sets crank writable o
     'eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf',
     'MagicContext1111111111111111111111111111111',
     'EUJssY6kG5fb35s9Lc6jyh6joRPo2e2MhJqoKCqcTt5b',
-    ...start(sb,room)[0].keys.slice(-3).map(m=>String(m.pubkey)),
+    ...start(sb,room).at(-1)!.keys.slice(-3).map(m=>String(m.pubkey)),
   ])
 })
 
 test('TEE requests include both permission PDAs and only the chosen seat for a move', () => {
-  const keys = check(start(sa,room)[0],'start_match','Swwwwwrrwwr')
-  expect(keys[4]).toBe('FEQ3Evm9cTgno9HL4b57WsM41Kk8am5VnzGYTsnqYyaU')
-  expect(keys.slice(8,10)).toEqual(['GyzmSYPCsNW867KJz84295mhRqQFmLArESPPeZzxEZei','9sPReqK6PArP6ERetHcmDcLqJoK66eUokocn74kHYuQr'])
+  const items = start(sa,room)
+  expect(items).toHaveLength(2)
+  expect(items[0]).toEqual(ComputeBudgetProgram.setComputeUnitLimit({units:880_000}))
+  const keys = check(items[1],'start_match','Swwwwwrrwwr')
+  expect(keys).toEqual([
+    ...[sa,room,choiceAddress(room,0),choiceAddress(room,1)].map(String),
+    'FEQ3Evm9cTgno9HL4b57WsM41Kk8am5VnzGYTsnqYyaU',
+    'MagicVau1t999999999999999999999999999999999',
+    'Magic11111111111111111111111111111111111111',
+    'eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf',
+    'GyzmSYPCsNW867KJz84295mhRqQFmLArESPPeZzxEZei',
+    '9sPReqK6PArP6ERetHcmDcLqJoK66eUokocn74kHYuQr',
+    'ACLseoPoyC3cBqoUtkbjZ4aDrkurZW86v19pXz2XQnp1',
+  ])
   const [ix] = choose(sb,room,1,-3)
   expect(check(ix,'choose','srw')).toEqual([String(sb),String(room),'C72LLhgCTQc8KSZwe1a92N7oLNkjbC2W8JFHBGkZ8JgD'])
   expect(ix.data.readInt8(8)).toBe(-3)
@@ -94,9 +108,10 @@ test('TEE requests include both permission PDAs and only the chosen seat for a m
 })
 
 test('recovery and settlement pin destinations and use the original chain day', () => {
-  expect(check(cancel(a,room).at(-1)!,'cancel_room','Swwwwr').slice(3,5)).toEqual(['EheChdpV8mhdSxeHGD1omuxatJ2nPN8WsQvdB1iw7g6v',String(choiceAddress(room,0))])
-  check(expire(room)[0],'expire','w')
-  const keys = check(settle(sa,room,a,b,created,2,MINTS[0],MINTS[1]).at(-1)!,'settle','Swwwrrwwwwwwwwwwwwwrr')
+  expect(check(cancel(a,room).at(-1)!,'cancel_room','Swwwr')).toEqual([a,room,vault(0),ata(a,MINTS[0]),TOKEN].map(String))
+  expect(check(expire(room)[0],'expire','w')).toEqual([String(room)])
+  const keys = check(settle(sa,room,a,b,created,2,MINTS[0],MINTS[1]).at(-1)!,'settle','Swwwrrwwwwwwwwwwwrr')
+  expect(keys.slice(0,6)).toEqual([sa,room,vault(0),vault(1),...MINTS.slice(0,2)].map(String))
   expect(keys.slice(6,10)).toEqual(['EheChdpV8mhdSxeHGD1omuxatJ2nPN8WsQvdB1iw7g6v','5d9EfCjpVw9xREWQjXF9786v7r8h2xVN49axhv5aXtry',
     '5D7uK9vT1PJSuZCYNY4G5A38c2Ah8xy4C1Kwet1Dgjm5','63jrCP3Bq5p49smaNcRBbQ8HvpXHevHewd2w1gFfcogC'])
   // Devnet counts a wallet pair once per 900-second period.
@@ -107,8 +122,8 @@ test('recovery and settlement pin destinations and use the original chain day', 
   expect(String(settle(sb,room,b,a,created,1,MINTS[0],MINTS[1]).at(-1)!.keys[13].pubkey)).toBe(keys[13])
   const {league,record,pools}=periodAccounts(Math.floor(created/900),b)
   expect(keys.slice(10,13)).toEqual([...pools,league].map(String))
-  expect(keys.slice(14,19)).toEqual([a,b,choiceAddress(room,0),choiceAddress(room,1),record].map(String))
-  expect(settle(sa,room,a,b,created,3,MINTS[0],MINTS[1]).at(-1)!.keys[18].pubkey).toEqual(periodAccounts(Math.floor(created/900),a).record)
+  expect(keys.slice(14)).toEqual([a,b,record,TOKEN,system].map(String))
+  expect(settle(sa,room,a,b,created,3,MINTS[0],MINTS[1]).at(-1)!.keys[16].pubkey).toEqual(periodAccounts(Math.floor(created/900),a).record)
 })
 
 test('claim uses canonical mint bytes, little-endian period and signer-owned destinations',()=>{
@@ -131,7 +146,7 @@ test('quick offer encodes six amounts and joins with just the actual two token a
   expect(sparse.keys[3].pubkey).toEqual(MINTS[2])
   const amounts=[1n,2n,3n,4n,0n,0n]
   const ix=create(a,sa,amounts,funds,MINTS[3]).at(-1)!
-  check(ix,'create_quick','Swrrwwwrr')
+  expect(check(ix,'create_quick','Swrrwwrr')).toEqual([a,room,MINTS[3],MINTS[0],ata(a,MINTS[3]),vault(0),TOKEN,system].map(String))
   expect(amounts.map((_,i)=>ix.data.readBigUInt64LE(8+i*8))).toEqual(amounts)
   expect(ix.data.subarray(56)).toEqual(sa.toBuffer())
   const items=join(b,sb,room,funds,MINTS[2],MINTS[3])

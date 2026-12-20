@@ -47,13 +47,13 @@ test('trial shows six cards and reveals the actual bot only when found',()=>{
   }
 })
 
-test('production shows the devnet duel as under maintenance on the landing page',()=>{
+test('production offers the devnet duel on the landing page',()=>{
   vi.stubEnv('PROD',true)
   try{
     document.body.innerHTML=renderToStaticMarkup(<Select side={null} rival="waiting"/>)
     const link=document.querySelector('.live-link')!
-    expect(link.tagName).toBe('SPAN')
-    expect(link.textContent).toBe('Devnet duel · Under maintenance')
+    expect(link.tagName).toBe('A')
+    expect(link.getAttribute('href')).toBe('?live&net=devnet')
     expect(document.querySelector('.play-modes a')?.getAttribute('href')).toBe('?live&net=mainnet')
   }finally{vi.unstubAllEnvs()}
 })

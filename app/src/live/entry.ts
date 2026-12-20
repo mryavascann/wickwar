@@ -12,8 +12,12 @@ export class EntryError extends Error {}
 // Match funds.rs and per.rs. The SDK charges (bytes + 60) * 32 for ephemeral
 // storage. L1 rent varies by cluster and is queried for each distinct size.
 const ephemeralRent=(bytes:number)=>(bytes+60)*32
-const DELEGATION_FEE=3*3_000_000
+const DELEGATION_FEE=3_000_000
 const HOST_SHARE=DELEGATION_FEE/2
+// Rent returned to the delegation payer on undelegation, measured on devnet.
+const DELEGATION_RENT=375_600
+const CRANK_BUDGET=1_000_000+ephemeralRent(659)
+const PRIVATE_RENT=2*(ephemeralRent(44)+ephemeralRent(134))
 
 type TokenAccount=AccountInfo<Buffer>|null
 
@@ -43,6 +47,7 @@ export type EntryReceipt = {
   stake:bigint
   testTokens:bigint
   matchLock:number
+  delegationRent:number
   walletRent:number
   magicBlockFee:number
   networkFee:number
@@ -58,13 +63,14 @@ export function purchaseLines({purchase,coin}:EntryReceipt){
 }
 
 export function receiptLines(receipt:EntryReceipt){
-  const {coin,stake,testTokens,matchLock,walletRent,magicBlockFee,networkFee}=receipt
+  const {coin,stake,testTokens,matchLock,delegationRent,walletRent,magicBlockFee,networkFee}=receipt
   const delta=testTokens>stake?' Your wallet may show +'+format(testTokens-stake,coin)+' as unknown.':''
   return [
     'Stake '+format(stake,coin)+' (about $'+(receipt.tier??1)+')',
     ...purchaseLines(receipt),
     ...(testTokens ? ['Receive '+format(testTokens,coin)+' in test tokens.'+delta] : []),
     'Lock '+formatSol(matchLock)+' SOL for session funds and rent. Unused SOL returns after settlement.',
+    ...(delegationRent ? ['Lock about '+formatSol(delegationRent)+' SOL in delegation rent until the room returns.'] : []),
     ...(walletRent ? ['Lock '+formatSol(walletRent)+' SOL in your wallet token accounts'] : []),
     'Spend '+formatSol(magicBlockFee)+' SOL on MagicBlock + about '+formatSol(networkFee)+' SOL in network fees',
   ]
@@ -76,28 +82,23 @@ async function entryPlan(rpc:Connection,wallet:PublicKey,seat:0|1,stake:bigint,
   const block=await rpc.getLatestBlockhash()
   // Price each packet separately below. Request only the signature fee here.
   const message=new Transaction({feePayer:wallet,...block}).add(...items.filter(ix=>!isPrice(ix))).compileMessage()
-  // Vault, choice and any missing receiving ATA. Host creates the room and
-  // funds the 12-account Hydra tick. Guest delegates three accounts and
-  // funds two permissions. Delegation buffers close within this transaction.
-  const sizes=[165,44,...(seat===0?[ROOM_SIZE]:[96,96,96,104,104,133])]
-  const [{value:baseFee},rents]=await Promise.all([
+  // Both players open a token vault. The host funds the room and its
+  // ephemeral accounts. The SDK creates its delegation buffer with zero lamports.
+  const [{value:baseFee},tokenRent,roomRent]=await Promise.all([
     rpc.getFeeForMessage(message),
-    Promise.all([...new Set(sizes)].map(async size=>{
-      const rent=await rpc.getMinimumBalanceForRentExemption(size)
-      if(!rent) throw Error('Rent unavailable')
-      return {size,rent}
-    }))
+    rpc.getMinimumBalanceForRentExemption(165),
+    seat===0?rpc.getMinimumBalanceForRentExemption(ROOM_SIZE):0,
   ])
   if(baseFee===null) throw Error('Fee unavailable')
+  if(!tokenRent || (seat===0 && !roomRent)) throw Error('Rent unavailable')
   const networkFee=baseFee+priorityFee(ENTRY_UNITS)
-  const accountRent=rents.reduce((total,{size,rent})=>total+rent*sizes.filter(n=>n===size).length,0)
-  const walletRent=accounts.filter(emptyPda).length*rents[0].rent
-  const buffer=seat===0?1_000_000+ephemeralRent(659):2*ephemeralRent(134)
-  // The room reimburses the guest before MagicBlock charges for all three accounts.
+  const walletRent=accounts.filter(emptyPda).length*tokenRent
+  // The host's share moves from the room to the guest before the SDK charges.
   const magicBlockFee=seat===0?HOST_SHARE:DELEGATION_FEE-HOST_SHARE
-  const matchLock=reserve+accountRent+buffer
-  const receipt:EntryReceipt={coin,stake,testTokens,matchLock,walletRent,magicBlockFee,networkFee}
-  return {block,receipt,requiredLamports:matchLock+walletRent+magicBlockFee+networkFee}
+  const matchLock=reserve+tokenRent+(seat===0?roomRent+CRANK_BUDGET+PRIVATE_RENT:0)
+  const delegationRent=seat===1?DELEGATION_RENT:0
+  const receipt:EntryReceipt={coin,stake,testTokens,matchLock,delegationRent,walletRent,magicBlockFee,networkFee}
+  return {block,receipt,requiredLamports:matchLock+delegationRent+walletRent+magicBlockFee+networkFee}
 }
 
 export type Ticket=Awaited<ReturnType<typeof entryPlan>> & {

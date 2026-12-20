@@ -69,7 +69,12 @@ type Features={
   }
 }
 type StandardWallet={name:string,icon?:string,accounts?:readonly Account[],features:Record<string,unknown>}
-export type WalletChoice={name:string,icon:string}
+export type WalletChoice={name:string,icon:string,address?:string}
+const loadTestWallets=import.meta.env.DEV && net.mainnet===false?()=>import('./testWallets'):undefined
+export async function localWalletChoices():Promise<WalletChoice[]>{
+  if(!loadTestWallets) return []
+  return (await loadTestWallets()).testWalletChoices()
+}
 const KNOWN=['Phantom','Solflare','Backpack']
 const registered=()=>getWallets().get() as unknown as readonly StandardWallet[]
 const usable=(w:StandardWallet)=>!!w.features['standard:connect'] && !!w.features['solana:signTransaction']
@@ -89,7 +94,8 @@ export function watchWallets(update:()=>void){
   return ()=>off.forEach(stop=>stop())
 }
 export async function connectWallet(name:string,list:readonly StandardWallet[]=registered(),silent=false){
-  const found=list.find(w=>w.name===name && usable(w))
+  const local=loadTestWallets && !silent?await (await loadTestWallets()).testWallet(name):undefined
+  const found:StandardWallet|undefined=local??list.find(w=>w.name===name && usable(w))
   if(!found) throw Error(name+' unavailable')
   const features=found.features as unknown as Features
   const feature=features['standard:connect']

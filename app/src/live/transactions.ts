@@ -135,25 +135,21 @@ export function create(wallet: PublicKey, session: PublicKey, stake: readonly bi
   const room = roomAddress(wallet,session)
   return [...prepare(wallet,session,host,lamports,guestMint),instruction(quick?'create_quick':'create_room',[
     signer(wallet),write(room),read(hostMint),read(guestMint),write(ata(wallet,hostMint)),
-    write(vault(room,0)),write(choiceAddress(room,0)),read(TOKEN),read(SYSTEM),
+    write(vault(room,0)),read(TOKEN),read(SYSTEM),
   ],...amounts.map(u64),session.toBytes())]
 }
 
 export function join(wallet: PublicKey, session: PublicKey, room: PublicKey, lamports: number, guestMint:PublicKey, hostMint:PublicKey) {
   return [...prepare(wallet,session,coinIndex(guestMint),lamports,hostMint),instruction('join_room',[
     signer(wallet),write(room),read(guestMint),write(ata(wallet,guestMint)),
-    write(vault(room,1)),write(choiceAddress(room,1)),read(TOKEN),read(SYSTEM),
+    write(vault(room,1)),read(TOKEN),read(SYSTEM),
   ],session.toBytes()),delegateInstruction(wallet,room)]
 }
 
 function delegateInstruction(payer: PublicKey, room: PublicKey) {
-  const accounts = [room,choiceAddress(room,0),choiceAddress(room,1)]
   return instruction('delegate_match',[
-    signer(payer),...accounts.map(write),
-    ...accounts.flatMap(key => [
-      write(pda(PROGRAM,'buffer',key)),write(pda(DELEGATION,'delegation',key)),
-      write(pda(DELEGATION,'delegation-metadata',key)),
-    ]),
+    signer(payer),write(room),write(pda(PROGRAM,'buffer',room)),
+    write(pda(DELEGATION,'delegation',room)),write(pda(DELEGATION,'delegation-metadata',room)),
     read(PROGRAM),read(DELEGATION),read(SYSTEM),
   ])
 }
@@ -166,11 +162,12 @@ export function getReady(player: PublicKey, room: PublicKey) {
   return [instruction('get_ready',[signer(player,false),write(room)])]
 }
 
-function hydraAccounts(payer: PublicKey, room: PublicKey, crankWritable: boolean) {
+function hydraAccounts(payer: PublicKey, room: PublicKey, live: boolean) {
   const crank = pda(HYDRA,'crank',room,new Uint8Array(32))
+  const meta = live ? write : read
   return [
-    signer(payer),write(room),write(choiceAddress(room,0)),write(choiceAddress(room,1)),
-    crankWritable ? write(crank) : read(crank),write(VAULT),read(MAGIC),read(HYDRA),
+    signer(payer),write(room),meta(choiceAddress(room,0)),meta(choiceAddress(room,1)),
+    meta(crank),write(VAULT),read(MAGIC),read(HYDRA),
   ]
 }
 
@@ -182,8 +179,10 @@ function permissionAccounts(room:PublicKey,live=true){
   ]
 }
 
+// 10% above the reference e2e client's 800k start and 600k manual finish limits.
 export function start(payer: PublicKey, room: PublicKey) {
-  return [instruction('start_match',[...hydraAccounts(payer,room,true),...permissionAccounts(room)])]
+  return [ComputeBudgetProgram.setComputeUnitLimit({units:880_000}),
+    instruction('start_match',[...hydraAccounts(payer,room,true),...permissionAccounts(room)])]
 }
 
 export function choose(session: PublicKey, room: PublicKey, side: Seat, line: number) {
@@ -194,7 +193,7 @@ export function choose(session: PublicKey, room: PublicKey, side: Seat, line: nu
 }
 
 export function finish(payer: PublicKey, room: PublicKey, crankLive: boolean) {
-  return [ComputeBudgetProgram.setComputeUnitLimit({units:600_000}),
+  return [ComputeBudgetProgram.setComputeUnitLimit({units:660_000}),
     instruction('finish',[...hydraAccounts(payer,room,crankLive),write(CONTEXT),write(FEE_VAULT),...permissionAccounts(room,crankLive)])]
 }
 
@@ -204,7 +203,7 @@ export function expire(room: PublicKey) {
 
 export function cancel(wallet: PublicKey, room: PublicKey, mint=MINTS[0]) {
   return [ensureAta(wallet,wallet,mint),instruction('cancel_room',[
-    signer(wallet),write(room),write(vault(room,0)),write(ata(wallet,mint)),write(choiceAddress(room,0)),read(TOKEN),
+    signer(wallet),write(room),write(vault(room,0)),write(ata(wallet,mint)),read(TOKEN),
   ])]
 }
 
@@ -244,7 +243,7 @@ export function settle(payer: PublicKey, room: PublicKey, a: PublicKey, b: Publi
     ...recipients.map(({address}) => write(address)),
     ...mints.map(mint => write(period.pools[period.ordered.findIndex(m=>m.equals(mint))])),
     write(period.league),write(pda(PROGRAM,'pair',...ordered,u64(BigInt(day)))),
-    write(a),write(b),write(choiceAddress(room,0)),write(choiceAddress(room,1)),write(period.record),
+    write(a),write(b),write(period.record),
     read(TOKEN),read(SYSTEM),
   ])]
 }

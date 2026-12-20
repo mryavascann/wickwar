@@ -11,7 +11,7 @@ vi.mock('./jupiter',()=>({getSwap:vi.fn(async()=>null)}))
 vi.mock('./network',()=>({
   verifiedRpc:vi.fn(async()=>{throw Error('Unexpected network')}),
   connectWallet:vi.fn(async()=>({name:'Phantom',publicKey:PublicKey.default})),
-  walletChoices:()=>[{name:'Phantom',icon:''}],watchWallets:()=>()=>{},
+  localWalletChoices:async()=>[],walletChoices:()=>[{name:'Phantom',icon:''}],watchWallets:()=>()=>{},
   validateMints:vi.fn(),login:vi.fn(),quote:vi.fn(async()=>[100000n,2000000n,3000000n,4000000000n]),reason:(e:unknown)=>String(e)
 }))
 vi.mock('./matchmaking',()=>({openRooms:vi.fn(async()=>[]),MAX_AGE_SECONDS:900}))
@@ -296,10 +296,10 @@ test('entry distinguishes session funds from the non-refundable MagicBlock fee',
     await act(async()=>buttonNamed('Connect Phantom').click())
     const ticket=document.querySelector('.entry-ticket')!
     expect(ticket.querySelector('h2')?.textContent).toBe('ENTRY TICKET')
-    expect([...ticket.querySelectorAll('dt')].map(label=>label.textContent)).toEqual(['Your stake','Win','SOL'])
+    expect([...ticket.querySelectorAll('dt')].map(label=>label.textContent)).toEqual(['Your stake','Win','SOL needed'])
     expect(ticket.querySelector('dl')?.textContent).toContain('1 BONK ≈ $1')
     expect(ticket.querySelector('dl')?.textContent).toContain("Your stake back + 97% of your rival's")
-    expect(ticket.querySelector('dl')?.textContent).toContain('Up to 0.011123009 back after the fight')
+    expect(ticket.querySelector('dl')?.textContent).toContain('Up to 0.010442081 SOL back after the fight')
     expect(ticket.textContent).not.toContain('free test')
     const details=ticket.querySelector('details')!
     expect(details.open).toBe(false)
@@ -309,14 +309,14 @@ test('entry distinguishes session funds from the non-refundable MagicBlock fee',
     const lines=[...details.querySelectorAll('li')].map(item=>item.textContent)
     expect(lines).toEqual([
       'Stake 1 BONK (about $1)',
-      'Lock 0.011123009 SOL for session funds and rent. Unused SOL returns after settlement.',
+      'Lock 0.010442081 SOL for session funds and rent. Unused SOL returns after settlement.',
       'Lock 0.0014 SOL in your wallet token accounts',
-      'Spend 0.0045 SOL on MagicBlock + about 0.000021 SOL in network fees',
+      'Spend 0.0015 SOL on MagicBlock + about 0.000021 SOL in network fees',
     ])
     const lamports=(sol:string)=>Math.round(Number(sol)*1e9)
     const detailsTotal=[...lines.join(' ').matchAll(/([\d.]+) SOL/g)].reduce((sum,[,sol])=>sum+lamports(sol),0)
     const total=ticket.querySelector('.entry-ticket-total')!.textContent!
-    expect(total).toBe('0.017044009 SOL')
+    expect(total).toBe('0.013363081 SOL')
     expect(lamports(total.split(' ')[0])).toBe(detailsTotal)
     expect(document.body.textContent).toContain('No PENGU yet')
     await act(async()=>document.querySelectorAll<HTMLButtonElement>('.roster button')[1].click())

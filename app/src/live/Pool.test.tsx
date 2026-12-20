@@ -9,7 +9,7 @@ import {connectWallet,send} from './network'
 
 vi.mock('./network',()=>({
   verifiedRpc:async()=>({}),connectWallet:vi.fn(async()=>({name:'Phantom',publicKey:PROGRAM})),
-  walletChoices:()=>[{name:'Phantom',icon:''}],watchWallets:()=>()=>{},send:vi.fn(async()=>'signature')
+  localWalletChoices:async()=>[],walletChoices:()=>[{name:'Phantom',icon:''}],watchWallets:()=>()=>{},send:vi.fn(async()=>'signature')
 }))
 vi.mock('./transactions',()=>({
   MINTS:[0,1].map(i=>({equals:(other:{index:number})=>other.index===i,index:i})),

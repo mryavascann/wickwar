@@ -291,7 +291,7 @@ test.each([10,3])('a closed room after phase %i releases the session balance onc
   const {duel,bytes,l1}=setup()
   bytes[224]=phase
   await duel.tick()
-  vi.spyOn(l1,'getMultipleAccountsInfo').mockResolvedValue([null,null,null,null])
+  vi.spyOn(l1,'getMultipleAccountsInfo').mockResolvedValue([null,null])
   await duel.tick()
   await duel.tick()
   expect(duel.complete).toBe(true)
@@ -304,7 +304,7 @@ test('a prefunded closed PDA cannot block sweeping after a missed final round',a
   bytes[224]=1
   await duel.tick()
   const empty={owner:SystemProgram.programId,data:Buffer.alloc(0),lamports:1000000,executable:false}
-  vi.spyOn(l1,'getMultipleAccountsInfo').mockResolvedValue([empty,null,null,empty])
+  vi.spyOn(l1,'getMultipleAccountsInfo').mockResolvedValue([empty,null])
   await duel.tick()
   expect(duel.complete).toBe(true)
   await expect(duel.choose(1,0)).rejects.toThrow()
@@ -372,4 +372,59 @@ test('a WIF guest joins a POPCAT quick offer without using its default BONK stak
   const items=vi.mocked(net.send).mock.calls[0][2]
   expect(items.at(-2)!.keys[2].pubkey).toEqual(ix.MINTS[2])
   expect(items.slice(1,3).map(i=>i.keys[3].pubkey)).toEqual(ix.MINTS.slice(2,4))
+})
+
+
+test.each([11,3])('wallet recovery in phase %i needs only the L1 room and clock',async phase=>{
+  vi.clearAllMocks()
+  const {bytes,wallet,l1,tee,addr,clock}=setup()
+  bytes[224]=phase
+  clock.writeBigInt64LE(221n,32)
+  const read=vi.spyOn(l1,'getMultipleAccountsInfo')
+  const reload=new Duel(wallet,Keypair.generate(),l1,tee,addr)
+  await reload.tick()
+  expect(read).toHaveBeenCalledWith([addr,SYSVAR_CLOCK_PUBKEY])
+  expect(reload.recovery).toBe(phase===11?'expire':'settle')
+  await reload.recover()
+  expect(net.send).toHaveBeenCalledWith(l1,wallet,expect.any(Array),false,expect.any(Function))
+})
+
+test('only an active session reads its own open pick on the TEE and can recover lost confirmation',async()=>{
+  vi.clearAllMocks()
+  const {duel,bytes,wallet,l1,tee,addr,delegate,clock:setupClock}=setup()
+  const data=Buffer.alloc(44)
+  data.set([220,136,1,221,134,178,41,92])
+  data.set(wallet.publicKey.toBytes(),8)
+  data.writeInt8(-2,41)
+  const read=vi.spyOn(tee,'getMultipleAccountsInfo')
+  delegate()
+  bytes[224]=12
+  await duel.tick()
+  expect(read).toHaveBeenCalledWith([addr,SYSVAR_CLOCK_PUBKEY])
+  bytes[224]=1
+  bytes.writeBigInt64LE(101n,269)
+  bytes.writeBigInt64LE(101n,285)
+  await duel.tick()
+  const reload=new Duel(wallet,Keypair.generate(),l1,tee,addr)
+  await reload.tick()
+  await reload.tick()
+  expect(read.mock.calls.every(([keys])=>keys.length===2)).toBe(true)
+  const response=[{owner:ix.PROGRAM,data:bytes},{owner:ix.PROGRAM,data}]
+  read.mockResolvedValueOnce([response[0],{data:setupClock},response[1]] as never)
+  await duel.tick()
+  expect(read).toHaveBeenLastCalledWith([addr,SYSVAR_CLOCK_PUBKEY,ix.choiceAddress(addr,0)])
+  expect(duel.privatePick).toBe(-2)
+  read.mockResolvedValue(response as never)
+  vi.mocked(net.send).mockRejectedValueOnce(Error('Confirmation timeout'))
+  await duel.choose(-2,0)
+  expect(read).toHaveBeenLastCalledWith([addr,ix.choiceAddress(addr,0)])
+  for(const offset of [0,8,40,41]){
+    data[offset]^=1
+    vi.mocked(net.send).mockRejectedValueOnce(Error('Confirmation timeout'))
+    await expect(duel.choose(-2,0)).rejects.toThrow('Confirmation timeout')
+    data[offset]^=1
+  }
+  bytes[259]=1
+  vi.mocked(net.send).mockRejectedValueOnce(Error('Confirmation timeout'))
+  await expect(duel.choose(-2,0)).rejects.toThrow('Confirmation timeout')
 })
