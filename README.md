@@ -55,7 +55,7 @@ A brief wick can decide a round. Reading prices every 2 seconds missed short spi
 ## Status
 
 - Timer + price feed proof on MagicBlock devnet TEE → [experiments/timer-proof](experiments/timer-proof/)
-- [Recorded devnet match](onchain/proof/devnet-match-2026-12-19.md) with private picks, 40 BONK/PENGU samples per candle, three rounds scored on-chain and a 97/3 settlement. The linked transactions cover the original settlement before weekly claims.
+- [Recorded devnet match](onchain/proof/devnet-match-2026-12-20.md) on the current program: picks stay hidden from the rival and never reach Solana's base layer (`choicesAbsentOnL1: true`), 40 price samples per candle, three rounds scored on-chain and a 97/3 settlement. The [earlier match](onchain/proof/devnet-match-2026-12-19.md) ran on the first version, which also delegated both pick accounts.
 - Match program, shared Rust rules engine and golden matches → [onchain](onchain/)
 - Free match against a bot in the browser, replaying recorded TEE prices → [app](app/)
 
