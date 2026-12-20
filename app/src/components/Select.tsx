@@ -2,14 +2,14 @@ import {useState,type ReactNode} from 'react'
 import type {Side} from './Fighter'
 import {Turntable} from './Turntable'
 
-const frames = {
-  BONK: ['bonk/moon-bonk', '497 504 278 451',1909,1375],
-  PENGU: ['pengu/iceberg-drop','2 972 307 329',2169,1303]
-} as const
+import {byName,playable,trial} from '../coins'
 
 // First idle poses from public/art/index.json. Clip the surrounding atlas cells.
 export function Pose({side}:{side:Side}){
-  const [sheet,box,width,height]=frames[side]
+  const {character,moves,pose}=byName(side)
+  if(!pose) return <img className="pose" alt="" src={import.meta.env.BASE_URL+'art/'+character+'/turn.webp'}/>
+  const sheet=character+'/'+moves[0]
+  const [box,width,height]=pose
   const [,,w,h]=box.split(' ')
   return <svg className={'pose '+side} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
     <svg width={w} height={h} viewBox={box} overflow="hidden">
@@ -20,19 +20,23 @@ export function Pose({side}:{side:Side}){
 
 type Props={
   side:Side|null
+  otherSide?:Side
   rival:'waiting'|'searching'|'found'
   onPick?:(side:Side)=>void
   cards?:{labels?:readonly string[],disabled:boolean}
   help?:boolean
   children?:ReactNode
 }
-export function Select({side,rival,onPick,children,help,cards}:Props){
-  const other:Side=side==='BONK'?'PENGU':'BONK'
+export function Select({side,otherSide,rival,onPick,children,help,cards}:Props){
+  const rosterCoins=cards?playable:trial
+  const other=otherSide??rosterCoins.find(c=>c.name!==side)!.name
+  const pair=side?[byName(side),byName(other)].sort((a,b)=>a.index-b.index):trial
   const [pick,setPick]=useState<{side:Side,count:number}>()
   const [showHint,setShowHint]=useState(true)
-  const roster=<div className="roster">
+  const roster=<div className={'roster'+(rosterCoins.length>2?' expanded':'')}>
     <h2>{help?'Pick your guide':'Choose your fighter'}</h2>
-    {(['BONK','PENGU'] as const).map((s,i)=><button key={s} disabled={cards?.disabled}
+    {rosterCoins.map(({name:s,index:i,color})=><button key={s}
+      style={i<2?undefined:{background:'linear-gradient(120deg,#222941,'+color+')'}} disabled={cards?.disabled}
       aria-pressed={cards?side===s:undefined} onClick={()=>{
         setPick(previous=>({side:s,count:(previous?.count??0)+1}))
         onPick?.(s)
@@ -45,7 +49,7 @@ export function Select({side,rival,onPick,children,help,cards}:Props){
     <div className="city"/>
     <div className="logo">
       <h1>WICK<em>WAR</em></h1>
-      <div className="eyebrow">BONK / PENGU · BEST OF THREE</div>
+      <div className="eyebrow">{cards && playable.length>2 && !otherSide?'QUICK MATCH':pair.map(c=>c.name).join(' / ')} · BEST OF THREE</div>
     </div>
     <div className="slots" aria-live="polite">
       {[side,rival==='found'?other:null].map((fighter,i)=>

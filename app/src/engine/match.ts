@@ -1,6 +1,7 @@
 import { lines, outcome, play, score, type Round } from './rules'
 import { pick, seeded } from './bots'
-import q from '../data/lines.json'
+import {pairLines} from '../coins'
+const q=pairLines(0,1)
 
 type Recording = {bonk:number[], pengu:number[], source:string, start:number}
 export const duration = {pick:4000, candle:20000, reveal:2000, done:0}

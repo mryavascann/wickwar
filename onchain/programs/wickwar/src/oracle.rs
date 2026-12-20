@@ -3,8 +3,6 @@ use anchor_lang::prelude::*;
 use crate::MeasurementError;
 
 pub const ORACLE_PROGRAM_ID: Pubkey = pubkey!("PriCems5tHihc6UDXDjzjeawomAwBduWMGAi8ZUjppd");
-pub const BONK_FEED: Pubkey = pubkey!("4WWpu2fva3uZjmZS95fezYFfoydmYi3PU7ApnqG9cYss");
-pub const PENGU_FEED: Pubkey = pubkey!("4guYu7di8tSfFgt7hWntxr2v4ZJLf6yp4X8Dq7ECEbqW");
 const FEED_DISCRIMINATOR: [u8; 8] = [234, 161, 14, 36, 172, 239, 15, 232];
 const MAX_AGE_SECONDS: i64 = 3;
 
@@ -83,4 +81,26 @@ pub fn scaled(n: i64, exp: i32) -> Option<i64> {
 }
 pub fn fresh_pair(now: i64, a: i64, b: i64) -> bool {
     is_fresh(now, a) && is_fresh(now, b) && a.abs_diff(b) <= 2
+}
+
+#[cfg(test)]
+pub(super) fn test_feed_data(feed: Pubkey, price: i64, time: i64) -> Vec<u8> {
+    let update = OraclePriceUpdate {
+        write_authority: Pubkey::default(),
+        verification_level: VerificationLevel::Full,
+        price_message: PriceFeedMessage {
+            feed_id: feed.to_bytes(),
+            price,
+            conf: 1,
+            exponent: 8,
+            publish_time: time,
+            prev_publish_time: time - 1,
+            ema_price: price,
+            ema_conf: 1,
+        },
+        posted_slot: 1,
+    };
+    let mut bytes = FEED_DISCRIMINATOR.to_vec();
+    update.serialize(&mut bytes).unwrap();
+    bytes
 }

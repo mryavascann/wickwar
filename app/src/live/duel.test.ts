@@ -315,3 +315,23 @@ test('a changed rival stake cannot be signed and leaves the lobby available',asy
   expect(visitor.address).toEqual(addr)
   expect(net.send).toHaveBeenCalledOnce()
 })
+
+test('a WIF guest joins a POPCAT quick offer without using its default BONK stake',async()=>{
+  vi.clearAllMocks()
+  const {coins}=await import('../coins')
+  const {bytes,session,wallet,l1,tee,addr}=setup()
+  bytes.set(ix.MINTS[3].toBytes(),136)
+  bytes.set(ix.MINTS[0].toBytes(),168)
+  bytes.writeBigUInt64LE(400n,200)
+  bytes.writeBigUInt64LE(100n,208)
+  bytes.writeBigUInt64LE(300n,297+16)
+  const visitor=new Duel({...wallet,publicKey:ix.PROGRAM},session,l1,tee)
+  vi.mocked(net.quote).mockResolvedValueOnce([100n,200n,300n,400n])
+  coins[2].playable=coins[3].playable=true
+  try{
+    await visitor.joinRival(addr,ix.MINTS[2],300n)
+    const items=vi.mocked(net.send).mock.calls[0][2]
+    expect(items.at(-2)!.keys[2].pubkey).toEqual(ix.MINTS[2])
+    expect(items.slice(1,3).map(i=>i.keys[3].pubkey)).toEqual(ix.MINTS.slice(2,4))
+  }finally{coins[2].playable=coins[3].playable=false}
+})

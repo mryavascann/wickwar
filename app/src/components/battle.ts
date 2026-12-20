@@ -1,12 +1,13 @@
 import type { Round } from '../engine/rules'
 import { clips } from '../scene/timeline'
-import type { Side } from './Fighter'
+import {byName,trial,type Side} from '../coins'
 
-export function battle(side:Side, round?:Round) {
+export function battle(side:Side, round?:Round, rival:Side=trial.find(c=>c.name!==side)!.name) {
   const rivalWins = round?.winner === -1
-  const attacker = rivalWins ? (side === 'BONK' ? 'PENGU' : 'BONK') : side
+  const attacker = rivalWins ? rival : side
   const line = round ? (rivalWins ? round.b : round.a) : 3
   const clip = Object.values(clips).find(c =>
-    c.attacker === attacker.toLowerCase() && c.line === line && c.counter === rivalWins)!
-  return {move:clip.move, miss:round?.winner === 0, idle:!round}
+    c.attacker === byName(attacker).character && c.line === line && c.counter === rivalWins)!
+  const defender=byName(rivalWins?side:rival).character
+  return {...(defender===clip.defender?{}:{defender}),move:clip.move, miss:round?.winner === 0, idle:!round}
 }

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import {trial,trialPair} from './coins'
 import { Fighter, type Side } from './components/Fighter'
 import { Chart, keys, label } from './components/Chart'
 import { battle } from './components/battle'
@@ -89,7 +90,7 @@ function App(){
     setHelp(false)
     setGame(start(recordings[Math.floor(Math.random()*recordings.length)],Math.floor(Math.random()*2**32)))
   }
-  const opponent = side==='BONK'?'PENGU':'BONK'
+  const opponent = trial.find(c=>c.name!==side)!.name
   const [a,b] = score(rounds)
   const shown = phase==='reveal'||phase==='done'
   const selected = game && phase==='pick' && auto ? suggested(game) : game?.line ?? null
@@ -120,7 +121,7 @@ function App(){
         </section> : <>
           <div className="status" aria-live="polite">
             <b className={shown && last?.hitA?'hit':''}>{selected===null?'—':label(selected)} {shown && hit(last!.hitA)}</b>
-            <strong>{shown?verdict(last!.winner):phase==='pick'?'Pick a line':'BONK / PENGU'} {!shown && Math.ceil((duration[game.phase]-game.elapsed)/1000)+'s'}</strong>
+            <strong>{shown?verdict(last!.winner):phase==='pick'?'Pick a line':trialPair} {!shown && Math.ceil((duration[game.phase]-game.elapsed)/1000)+'s'}</strong>
             <b className={shown && last?.hitB?'hit':''}>{shown?label(game.bot!)+' '+hit(last!.hitB):'?'}</b>
           </div>
           <div className={shown?'arena reveal':'arena'}>

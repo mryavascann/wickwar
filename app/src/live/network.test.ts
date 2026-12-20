@@ -140,3 +140,31 @@ describe('wallet additions', () => {
     expect(rpc.sendRawTransaction).not.toHaveBeenCalled()
   })
 })
+
+test('quotes enabled feeds at permanent indices, including a gap and nine decimals',async()=>{
+  const {playable,coins}=await import('../coins')
+  const {FEEDS}=await import('./transactions')
+  const {quote}=await import('./network')
+  const owner=new PublicKey('PriCems5tHihc6UDXDjzjeawomAwBduWMGAi8ZUjppd')
+  const clock=Buffer.alloc(40)
+  clock.writeBigInt64LE(42n,32)
+  const getMultipleAccountsInfo=vi.fn(async(keys:PublicKey[])=>[
+    ...keys.slice(0,-1).map(key=>{
+      const data=Buffer.alloc(133)
+      data.set([234,161,14,36,172,239,15,232])
+      data[40]=1
+      data.set(key.toBytes(),41)
+      data.writeBigInt64LE(50_000_000n,73)
+      data.writeInt32LE(8,89)
+      data.writeBigInt64LE(42n,93)
+      data.writeBigUInt64LE(1n,125)
+      return {owner,data}
+    }),{data:clock}])
+  playable.push(coins[3])
+  try{
+    const amounts=await quote({getMultipleAccountsInfo} as unknown as Connection)
+    expect(amounts[3]).toBe(2_000_000_000n)
+    expect(amounts[2]).toBeUndefined()
+    expect(getMultipleAccountsInfo.mock.calls[0][0].slice(0,-1)).toEqual([FEEDS[0],FEEDS[1],FEEDS[3]])
+  }finally{playable.pop()}
+})

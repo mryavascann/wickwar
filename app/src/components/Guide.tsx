@@ -1,9 +1,10 @@
 ﻿import {useEffect,useState} from 'react'
 import type {Side} from './Fighter'
+import {trialPair} from '../coins'
 import {Pose} from './Select'
 
 const steps=[
-  'Watch the BONK / PENGU chart. Each round is one 20-second candle from a recorded market.',
+  'Watch the '+trialPair+' chart. Each round is one 20-second candle from a recorded market.',
   'Pick a line. The farther it is, the harder you hit and the harder it is to reach.',
   'Each line burns after one use. Save a strong move for the next round.',
   'If the price touches your line, you hit. Both hit? The farther line wins.',

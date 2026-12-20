@@ -38,7 +38,8 @@ test('counts all eligible rooms by guest mint in a single request',async ()=>{
   expect(rooms.filter(room=>room.guestMint.equals(MINTS[1]))).toHaveLength(3)
 })
 
-test('requests waiting rooms and returns only the two newest eligible rivals',async ()=>{
+test('requests waiting rooms and returns only the two oldest eligible rivals',async ()=>{
+  const oldest=waitingRoom(key(9),now-900)
   const newest=waitingRoom(key(3),now-9)
   const next=waitingRoom(key(4),now-40)
   const wrongMint=waitingRoom(key(5),now-1,MINTS[1],MINTS[0])
@@ -48,11 +49,11 @@ test('requests waiting rooms and returns only the two newest eligible rivals',as
   const getProgramAccounts=vi.fn().mockResolvedValue([
     next, wrongMint, own, badTag,
     waitingRoom(key(7),now-1,MINTS[0],MINTS[1],11),
-    waitingRoom(key(8),now-901), waitingRoom(key(9),now-900),
+    waitingRoom(key(8),now-901), oldest,
     waitingRoom(key(10),now+1), waitingRoom(key(11),now-1,key(12)), newest,
   ])
   await expect(findRivals({getProgramAccounts},player,MINTS[1],now)).resolves.toEqual([
-    {address:newest.pubkey,rival:key(3),rivalMint:MINTS[0],stake:12345n,guestStake:67890n,createdAt:now-9},
+    {address:oldest.pubkey,rival:key(9),rivalMint:MINTS[0],stake:12345n,guestStake:67890n,createdAt:now-900},
     {address:next.pubkey,rival:key(4),rivalMint:MINTS[0],stake:12345n,guestStake:67890n,createdAt:now-40},
   ])
   expect(getProgramAccounts).toHaveBeenCalledWith(PROGRAM,{filters:[
@@ -74,4 +75,18 @@ test('reports RPC refusal with a short create option',async ()=>{
   const getProgramAccounts=vi.fn().mockRejectedValue(Error('Method disabled'))
   await expect(findRivals({getProgramAccounts},player,MINTS[1],now))
     .rejects.toThrow('Rival search is unavailable. You can still create a duel.')
+})
+
+test('quick rooms offer only enabled, approved alternatives and skip the host coin',async()=>{
+  const {playable,coins}=await import('../coins')
+  const room=waitingRoom(key(9),now-10)
+  // The first three opening rows temporarily carry six little-endian offers.
+  room.account.data.writeBigUInt64LE(99n,297+2*8)
+  const rpc={getProgramAccounts:vi.fn().mockResolvedValue([room,waitingRoom(key(7),now-20,MINTS[4])])}
+  expect(await openRooms(rpc,player,now)).toHaveLength(1)
+  playable.push(coins[2])
+  try{
+    expect(await findRivals(rpc,player,MINTS[2],now)).toMatchObject([{guestStake:99n,rival:key(9)}])
+    expect(await findRivals(rpc,player,MINTS[0],now)).toEqual([])
+  }finally{playable.pop()}
 })

@@ -3,7 +3,11 @@ use super::*;
 #[test]
 fn host_funds_half_of_three_sessions_in_addition_to_crank_costs() {
     assert_eq!(HOST_SHARE * 2, 3 * 3_000_000);
-    let (metas, data) = scheduled_tick(Pubkey::new_unique(), Pubkey::default());
+    let (metas, data) = scheduled_tick(
+        Pubkey::new_unique(),
+        Pubkey::default(),
+        coins::feeds([0, 1]),
+    );
     let bytes = crank_account_size(region_len_for(metas.len(), data.len()));
     // Keep the offline e2e funding check in sync with Hydra and the SDK.
     assert_eq!(
@@ -150,7 +154,12 @@ fn the_match_starts_once_both_players_are_ready() {
 
 #[test]
 fn a_player_who_never_presses_ready_loses_to_the_one_who_did() {
-    for (ready, result) in [(1, engine::A), (2, engine::B), (0, engine::INVALID), (3, engine::INVALID)] {
+    for (ready, result) in [
+        (1, engine::A),
+        (2, engine::B),
+        (0, engine::INVALID),
+        (3, engine::INVALID),
+    ] {
         let mut room = Room {
             a: Pubkey::new_unique(),
             b: Pubkey::new_unique(),
@@ -159,8 +168,15 @@ fn a_player_who_never_presses_ready_loses_to_the_one_who_did() {
             ..Room::default()
         };
         room.close_unstarted();
-        assert_eq!((room.phase, room.game.phase, room.game.result), (engine::DONE, engine::DONE, result));
-        let reason = if result == engine::INVALID { engine::TIMEOUT } else { 0 };
+        assert_eq!(
+            (room.phase, room.game.phase, room.game.result),
+            (engine::DONE, engine::DONE, result)
+        );
+        let reason = if result == engine::INVALID {
+            engine::TIMEOUT
+        } else {
+            0
+        };
         assert_eq!(room.game.invalid_reason, reason);
     }
 }
@@ -168,11 +184,15 @@ fn a_player_who_never_presses_ready_loses_to_the_one_who_did() {
 #[test]
 fn get_ready_discriminator_matches_the_client() {
     use anchor_lang::Discriminator;
-    assert_eq!(instruction::GetReady::DISCRIMINATOR, [1, 199, 37, 96, 77, 105, 46, 215]);
+    assert_eq!(
+        instruction::GetReady::DISCRIMINATOR,
+        [1, 199, 37, 96, 77, 105, 46, 215]
+    );
 }
 
 const FAUCET: [u8; 8] = [0, 98, 59, 30, 144, 142, 113, 12];
 const INIT_TEST_MINTS: [u8; 8] = [98, 134, 132, 253, 65, 197, 247, 16];
+const INIT_TEST_MINT: [u8; 8] = [198, 133, 84, 4, 251, 120, 196, 183];
 
 #[cfg(not(feature = "mainnet"))]
 #[test]
@@ -180,18 +200,27 @@ fn test_mints_and_faucet_are_devnet_only() {
     use anchor_lang::Discriminator;
     assert_eq!(instruction::Faucet::DISCRIMINATOR, FAUCET);
     assert_eq!(instruction::InitTestMints::DISCRIMINATOR, INIT_TEST_MINTS);
-    assert!(drip::amount(2).is_err());
+    assert_eq!(instruction::InitTestMint::DISCRIMINATOR, INIT_TEST_MINT);
     assert!(drip::amount(255).is_err());
     drip::enabled().unwrap();
-    assert_eq!(drip::amount(0).unwrap(), 10_000_000 * 100_000);
-    assert_eq!(drip::amount(1).unwrap(), 10_000 * 1_000_000);
+    let amounts = [10_000_000, 10_000, 173, 818, 301, 75_308];
+    let decimals = [5, 6, 6, 9, 6, 5];
+    for (i, (&amount, &decimal)) in amounts.iter().zip(&decimals).enumerate() {
+        let (mint, _) = Pubkey::find_program_address(&[b"test_mint", &[i as u8]], &crate::ID);
+        assert_eq!(coins::COINS[i].mint(), mint);
+        assert_eq!(coins::test_decimals(i as u8).unwrap(), decimal);
+        assert_eq!(
+            drip::amount(i as u8).unwrap(),
+            amount * 10u64.pow(decimal.into())
+        );
+    }
 }
 
 #[cfg(feature = "mainnet")]
 #[test]
 fn mainnet_program_has_no_faucet_instructions() {
     let missing = anchor_lang::error::ErrorCode::InstructionFallbackNotFound as u32;
-    for discriminator in [FAUCET, INIT_TEST_MINTS] {
+    for discriminator in [FAUCET, INIT_TEST_MINTS, INIT_TEST_MINT] {
         let data = [&discriminator[..], &[0]].concat();
         let error = entry(&crate::ID, &[], &data).unwrap_err();
         assert_eq!(error, ProgramError::Custom(missing));
@@ -210,23 +239,118 @@ fn faucet_requires_the_callers_ata() {
     assert!(drip::check_destination(caller, mint, Pubkey::new_unique()).is_err());
 }
 
+#[cfg(not(feature = "mainnet"))]
+#[test]
+fn an_existing_test_mint_can_be_initialized_again_without_resetting_it() {
+    use anchor_lang::solana_program::{program_option::COption, program_pack::Pack};
+    use anchor_spl::token::spl_token::state::Mint;
+
+    let key = coins::COINS[3].mint();
+    let mut data = [0; Mint::LEN];
+    assert!(!drip::initialized(&data, key, 9).unwrap());
+
+    let mint = Mint {
+        mint_authority: COption::Some(key),
+        supply: 2_000_000,
+        decimals: 9,
+        is_initialized: true,
+        freeze_authority: COption::None,
+    };
+    Mint::pack(mint, &mut data).unwrap();
+    assert!(drip::initialized(&data, key, 9).unwrap());
+    assert_eq!(Mint::unpack(&data).unwrap().supply, 2_000_000);
+    assert!(drip::initialized(&data, key, 6).is_err());
+    assert!(drip::initialized(&data, Pubkey::new_unique(), 9).is_err());
+}
+
 #[test]
 fn room_mint_pairs() {
-    let bonk = pubkey!("DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263");
-    let pengu = pubkey!("2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv");
+    let mints = coins::COINS.map(|coin| coin.mint());
     let other = Pubkey::new_unique();
     let another = Pubkey::new_unique();
-    assert!(funds::valid_pair(bonk, pengu));
-    assert!(funds::valid_pair(pengu, bonk));
-    for mint in [bonk, pengu, other] {
+    for (i, mint) in mints.into_iter().enumerate() {
         assert!(!funds::valid_pair(mint, mint));
+        assert!(!funds::valid_pair(mint, other));
+        assert!(!funds::valid_pair(other, mint));
+        for (j, &guest) in mints.iter().enumerate().skip(i + 1) {
+            assert!(funds::valid_pair(mint, guest));
+            assert!(funds::valid_pair(guest, mint));
+            assert_eq!(coins::pair_for(mint, guest), Some([i, j]));
+            assert_eq!(coins::pair_for(guest, mint), Some([i, j]));
+        }
     }
-    for (a, b) in [(bonk, other), (other, pengu), (other, another)] {
-        #[cfg(feature = "mainnet")]
-        assert!(!funds::valid_pair(a, b));
-        #[cfg(not(feature = "mainnet"))]
-        assert!(funds::valid_pair(a, b));
+    assert!(!funds::valid_pair(other, other));
+    assert_eq!(
+        funds::valid_pair(other, another),
+        !cfg!(feature = "mainnet")
+    );
+}
+
+#[test]
+fn quick_room_honors_the_approved_stake_for_each_guest() {
+    let [bonk, pengu, wif, popcat, _, mew] = coins::COINS.map(|coin| coin.mint());
+    let mut room = Room {
+        mint_a: bonk,
+        mint_b: pengu,
+        stake: [5, 7],
+        phase: WAITING,
+        ..Default::default()
+    };
+    assert_eq!(room.join_stake(pengu).unwrap(), 7);
+    assert!(room.join_stake(wif).is_err());
+    assert!(room.join_stake(Pubkey::new_unique()).is_err());
+    assert!(room.set_quick_stakes([5, 0, 1, 0, 0, 0]).is_err());
+    assert!(room.set_quick_stakes([0, 7, 1, 0, 0, 0]).is_err());
+    room.set_quick_stakes([5, 7, u64::MAX, 9, 0, 0]).unwrap();
+    assert_eq!(room.join_stake(pengu).unwrap(), 7);
+    assert_eq!(room.join_stake(wif).unwrap(), u64::MAX);
+    assert!(room.join_stake(bonk).is_err());
+    assert!(room.join_stake(mew).is_err());
+    assert!(room.join_stake(Pubkey::new_unique()).is_err());
+    room.record_join(popcat, 9);
+    assert_eq!((room.mint_b, room.stake[1]), (popcat, 9));
+    assert_eq!(room.game.open, [[0, 0]; 4]);
+}
+
+#[test]
+fn quick_room_wire_format_matches_the_client() {
+    use anchor_lang::{InstructionData, ToAccountMetas};
+
+    let args = instruction::CreateQuick {
+        stakes: [9, 81, 172, 0, 301, u64::MAX],
+        session: Pubkey::new_unique(),
+    };
+    let data = args.data();
+    assert_eq!(&data[..8], &[197, 209, 180, 167, 186, 147, 18, 28]);
+    for (bytes, stake) in data[8..56].chunks_exact(8).zip(args.stakes) {
+        assert_eq!(bytes, &stake.to_le_bytes());
     }
+    assert_eq!(&data[56..], args.session.as_ref());
+    let [a, room, mint_a, mint_b, source_a, vault_a, choice_a, token_program, system_program] =
+        core::array::from_fn(|_| Pubkey::new_unique());
+    let standard = accounts::CreateRoom {
+        a,
+        room,
+        mint_a,
+        mint_b,
+        source_a,
+        vault_a,
+        choice_a,
+        token_program,
+        system_program,
+    };
+    let quick = accounts::CreateQuick {
+        a,
+        room,
+        mint_a,
+        mint_b,
+        source_a,
+        vault_a,
+        choice_a,
+        token_program,
+        system_program,
+    };
+    assert_eq!(quick.to_account_metas(None), standard.to_account_metas(None));
 }
 
 #[test]
@@ -285,7 +409,11 @@ fn room_roundtrip() {
 }
 #[test]
 fn tick_layout() {
-    let (m, d) = scheduled_tick(Pubkey::new_unique(), Pubkey::new_unique());
+    let (m, d) = scheduled_tick(
+        Pubkey::new_unique(),
+        Pubkey::new_unique(),
+        coins::feeds([0, 1]),
+    );
     assert_eq!(m.len(), 12);
     assert_eq!(d, crate::instruction::Tick::DISCRIMINATOR);
 }
@@ -315,6 +443,56 @@ fn league_counts_one_decisive_result_per_pair() {
     assert_eq!(l.record(&mut Pair { counted: false }, &r).unwrap(), None);
     assert_eq!(l.share([0, 1], [999, 999]).unwrap(), [50, 100]);
     assert_eq!(l.wins, [0, 2]);
+}
+
+#[test]
+fn new_duel_pair_has_its_own_league_player_and_pools() {
+    let [bonk, pengu, wif, popcat, _, _] = coins::COINS.map(|coin| coin.mint());
+    let player = Pubkey::new_unique();
+    let mut room = Room {
+        a: player,
+        mint_a: wif,
+        mint_b: popcat,
+        ..Room::default()
+    };
+    room.game.result = engine::A;
+    let week = room.week().to_le_bytes();
+    let address = |seeds: &[&[u8]]| Pubkey::find_program_address(seeds, &crate::ID).0;
+    let league = |[lo, hi]: [Pubkey; 2]| address(&[b"league", &week, lo.as_ref(), hi.as_ref()]);
+    let record = |[lo, hi]: [Pubkey; 2]| {
+        address(&[b"player", &week, lo.as_ref(), hi.as_ref(), player.as_ref()])
+    };
+    let pool = |a: Pubkey, b: Pubkey, mint: Pubkey| {
+        address(&[
+            b"pool",
+            &week,
+            pool_pair_seed(&a, &b, 0),
+            pool_pair_seed(&a, &b, 1),
+            mint.as_ref(),
+        ])
+    };
+    let legacy = ordered(bonk, pengu);
+    let new_pair = room.coins();
+    let mut leagues = std::collections::HashMap::from([
+        (league(legacy), League::default()),
+        (league(new_pair), League::default()),
+    ]);
+    let win_index = leagues
+        .get_mut(&league(room.coins()))
+        .unwrap()
+        .record(&mut Pair { counted: false }, &room)
+        .unwrap()
+        .unwrap();
+    assert_eq!(leagues[&league(new_pair)].wins[win_index], 1);
+    assert_eq!(leagues[&league(legacy)].wins, [0, 0]);
+    assert_ne!(record(new_pair), record(legacy));
+    assert_eq!(
+        pool(bonk, pengu, bonk),
+        address(&[b"pool", &week, bonk.as_ref()])
+    );
+    assert_ne!(pool(bonk, wif, bonk), pool(bonk, pengu, bonk));
+    assert_ne!(pool(bonk, wif, wif), pool(wif, popcat, wif));
+    assert_eq!(pool(wif, popcat, wif), pool(popcat, wif, wif));
 }
 
 #[test]
@@ -394,13 +572,66 @@ fn vault_donations_cannot_block_closure_or_change_the_fee() {
 
 #[test]
 fn oracle_addresses_are_price_feeds() {
-    for (id, expected) in [(b"9".as_slice(), BONK_FEED), (b"97".as_slice(), PENGU_FEED)] {
+    for (id, coin) in ["9", "97", "10", "130", "182", "137"]
+        .into_iter()
+        .zip(coins::COINS)
+    {
         let (derived, _) = Pubkey::find_program_address(
-            &[b"price_feed", b"pyth-lazer", id],
+            &[b"price_feed", b"pyth-lazer", id.as_bytes()],
             &oracle::ORACLE_PROGRAM_ID,
         );
-        assert_eq!(derived, expected);
+        assert_eq!(derived, coin.feed);
     }
+}
+
+#[test]
+fn wrong_feed_cannot_advance_the_tick_and_fresh_prices_follow_coin_order() {
+    let [wif_feed, popcat_feed] = coins::feeds([2, 3]);
+    let [bonk_feed, _] = coins::feeds([0, 1]);
+    let mint_a = coins::COINS[3].mint();
+    let mint_b = coins::COINS[2].mint();
+    let mut room = Room {
+        mint_a,
+        mint_b,
+        phase: engine::SELECT,
+        game: engine::Game::start(0, 0).into(),
+        ..Default::default()
+    };
+    let mut seats = [engine::ChoiceState::default(); 2];
+    let before = seats;
+    let now = Clock {
+        slot: engine::SELECT_SLOTS,
+        unix_timestamp: engine::SELECT_SECONDS,
+        ..Clock::default()
+    };
+    let mut balances = [0; 3];
+    let [wif_balance, popcat_balance, bonk_balance] = &mut balances;
+    let mut wif_data = oracle::test_feed_data(wif_feed, 125, now.unix_timestamp);
+    let mut popcat_data = oracle::test_feed_data(popcat_feed, 25, now.unix_timestamp);
+    let mut bonk_data = oracle::test_feed_data(bonk_feed, 5, now.unix_timestamp);
+    let feed = |key, balance, data| {
+        AccountInfo::new(
+            key,
+            false,
+            false,
+            balance,
+            data,
+            &oracle::ORACLE_PROGRAM_ID,
+            false,
+        )
+    };
+    let wif = feed(&wif_feed, wif_balance, &mut wif_data);
+    let popcat = feed(&popcat_feed, popcat_balance, &mut popcat_data);
+    let bonk = feed(&bonk_feed, bonk_balance, &mut bonk_data);
+
+    for feeds in [[&bonk, &popcat], [&popcat, &wif]] {
+        assert!(advance_tick(&mut room, &mut seats, &now, feeds).is_err());
+        assert_eq!((room.phase, room.game.tick_count), (engine::SELECT, 0));
+        assert_eq!(seats, before);
+    }
+    assert!(advance_tick(&mut room, &mut seats, &now, [&wif, &popcat]).unwrap());
+    assert_eq!(room.phase, engine::CANDLE);
+    assert_eq!(room.game.open[0], [1_250_000, 250_000]);
 }
 
 #[test]
@@ -408,7 +639,8 @@ fn hydra_schedule_matches_anchor_metas() {
     use anchor_lang::ToAccountMetas;
     let room = Pubkey::new_unique();
     let crank = Pubkey::new_unique();
-    let (m, _) = scheduled_tick(room, crank);
+    let [feed_a, feed_b] = coins::feeds([2, 3]);
+    let (m, _) = scheduled_tick(room, crank, [feed_a, feed_b]);
     let choice =
         |n: u8| Pubkey::find_program_address(&[b"choice", room.as_ref(), &[n]], &crate::ID).0;
     let expected = crate::accounts::Tick {
@@ -416,8 +648,8 @@ fn hydra_schedule_matches_anchor_metas() {
         choice_a: choice(0),
         choice_b: choice(1),
         instructions_sysvar: Instructions::id(),
-        bonk: BONK_FEED,
-        pengu: PENGU_FEED,
+        feed_a,
+        feed_b,
         crank,
         vault: EPHEMERAL_VAULT_ID,
         magic_program: MAGIC_PROGRAM_ID,

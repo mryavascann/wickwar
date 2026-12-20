@@ -17,9 +17,36 @@ fn winner(label: &Value) -> u8 {
 
 #[test]
 fn thresholds_match_spec() {
-    let lines: [i32; 3] = serde_json::from_str(include_str!("../../../spec/lines.json")).unwrap();
-    assert_eq!(UP, lines);
-    assert_eq!(DOWN, lines);
+    let lines: std::collections::BTreeMap<String, [i32; 3]> =
+        serde_json::from_str(include_str!("../../../spec/lines.json")).unwrap();
+    assert_eq!(lines.len(), 15);
+    for i in 0..6 {
+        for j in i + 1..6 {
+            assert_eq!(pair_lines(i, j), lines[&format!("{i}-{j}")]);
+        }
+    }
+    assert_eq!(pair_lines(0, 1), UP);
+    assert_eq!(pair_lines(0, 1), DOWN);
+}
+
+#[test]
+fn candle_scoring_uses_the_pair_thresholds_it_receives() {
+    let mut game = Game::start(0, 0);
+    let mut choices = [ChoiceState::default(); 2];
+    assert!(game.choose(&mut choices[0], 1, 1, 1));
+    assert!(game.tick(&mut choices, S, T, OPEN));
+    let thresholds = [200, 400, 600];
+    assert!(game.tick_with_thresholds(
+        &mut choices,
+        S + CANDLE_SLOTS,
+        T + 1,
+        Some([1_000_150, 1_000_000]),
+        thresholds,
+        thresholds,
+    ));
+    assert_eq!(game.high[0], 150);
+    assert_eq!(game.hits[0], [false, true]);
+    assert_eq!(game.winners[0], B);
 }
 
 #[test]

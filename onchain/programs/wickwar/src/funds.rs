@@ -1,33 +1,73 @@
 use super::*;
 use anchor_spl::token::{self, Mint, Token, TokenAccount, Transfer};
 
-#[derive(Accounts)]
-#[instruction(stake:[u64;2],session:Pubkey)]
-pub struct CreateRoom<'info> {
-    #[account(mut)]
-    pub a: Signer<'info>,
-    #[account(init,payer=a,space=8+Room::INIT_SPACE,seeds=[b"room",a.key().as_ref(),session.as_ref()],bump)]
-    pub room: Box<Account<'info, Room>>,
+// Both instructions have the same accounts, with session at different offsets.
+macro_rules! create_accounts {
+    ($name:ident, $stakes:ident: $ty:ty) => {
+        #[derive(Accounts)]
+        #[instruction($stakes: $ty, session: Pubkey)]
+        pub struct $name<'info> {
+            #[account(mut)]
+            pub a: Signer<'info>,
+            #[account(init,payer=a,space=8+Room::INIT_SPACE,seeds=[b"room",a.key().as_ref(),session.as_ref()],bump)]
+            pub room: Box<Account<'info, Room>>,
+            pub mint_a: Box<Account<'info, Mint>>,
+            pub mint_b: Box<Account<'info, Mint>>,
+            #[account(mut,constraint=source_a.owner==a.key(),constraint=source_a.mint==mint_a.key())]
+            pub source_a: Box<Account<'info, TokenAccount>>,
+            #[account(init,payer=a,token::mint=mint_a,token::authority=room,seeds=[b"vault",room.key().as_ref(),&[0]],bump)]
+            pub vault_a: Box<Account<'info, TokenAccount>>,
+            #[account(init,payer=a,space=8+Choice::INIT_SPACE,seeds=[b"choice",room.key().as_ref(),&[0]],bump)]
+            pub choice_a: Account<'info, Choice>,
+            pub token_program: Program<'info, Token>,
+            pub system_program: Program<'info, System>,
+        }
 
-    pub mint_a: Box<Account<'info, Mint>>,
-    pub mint_b: Box<Account<'info, Mint>>,
-    #[account(mut,constraint=source_a.owner==a.key(),constraint=source_a.mint==mint_a.key())]
-    pub source_a: Box<Account<'info, TokenAccount>>,
-    #[account(init,payer=a,token::mint=mint_a,token::authority=room,seeds=[b"vault",room.key().as_ref(),&[0]],bump)]
-    pub vault_a: Box<Account<'info, TokenAccount>>,
-    #[account(init,payer=a,space=8+Choice::INIT_SPACE,seeds=[b"choice",room.key().as_ref(),&[0]],bump)]
-    pub choice_a: Account<'info, Choice>,
-    pub token_program: Program<'info, Token>,
-    pub system_program: Program<'info, System>,
+        impl<'info> $name<'info> {
+            fn fund(&mut self, stake: [u64; 2], session: Pubkey) -> Result<()> {
+                fund_room(
+                    RoomFunding {
+                        a: &self.a,
+                        room: &mut self.room,
+                        mint_a: &self.mint_a,
+                        mint_b: &self.mint_b,
+                        source_a: &self.source_a,
+                        vault_a: &self.vault_a,
+                        choice_a: &mut self.choice_a,
+                        token_program: &self.token_program,
+                        system_program: &self.system_program,
+                    },
+                    stake,
+                    session,
+                )
+            }
+        }
+    };
 }
+
+create_accounts!(CreateRoom, stake: [u64; 2]);
+create_accounts!(CreateQuick, stakes: [u64; 6]);
+
+struct RoomFunding<'a, 'info> {
+    a: &'a Signer<'info>,
+    room: &'a mut Account<'info, Room>,
+    mint_a: &'a Account<'info, Mint>,
+    mint_b: &'a Account<'info, Mint>,
+    source_a: &'a Account<'info, TokenAccount>,
+    vault_a: &'a Account<'info, TokenAccount>,
+    choice_a: &'a mut Account<'info, Choice>,
+    token_program: &'a Program<'info, Token>,
+    system_program: &'a Program<'info, System>,
+}
+
 #[derive(Accounts)]
 pub struct JoinRoom<'info> {
     #[account(mut)]
     pub b: Signer<'info>,
-    #[account(mut,has_one=mint_b)]
+    #[account(mut)]
     pub room: Box<Account<'info, Room>>,
     pub mint_b: Box<Account<'info, Mint>>,
-    #[account(mut,constraint=source_b.owner==b.key(),constraint=source_b.mint==room.mint_b)]
+    #[account(mut,constraint=source_b.owner==b.key(),constraint=source_b.mint==mint_b.key())]
     pub source_b: Box<Account<'info, TokenAccount>>,
     #[account(init,payer=b,token::mint=mint_b,token::authority=room,seeds=[b"vault",room.key().as_ref(),&[1]],bump)]
     pub vault_b: Box<Account<'info, TokenAccount>>,
@@ -80,9 +120,9 @@ pub struct Settle<'info> {
     #[account(mut,constraint=bb.owner==room.b,constraint=bb.mint==room.mint_b)]
     pub bb: Box<Account<'info, TokenAccount>>,
 
-    #[account(init_if_needed,payer=payer,token::mint=mint_a,token::authority=pool_a,seeds=[b"pool".as_ref(),&room.week().to_le_bytes(),mint_a.key().as_ref()],bump)]
+    #[account(init_if_needed,payer=payer,token::mint=mint_a,token::authority=pool_a,seeds=[b"pool".as_ref(),&room.week().to_le_bytes(),pool_pair_seed(&room.mint_a,&room.mint_b,0),pool_pair_seed(&room.mint_a,&room.mint_b,1),mint_a.key().as_ref()],bump)]
     pub pool_a: Box<Account<'info, TokenAccount>>,
-    #[account(init_if_needed,payer=payer,token::mint=mint_b,token::authority=pool_b,seeds=[b"pool".as_ref(),&room.week().to_le_bytes(),mint_b.key().as_ref()],bump)]
+    #[account(init_if_needed,payer=payer,token::mint=mint_b,token::authority=pool_b,seeds=[b"pool".as_ref(),&room.week().to_le_bytes(),pool_pair_seed(&room.mint_a,&room.mint_b,0),pool_pair_seed(&room.mint_a,&room.mint_b,1),mint_b.key().as_ref()],bump)]
     pub pool_b: Box<Account<'info, TokenAccount>>,
 
     #[account(init_if_needed,payer=payer,space=8+League::INIT_SPACE,seeds=[b"league".as_ref(),&room.week().to_le_bytes(),room.coins()[0].as_ref(),room.coins()[1].as_ref()],bump)]
@@ -130,17 +170,15 @@ fn send<'i>(
 }
 
 pub(super) fn valid_pair(a: Pubkey, b: Pubkey) -> bool {
-    const BONK: Pubkey = pubkey!("DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263");
-    const PENGU: Pubkey = pubkey!("2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv");
-    if cfg!(feature = "mainnet") {
-        (a == BONK && b == PENGU) || (a == PENGU && b == BONK)
-    } else {
-        // Pools are mint-scoped. Never share the live test pair's fees with
-        // another league. Disposable E2E pairs use fresh unrelated mints.
-        let live =
-            [0u8, 1].map(|i| Pubkey::find_program_address(&[b"test_mint", &[i]], &crate::ID).0);
-        a != b && live.contains(&a) == live.contains(&b)
+    coins::pair_for(a, b).is_some()
+}
+
+pub(super) fn pool_pair_seed<'a>(a: &'a Pubkey, b: &'a Pubkey, slot: usize) -> &'a [u8] {
+    // Empty seeds preserve the existing BONK/PENGU and disposable E2E pools.
+    if coins::pair_for(*a, *b) == Some([0, 1]) {
+        return &[];
     }
+    [a.min(b), a.max(b)][slot].as_ref()
 }
 
 pub(super) fn room_top_up(crank_rent: u64) -> u64 {
@@ -148,12 +186,23 @@ pub(super) fn room_top_up(crank_rent: u64) -> u64 {
 }
 
 pub fn create(c: &mut CreateRoom, stake: [u64; 2], session: Pubkey) -> Result<()> {
-    if !valid_pair(c.mint_a.key(), c.mint_b.key()) {
+    c.fund(stake, session)
+}
+
+pub fn create_quick(c: &mut CreateQuick, stakes: [u64; 6], session: Pubkey) -> Result<()> {
+    let a = coins::checked_index(c.mint_a.key())?;
+    let b = coins::checked_index(c.mint_b.key())?;
+    c.fund([stakes[a], stakes[b]], session)?;
+    c.room.set_quick_stakes(stakes)
+}
+
+fn fund_room(c: RoomFunding, stake: [u64; 2], session: Pubkey) -> Result<()> {
+    let pair = coins::pair_for(c.mint_a.key(), c.mint_b.key()).ok_or_else(|| {
         #[cfg(feature = "mainnet")]
-        return err!(MeasurementError::InvalidMintPair);
+        return error!(MeasurementError::InvalidMintPair);
         #[cfg(not(feature = "mainnet"))]
-        return err!(MeasurementError::BadStake);
-    }
+        return error!(MeasurementError::BadStake);
+    })?;
     require!(
         stake.iter().all(|&n| n > 0)
             && c.mint_a.freeze_authority.is_none()
@@ -164,7 +213,7 @@ pub fn create(c: &mut CreateRoom, stake: [u64; 2], session: Pubkey) -> Result<()
         session.is_on_curve() && session != c.a.key() && session != Pubkey::default(),
         MeasurementError::BadSigner
     );
-    let r = &mut c.room;
+    let r = c.room;
     r.a = c.a.key();
     r.session_a = session;
     r.stake = stake;
@@ -173,7 +222,7 @@ pub fn create(c: &mut CreateRoom, stake: [u64; 2], session: Pubkey) -> Result<()
     r.phase = WAITING;
     r.created_at = Clock::get()?.unix_timestamp;
     c.choice_a.init(r.a, 0);
-    let (m, d) = scheduled_tick(r.key(), Pubkey::default());
+    let (m, d) = scheduled_tick(r.key(), Pubkey::default(), coins::feeds(pair));
     let rent = ephemeral_rent(crank_account_size(region_len_for(m.len(), d.len())) as u32);
     anchor_lang::system_program::transfer(
         CpiContext::new(
@@ -186,9 +235,9 @@ pub fn create(c: &mut CreateRoom, stake: [u64; 2], session: Pubkey) -> Result<()
         room_top_up(rent),
     )?;
     send(
-        &c.token_program,
-        &c.source_a,
-        &c.vault_a,
+        c.token_program,
+        c.source_a,
+        c.vault_a,
         c.a.to_account_info(),
         stake[0],
         &[],
@@ -197,6 +246,12 @@ pub fn create(c: &mut CreateRoom, stake: [u64; 2], session: Pubkey) -> Result<()
 pub fn join(c: &mut JoinRoom, session: Pubkey) -> Result<()> {
     let r = &mut c.room;
     require_eq!(r.phase, WAITING);
+    require!(
+        c.mint_b.freeze_authority.is_none(),
+        MeasurementError::BadStake
+    );
+    let mint_b = c.mint_b.key();
+    let stake_b = r.join_stake(mint_b)?;
     let b = c.b.key();
     require!(
         session.is_on_curve()
@@ -208,13 +263,14 @@ pub fn join(c: &mut JoinRoom, session: Pubkey) -> Result<()> {
     r.session_b = session;
     r.phase = JOINED;
     r.created_at = Clock::get()?.unix_timestamp;
+    r.record_join(mint_b, stake_b);
     c.choice_b.init(b, 1);
     send(
         &c.token_program,
         &c.source_b,
         &c.vault_b,
         c.b.to_account_info(),
-        r.stake[1],
+        stake_b,
         &[],
     )
 }
@@ -437,9 +493,9 @@ pub struct Claim<'info> {
     pub league: Account<'info, League>,
     #[account(mut,close=player,seeds=[b"player".as_ref(),&week.to_le_bytes(),mint_lo.key().as_ref(),mint_hi.key().as_ref(),player.key().as_ref()],bump)]
     pub record: Account<'info, Player>,
-    #[account(mut,token::mint=mint_lo,token::authority=pool_lo,seeds=[b"pool".as_ref(),&week.to_le_bytes(),mint_lo.key().as_ref()],bump)]
+    #[account(mut,token::mint=mint_lo,token::authority=pool_lo,seeds=[b"pool".as_ref(),&week.to_le_bytes(),pool_pair_seed(&mint_lo.key(),&mint_hi.key(),0),pool_pair_seed(&mint_lo.key(),&mint_hi.key(),1),mint_lo.key().as_ref()],bump)]
     pub pool_lo: Box<Account<'info, TokenAccount>>,
-    #[account(mut,token::mint=mint_hi,token::authority=pool_hi,seeds=[b"pool".as_ref(),&week.to_le_bytes(),mint_hi.key().as_ref()],bump)]
+    #[account(mut,token::mint=mint_hi,token::authority=pool_hi,seeds=[b"pool".as_ref(),&week.to_le_bytes(),pool_pair_seed(&mint_lo.key(),&mint_hi.key(),0),pool_pair_seed(&mint_lo.key(),&mint_hi.key(),1),mint_hi.key().as_ref()],bump)]
     pub pool_hi: Box<Account<'info, TokenAccount>>,
     #[account(init_if_needed,payer=player,associated_token::mint=mint_lo,associated_token::authority=player)]
     pub ata_lo: Box<Account<'info, TokenAccount>>,
@@ -462,6 +518,9 @@ pub fn payout(c: &mut Claim, week: i64, bumps: [u8; 2]) -> Result<()> {
     let pay = c
         .league
         .share(c.record.wins, [c.pool_lo.amount, c.pool_hi.amount])?;
+    let lo = c.mint_lo.key();
+    let hi = c.mint_hi.key();
+    let pair_seeds = [pool_pair_seed(&lo, &hi, 0), pool_pair_seed(&lo, &hi, 1)];
     for (i, pool, ata) in [(0, &c.pool_lo, &c.ata_lo), (1, &c.pool_hi, &c.ata_hi)] {
         send(
             &c.token_program,
@@ -472,6 +531,8 @@ pub fn payout(c: &mut Claim, week: i64, bumps: [u8; 2]) -> Result<()> {
             &[&[
                 b"pool",
                 &week.to_le_bytes(),
+                pair_seeds[0],
+                pair_seeds[1],
                 pool.mint.as_ref(),
                 &[bumps[i]],
             ]],

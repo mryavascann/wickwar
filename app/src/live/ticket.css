@@ -7,7 +7,6 @@
   text-align:left;
   line-height:1.4;
 }
-.entry-ticket[data-coin="PENGU"] {--ticket-accent:#6ee4ff}
 .entry-ticket h2 {
   margin:0 0 10px;
   color:var(--ticket-accent);

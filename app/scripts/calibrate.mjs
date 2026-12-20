@@ -35,7 +35,7 @@ const data = new URL('../src/data/', import.meta.url)
 await mkdir(data, { recursive: true })
 const ppm = thresholds.map(value => Math.round(Math.expm1(value) * 1_000_000))
 const shared = await readFile(new URL('../../spec/lines.json', import.meta.url), 'utf8')
-if (JSON.stringify(ppm) !== JSON.stringify(JSON.parse(shared))) {
+if (JSON.stringify(ppm) !== JSON.stringify(JSON.parse(shared)['0-1'])) {
   throw new Error(`Calibration produced [${ppm}] ppm. Review spec/lines.json before updating replays.`)
 }
 await writeFile(new URL('lines.json', data), shared)

@@ -2,6 +2,14 @@ use core::cmp::Ordering;
 
 pub const UP: [i32; 3] = [138, 263, 443];
 pub const DOWN: [i32; 3] = UP;
+// Packed upper triangle in coin-index order. Each row supplies both directions.
+const PAIR_LINES: [[i32; 3]; 15] = [UP; 15];
+
+pub fn pair_lines(i: usize, j: usize) -> [i32; 3] {
+    let offset = i * (11 - i) / 2 + j - i - 1;
+    PAIR_LINES[offset]
+}
+
 pub const A: u8 = 1;
 pub const B: u8 = 2;
 pub const DRAW: u8 = 3;

@@ -21,7 +21,7 @@ test('only explicit mainnet selects real tokens and weekly settlement',()=>{
   expect(net.live).toBe('?live&net=mainnet')
   expect(explorer('tx','abc')).toBe('https://explorer.solana.com/tx/abc')
   expect(PERIOD).toMatchObject({seconds:604800,delay:3600,day:86400})
-  expect(MINTS.map(String)).toEqual(['DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263','2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv'])
+  expect(MINTS.slice(0,2).map(String)).toEqual(['DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263','2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv'])
   expect(format(123456n,0)).toBe('1.23456 BONK')
   expect(format(123456n,1)).toBe('0.123456 PENGU')
 })

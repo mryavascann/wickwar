@@ -39,7 +39,7 @@
 @media(max-width:800px){
  .lobby .slots{position:relative;top:auto;height:21dvh;justify-content:space-around;margin-top:2dvh}
  .lobby .intro{width:94%}
- .network{left:auto;right:0;translate:none;font-size:10px}
+ .network{left:auto;right:0;translate:none;font-size:10px;white-space:normal;max-width:100%}
  .duel.game .music{top:24px}
  .duel.game nav{gap:4px;max-width:69%}
  .duel.game nav small{font-size:10px}
@@ -71,7 +71,7 @@
 .lobby .roster button:has(small) .turntable-card{bottom:72px}
 .lobby .roster+.intro{margin-top:2dvh}
 .lobby .stakes{margin:0 auto 12px;gap:6px}
-.lobby .stakes>div{padding:8px;min-width:0}
+.lobby .stakes>div{padding:8px;min-width:0;flex:1 1 40%}
 .entry-actions{display:flex;gap:10px;align-items:stretch}
 .entry-actions button{padding:12px 6px}
 .entry-actions + small{display:block;margin:6px auto;color:var(--muted);line-height:1.4}
@@ -91,3 +91,13 @@ button.wallet{display:inline-flex;align-items:center;gap:8px}
 button.wallet img{width:20px;height:20px;border-radius:5px}
 .lobby .intro .ready{font-size:clamp(24px,4vw,34px);letter-spacing:.08em}
 .lobby .ready~small strong,.lobby .intro h2~small strong{color:var(--lime);font-variant-numeric:tabular-nums}
+
+.lobby .roster.expanded{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.lobby .roster.expanded h2{grid-column:1/-1}
+.lobby .roster.expanded button{margin:0;width:100%;min-width:0;transform:skew(-3deg)}
+.lobby .roster.expanded button:has(small){min-height:162px}
+.lobby .roster.expanded b{font-size:clamp(13px,1.4vw,18px)}
+.lobby .roster.expanded small{line-height:1.2}
+@media(max-width:1000px){
+ .lobby .roster.expanded{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

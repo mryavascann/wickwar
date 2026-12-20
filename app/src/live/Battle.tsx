@@ -3,7 +3,7 @@ import { Fighter } from '../components/Fighter'
 import { battle } from '../components/battle'
 import { RoundBanner } from '../components/RoundBanner'
 import { keys, label } from '../components/Chart'
-import thresholds from '../data/lines.json'
+import {coins,pairLines,opponent} from '../coins'
 import type { Round } from '../engine/rules'
 import { Scene } from '../scene/Scene'
 import type { Room } from './room'
@@ -15,10 +15,12 @@ import './battle.css'
 type Props = {
   room: Room
   seat: 0 | 1
-  hostCoin?: 0 | 1
+  hostCoin?: number
+  guestCoin?: number
   onChoose?: (line:number, round:number)=>Promise<void>
 }
-const sides = ['BONK','PENGU'] as const
+const sides=coins.map(c=>c.name)
+type Market={pair:string,thresholds:number[]}
 const verdict = (point:number)=>point===0?'Draw':point===1?'You win':'Rival wins'
 const describe = (line:number,hit:boolean)=>label(line)+(hit?' Hit':' Miss')
 
@@ -33,7 +35,7 @@ function historyFor({room:{game,phase},seat}:Props):Round[] {
   }))
 }
 
-function Candle({game,selected}:{game:Room['game'],selected:number|null}) {
+function Candle({game,selected,pair,thresholds}:Market & {game:Room['game'],selected:number|null}) {
   const r = game.round
   const path = [0,...game.samples[r].slice(0,game.count[r])]
   const end = path.at(-1)!
@@ -49,7 +51,7 @@ function Candle({game,selected}:{game:Room['game'],selected:number|null}) {
   const color = end>=0?'#c1fc63':'#ff9976'
   return <div className="chart live-chart">
     <div className="plot">
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-label="Live BONK / PENGU candle">
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-label={'Live '+pair+' candle'}>
         <polyline points={path.map((v,i)=>[i*2.3,y(v)].join(',')).join(' ')}
           fill="none" stroke="white" strokeWidth="2.5" vectorEffect="non-scaling-stroke"/>
         <line x1="97" x2="97" y1={y(Math.max(...path))} y2={y(Math.min(...path))}
@@ -67,7 +69,7 @@ function Candle({game,selected}:{game:Room['game'],selected:number|null}) {
   </div>
 }
 
-function LiveRound({room:{phase,game},history,onChoose}:Pick<Props,'room'|'onChoose'> & {history:Round[]}) {
+function LiveRound({room:{phase,game},history,onChoose,pair,thresholds}:Market & Pick<Props,'room'|'onChoose'> & {history:Round[]}) {
   const [selected,setSelected] = useState<number|null>(null)
   const [pending,setPending] = useState(false)
   const [failed,setFailed] = useState(false)
@@ -109,7 +111,7 @@ function LiveRound({room:{phase,game},history,onChoose}:Pick<Props,'room'|'onCho
   return <>
     <div className="status" aria-live="polite">
       <b>{pending?'Sending…':selected===null?'Auto':label(selected)}</b>
-      <strong>{picking?'Pick a line · '+seconds+'s':phase===2?'BONK / PENGU · '+Math.ceil((40-count)/2)+'s':'Waiting for prices'}</strong>
+      <strong>{picking?'Pick a line · '+seconds+'s':phase===2?pair+' · '+Math.ceil((40-count)/2)+'s':'Waiting for prices'}</strong>
       <b>?</b>
     </div>
     {picking && <div className="live-picks">
@@ -119,7 +121,7 @@ function LiveRound({room:{phase,game},history,onChoose}:Pick<Props,'room'|'onCho
       </button>)}
     </div>}
     {failed && <div role="alert">Choice unconfirmed. {picking?'Try again before the lock.':'Check the reveal.'}</div>}
-    {phase===2 && <Candle game={game} selected={selected}/>}
+    {phase===2 && <Candle pair={pair} thresholds={thresholds} game={game} selected={selected}/>}
   </>
 }
 
@@ -137,8 +139,10 @@ export function Battle(props:Props) {
   // independently of the next pick window and candle.
   const [played,setPlayed] = useState(()=>Math.max(0,history.length-Number(phase!==2)))
   const reveal = history[played]
-  const coin = seat===0 ? props.hostCoin??0 : 1-(props.hostCoin??0)
-  const clip = battle(sides[coin],reveal)
+  const host=props.hostCoin??0, guest=props.guestCoin??opponent(host)
+  const [coin,rival]=seat===0?[host,guest]:[guest,host]
+  const pair=[Math.min(host,guest),Math.max(host,guest)].map(i=>sides[i]).join(' / ')
+  const clip=battle(sides[coin],reveal,sides[rival])
   const [readyRound,setReadyRound] = useState<number|null>(null)
   const startReveal = useCallback(()=>setReadyRound(played),[played])
   const finish = useCallback(()=>setPlayed(n=>n+1),[])
@@ -147,15 +151,15 @@ export function Battle(props:Props) {
       <div><Fighter side={sides[coin]}/><b>You · {sides[coin]}</b></div>
       <div><small>{done?'FINAL':game.round===3?'OVERTIME':'ROUND '+(game.round+1)+' / 3'}</small>
         {!noShow && <strong>{game.score[seat]} – {game.score[1-seat]}</strong>}</div>
-      <div><Fighter side={sides[1-coin]}/><b>Rival · {sides[1-coin]}</b></div>
+      <div><Fighter side={sides[rival]}/><b>Rival · {sides[rival]}</b></div>
     </div>
     <div className={reveal?'live-stage reveal':'live-stage'}>
       <div className="arena">
         <Scene {...clip} preload={!done} onReady={reveal?startReveal:undefined} onEnd={reveal?finish:undefined}/>
-        {reveal && readyRound===played && <RoundBanner round={reveal} self={sides[coin]} rival={sides[1-coin]}/>}
+        {reveal && readyRound===played && <RoundBanner round={reveal} self={sides[coin]} rival={sides[rival]}/>}
       </div>
       {noShow && <div className="status round-countdown"><strong>{readyOutcome(game.result,seat)}</strong></div>}
-      {!done && <LiveRound key={game.round} room={room} history={history} onChoose={onChoose}/>}
+      {!done && <LiveRound pair={pair} thresholds={pairLines(host,guest)} key={game.round} room={room} history={history} onChoose={onChoose}/>}
     </div>
     {showTips && <Guide live round={game.round}/>}
     {phase===2 && <p className="hint">Change in ppm · {game.count[game.round]} / 40 samples · {game.stale[game.round]} stale</p>}

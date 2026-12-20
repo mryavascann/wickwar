@@ -4,7 +4,8 @@ import { ComputeBudgetProgram, Connection, Keypair, PublicKey, SystemProgram, Tr
 import bs58 from 'bs58'
 import nacl from 'tweetnacl'
 import { FEEDS, VALIDATOR, TOKEN } from './transactions'
-import { stakeFor, type Stakes } from './policy'
+import {playable} from '../coins'
+import { stakeFor } from './policy'
 
 export const TEE=net.tee
 const request:typeof fetch=(url,init)=>fetch(url,{...init,redirect:'error',signal:AbortSignal.timeout(9000)})
@@ -18,8 +19,8 @@ export async function verifiedRpc(rpc=connect(net.rpc)){
 }
 
 export function validateMints(mints:({owner:PublicKey,data:Uint8Array}|null)[]){
-  if(mints.length!==2 || mints.some((m,i)=>!m?.owner.equals(TOKEN) || m.data.length!==82 ||
-    m.data[45]!==1 || m.data[44]!==decimals[i])) throw Error('Unexpected SPL mint')
+  if(mints.length!==playable.length || mints.some((m,i)=>!m?.owner.equals(TOKEN) || m.data.length!==82 ||
+    m.data[45]!==1 || m.data[44]!==decimals[playable[i].index])) throw Error('Unexpected SPL mint')
 }
 
 export async function login(session:Keypair,http=request){
@@ -40,15 +41,23 @@ export async function login(session:Keypair,http=request){
   return connect(url)
 }
 
-export async function quote(tee:Connection):Promise<Stakes>{
-  const [a,b,clock]=await tee.getMultipleAccountsInfo([...FEEDS,SYSVAR_CLOCK_PUBKEY])
-  const oracle='PriCems5tHihc6UDXDjzjeawomAwBduWMGAi8ZUjppd'
-  if(!clock || !a || !b || String(a.owner)!==oracle || String(b.owner)!==oracle ||
-    Math.abs(Number(a.data.readBigInt64LE(93)-b.data.readBigInt64LE(93)))>2)
-    throw Error('Missing price pair')
+export async function quote(tee:Connection){
+  const accounts=await tee.getMultipleAccountsInfo([...playable.map(c=>FEEDS[c.index]),SYSVAR_CLOCK_PUBKEY])
+  const clock=accounts.pop()
+  if(!clock) throw Error('Missing clock')
   const now=Number(clock.data.readBigInt64LE(32))
-  return [stakeFor(a.data,decimals[0],now,FEEDS[0].toBytes()),stakeFor(b.data,decimals[1],now,FEEDS[1].toBytes())]
+  const oracle='PriCems5tHihc6UDXDjzjeawomAwBduWMGAi8ZUjppd'
+  const amounts:bigint[]=[], times:number[]=[]
+  for(const [i,c] of playable.entries()){
+    const a=accounts[i]
+    if(!a || String(a.owner)!==oracle) throw Error('Missing price pair')
+    times.push(Number(a.data.readBigInt64LE(93)))
+    amounts[c.index]=stakeFor(a.data,c.decimals,now,FEEDS[c.index].toBytes())
+  }
+  if(Math.max(...times)-Math.min(...times)>2) throw Error('Missing price pair')
+  return amounts
 }
+
 
 type Account={publicKey:Uint8Array}
 type Features={

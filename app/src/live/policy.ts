@@ -1,3 +1,4 @@
+import {coins,opponent} from '../coins'
 import {net,decimals} from './config'
 import type {Room} from './room'
 export type Stakes = readonly [bigint,bigint]
@@ -31,22 +32,25 @@ export function stakeFor(data:Uint8Array, decimals:number, now:number, id:Uint8A
   return units
 }
 
-export const FAUCET=[1_000_000_000_000n,10_000_000_000n] as const
-export function acceptable(stakes:Stakes, quote:Stakes){
-  return stakes.every((v,i)=>v>0n && (net.mainnet || v<=FAUCET[i]) && v*10n>=9n*quote[i] && v*10n<=11n*quote[i])
+export const FAUCET=coins.map(c=>c.faucet)
+export function acceptable(stakes:readonly bigint[], quote:readonly bigint[], indices=stakes.map((_,i)=>i)){
+  return indices.every(i=>{
+    const v=stakes[i]
+    return v>0n && (net.mainnet || v<=FAUCET[i]) && v*10n>=9n*quote[i] && v*10n<=11n*quote[i]
+  })
 }
 
 export function format(value:bigint,i:number){
   const scale=10n**BigInt(decimals[i])
   const fraction=String(value%scale).padStart(decimals[i],'0').replace(/0+$/,'')
-  return String(value/scale)+(fraction?'.'+fraction:'')+(net.mainnet?' ':' d')+(i===0?'BONK':'PENGU')
+  return String(value/scale)+(fraction?'.'+fraction:'')+(net.mainnet?' ':' d')+coins[i].name
 }
 
-export function winnings(stakes:Stakes,result:number,hostCoin:0|1=0){
+export function winnings(stakes:Stakes,result:number,hostCoin=0,guestCoin=opponent(hostCoin)){
   if(result!==1 && result!==2) return (result===3?'Draw':'Void')+' · Full refund'
   const win=result-1, other=1-win
-  const coin=win===0?hostCoin:1-hostCoin
-  return (coin?'PENGU':'BONK')+' wins '+format(stakes[other]-stakes[other]*3n/100n,1-coin)+' + '+format(stakes[win],coin)+' returned'
+  const pair=[hostCoin,guestCoin], coin=pair[win]
+  return coins[coin].name+' wins '+format(stakes[other]-stakes[other]*3n/100n,pair[other])+' + '+format(stakes[win],coin)+' returned'
 }
 
 export const READY_SECONDS=120

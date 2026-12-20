@@ -14,6 +14,7 @@ use hydra_api::{
     state::{crank_account_size, region_len_for},
 };
 use wickwar_engine as engine;
+mod coins;
 // The devnet faucet is compiled out of the mainnet program.
 #[cfg(not(feature = "mainnet"))]
 mod drip;
@@ -24,7 +25,6 @@ mod state;
 #[cfg(not(feature = "mainnet"))]
 use drip::*;
 use funds::*;
-use oracle::{BONK_FEED, PENGU_FEED};
 use per::*;
 use state::*;
 #[cfg(test)]
@@ -45,11 +45,22 @@ pub mod wickwar {
         drip::initialize(ctx.accounts)
     }
     #[cfg(not(feature = "mainnet"))]
+    pub fn init_test_mint(ctx: Context<InitTestMint>, index: u8) -> Result<()> {
+        drip::initialize_one(ctx.accounts, index)
+    }
+    #[cfg(not(feature = "mainnet"))]
     pub fn faucet(ctx: Context<Faucet>, index: u8) -> Result<()> {
         drip::issue(ctx.accounts, index, ctx.bumps.mint)
     }
     pub fn create_room(ctx: Context<CreateRoom>, stake: [u64; 2], session: Pubkey) -> Result<()> {
         funds::create(ctx.accounts, stake, session)
+    }
+    pub fn create_quick(
+        ctx: Context<CreateQuick>,
+        stakes: [u64; 6],
+        session: Pubkey,
+    ) -> Result<()> {
+        funds::create_quick(ctx.accounts, stakes, session)
     }
     pub fn join_room(ctx: Context<JoinRoom>, session: Pubkey) -> Result<()> {
         funds::join(ctx.accounts, session)
@@ -105,7 +116,8 @@ pub mod wickwar {
             &c.magic_program.to_account_info(),
             &c.permission_program.to_account_info(),
         )?;
-        let (metas, data) = scheduled_tick(r.key(), c.crank.key());
+        let pair = coins::pair_for(r.mint_a, r.mint_b).ok_or(MeasurementError::InvalidMintPair)?;
+        let (metas, data) = scheduled_tick(r.key(), c.crank.key(), coins::feeds(pair));
         hydra_cpi::create(
             &r.to_account_info(),
             &c.crank.to_account_info(),
@@ -173,26 +185,16 @@ pub mod wickwar {
             );
         }
         let now = Clock::get()?;
-        let prices = match (
-            oracle::read_feed(&c.bonk, BONK_FEED),
-            oracle::read_feed(&c.pengu, PENGU_FEED),
-        ) {
-            (Ok(b), Ok(p))
-                if oracle::fresh_pair(now.unix_timestamp, b.publish_time, p.publish_time) =>
-            {
-                Some([b.mantissa, p.mantissa])
-            }
-            _ => None,
-        };
-        let mut game = engine::Game::from(&r.game);
         let mut seats = [c.choice_a.load(), c.choice_b.load()];
-        if !game.tick(&mut seats, now.slot, now.unix_timestamp, prices) {
-            return Ok(());
+        if advance_tick(
+            r,
+            &mut seats,
+            &now,
+            [&c.feed_a.to_account_info(), &c.feed_b.to_account_info()],
+        )? {
+            c.choice_a.save(seats[0]);
+            c.choice_b.save(seats[1]);
         }
-        r.phase = game.phase;
-        r.game = game.into();
-        c.choice_a.save(seats[0]);
-        c.choice_b.save(seats[1]);
         Ok(())
     }
     pub fn finish(ctx: Context<Finish>) -> Result<()> {
@@ -276,7 +278,43 @@ fn finalize<'i>(
     Ok(())
 }
 
-fn scheduled_tick(room: Pubkey, crank: Pubkey) -> ([SchedMeta; 12], Vec<u8>) {
+fn advance_tick(
+    room: &mut Room,
+    seats: &mut [engine::ChoiceState; 2],
+    now: &Clock,
+    [feed_a, feed_b]: [&AccountInfo; 2],
+) -> Result<bool> {
+    let pair =
+        coins::pair_for(room.mint_a, room.mint_b).ok_or(MeasurementError::InvalidMintPair)?;
+    let [expected_a, expected_b] = coins::feeds(pair);
+    require_keys_eq!(*feed_a.key, expected_a, MeasurementError::InvalidFeed);
+    require_keys_eq!(*feed_b.key, expected_b, MeasurementError::InvalidFeed);
+    let prices = match (
+        oracle::read_feed(feed_a, expected_a),
+        oracle::read_feed(feed_b, expected_b),
+    ) {
+        (Ok(a), Ok(b))
+            if oracle::fresh_pair(now.unix_timestamp, a.publish_time, b.publish_time) =>
+        {
+            Some([a.mantissa, b.mantissa])
+        }
+        _ => None,
+    };
+    let lines = engine::pair_lines(pair[0], pair[1]);
+    let mut game = engine::Game::from(&room.game);
+    if !game.tick_with_thresholds(seats, now.slot, now.unix_timestamp, prices, lines, lines) {
+        return Ok(false);
+    }
+    room.phase = game.phase;
+    room.game = game.into();
+    Ok(true)
+}
+
+fn scheduled_tick(
+    room: Pubkey,
+    crank: Pubkey,
+    [feed_a, feed_b]: [Pubkey; 2],
+) -> ([SchedMeta; 12], Vec<u8>) {
     let choice =
         |i: u8| Pubkey::find_program_address(&[b"choice", room.as_ref(), &[i]], &crate::ID).0;
     let w = |k: Pubkey| SchedMeta::writable(k.to_bytes());
@@ -287,8 +325,8 @@ fn scheduled_tick(room: Pubkey, crank: Pubkey) -> ([SchedMeta; 12], Vec<u8>) {
             w(choice(0)),
             w(choice(1)),
             ro(Instructions::id()),
-            ro(BONK_FEED),
-            ro(PENGU_FEED),
+            ro(feed_a),
+            ro(feed_b),
             // Cancel needs this account. Match Trigger's writable privilege.
             w(crank),
             w(EPHEMERAL_VAULT_ID),
@@ -357,12 +395,10 @@ pub struct Tick<'info> {
     /// CHECK: Pinned program or account address.
     #[account(address=Instructions::id())]
     pub instructions_sysvar: UncheckedAccount<'info>,
-    /// CHECK: Pinned program or account address.
-    #[account(address=BONK_FEED)]
-    pub bonk: UncheckedAccount<'info>,
-    /// CHECK: Pinned program or account address.
-    #[account(address=PENGU_FEED)]
-    pub pengu: UncheckedAccount<'info>,
+    /// CHECK: Validated against the lower-index coin and oracle program in advance_tick.
+    pub feed_a: UncheckedAccount<'info>,
+    /// CHECK: Validated against the higher-index coin and oracle program in advance_tick.
+    pub feed_b: UncheckedAccount<'info>,
     /// CHECK: PDA checked by the instruction handler.
     #[account(mut,address=room.crank)]
     pub crank: UncheckedAccount<'info>,

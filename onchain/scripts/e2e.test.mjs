@@ -97,6 +97,9 @@ test("offline plan needs no IDL, payer file or network", async t => {
   assert.ok(plan.lamportsPerPlayer > 0 && 2 * plan.lamportsPerPlayer <= 50_000_000);
   for (const field of plan.instructions.delegate_match) assert.ok(plan.accounts[field]);
   for (const field of plan.instructions.start_match) assert.ok(plan.accounts[field]);
+  assert.deepEqual(plan.instructions.tick.slice(4, 6), ["feedA", "feedB"]);
+  assert.equal(plan.accounts.feedA.toString(), "4WWpu2fva3uZjmZS95fezYFfoydmYi3PU7ApnqG9cYss");
+  assert.equal(plan.accounts.feedB.toString(), "4guYu7di8tSfFgt7hWntxr2v4ZJLf6yp4X8Dq7ECEbqW");
   assert.doesNotMatch(JSON.stringify(plan), /missing.json|secretKey/);
 });
 

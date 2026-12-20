@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react'
+import {coins} from '../coins'
 import {clips} from './timeline'
 import {frameAt} from './effects'
 import type {Stage} from './stage'
@@ -9,10 +10,10 @@ import {Pose} from '../components/Select'
 const RETRIES=2
 const RETRY_MS=800
 
-type Props={move:string,miss:boolean,idle:boolean,loop?:boolean,debug?:boolean,onReady?:()=>void,
+type Props={defender?:string,move:string,miss:boolean,idle:boolean,loop?:boolean,debug?:boolean,onReady?:()=>void,
   preload?:boolean,onEnd?:()=>void}
 
-export function Scene({move,miss,idle,loop,debug,onReady,preload,onEnd}:Props){
+export function Scene({move,defender,miss,idle,loop,debug,onReady,preload,onEnd}:Props){
   const host=useRef<HTMLDivElement>(null)
   const fps=useRef<HTMLElement>(null)
   const engine=useRef<Promise<Stage>|null>(null)
@@ -49,7 +50,7 @@ export function Scene({move,miss,idle,loop,debug,onReady,preload,onEnd}:Props){
   },[build])
   useEffect(()=>{
     let stopped=false,id=0
-    const clip=clips[move]
+    const clip=defender?{...clips[move],defender}:clips[move]
     function fail(error:unknown){
       if(stopped) return
       if(recover.current(error)) return
@@ -94,8 +95,8 @@ export function Scene({move,miss,idle,loop,debug,onReady,preload,onEnd}:Props){
       id=requestAnimationFrame(tick)
     }).catch(fail)
     return ()=>{stopped=true;cancelAnimationFrame(id)}
-  },[move,miss,idle,loop,onReady,onEnd,preload,build])
-  const fighters=[clips[move].attacker,clips[move].defender].map(f=>f==='bonk'?'BONK' as const:'PENGU' as const)
+  },[move,defender,miss,idle,loop,onReady,onEnd,preload,build])
+  const fighters=[clips[move].attacker,defender??clips[move].defender].map(f=>coins.find(c=>c.character===f)!.name)
   return <div className="scene"><div ref={host} style={{width:'100%',height:'100%'}}/>
     {debug && <small ref={fps} style={{position:'absolute',right:6,bottom:6,background:'#000c',color:'white',padding:4}}>FPS</small>}
     {failed && <div className="scene-fallback" role="img" aria-label={fighters.join(' versus ')}>

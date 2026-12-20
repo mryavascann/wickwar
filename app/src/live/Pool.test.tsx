@@ -17,8 +17,8 @@ vi.mock('./transactions',()=>({
   claim:(wallet:unknown,week:number)=>[wallet,week]
 }))
 vi.mock('./poolData',()=>({
-  readPool:async()=>({week:10,ordered:MINTS,wins:[7n,6n],mine:[3n,1n],amounts:[500000n,4000000n],
-    claims:[{week:9,pay:[0n,0n]}]})
+  readPools:async()=>[{pair:MINTS,week:10,ordered:MINTS,wins:[7n,6n],mine:[3n,1n],amounts:[500000n,4000000n],
+    claims:[{week:9,pay:[0n,0n]}]}]
 }))
 
 test('the pool restores the wallet without claiming anything',async()=>{

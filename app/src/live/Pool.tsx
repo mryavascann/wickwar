@@ -4,13 +4,14 @@ import {net,explorer} from './config'
 import {verifiedRpc,connectWallet,send,type Wallet} from './network'
 import {WalletButton} from './WalletButton'
 import {claim,MINTS,PERIOD,PROGRAM} from './transactions'
-import {readPool} from './poolData'
+import {coins} from '../coins'
+import {readPools} from './poolData'
 import {format} from './policy'
 
 export function Pool(){
   const [rpc,setRpc]=useState<Connection>()
   const [wallet,setWallet]=useState<Wallet>()
-  const [pool,setPool]=useState<Awaited<ReturnType<typeof readPool>>>()
+  const [rows,setPool]=useState<Awaited<ReturnType<typeof readPools>>>()
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const [signature,setSignature]=useState('')
@@ -24,7 +25,7 @@ export function Pool(){
         const connection=rpc??await verifiedRpc()
         if(stopped) return
         if(!rpc){setRpc(connection);return}
-        const data=await readPool(connection,wallet?.publicKey??PROGRAM)
+        const data=await readPools(connection,wallet?.publicKey??PROGRAM)
         if(!stopped) setPool(data)
       }catch{
         if(!stopped) setPool(undefined)
@@ -35,12 +36,12 @@ export function Pool(){
     return ()=>{stopped=true;clearTimeout(timer)}
   },[rpc,wallet,busy])
 
-  async function run(week?:number,name='Phantom',silent=false){
+  async function run(week?:number,name='Phantom',pair?:Parameters<typeof claim>[2],silent=false){
     setError('')
     setBusy(true)
     try{
       if(week===undefined) setWallet(await connectWallet(name,undefined,silent))
-      else if(rpc && wallet) setSignature(await send(rpc,wallet,claim(wallet.publicKey,week)))
+      else if(rpc && wallet) setSignature(await send(rpc,wallet,claim(wallet.publicKey,week,pair)))
       setPool(undefined)
     }catch{
       if(silent) return
@@ -57,25 +58,26 @@ export function Pool(){
       </nav>
       <section className="intro">
         <h1>{PERIOD.title}</h1>
-        {pool?<><div className="eyebrow">Period #{pool.week}</div>
+        {rows?<><div className="eyebrow">Period #{rows[0].week}</div>
+          {rows.map((pool,index)=><div key={index}>
           <div className="stakes">{pool.ordered.map((mint,i)=>{
             const side=MINTS.findIndex(m=>m.equals(mint))
             return <div key={side}>
-              <small>{side?'PENGU':'BONK'} · {String(pool.wins[i])} wins{wallet && ' · '+pool.mine[i]+' yours'}</small>
+              <small>{coins[side].name} · {String(pool.wins[i])} wins{wallet && ' · '+pool.mine[i]+' yours'}</small>
               <b>{format(pool.amounts[i],side)}</b>
             </div>
-          })}</div>
+          })}</div></div>)}
         </>:<p role="status">Syncing with {net.name}…</p>}
         <p>Each duel adds 3% of the losing stake. Wins for the leading coin split both tokens. Both coins count in a tie. Only one win per wallet pair counts {net.mainnet?'each UTC day':'per 15-minute period'}.</p>
         {!wallet && net.mainnet && <p>Real tokens. About $1 per side.</p>}
-        {!wallet?<WalletButton autoConnect disabled={busy || !rpc} onPick={(name,silent)=>run(undefined,name,silent)}/>:
-          pool && <><h2>Last four periods</h2>
+        {!wallet?<WalletButton autoConnect disabled={busy || !rpc} onPick={(name,silent)=>run(undefined,name,undefined,silent)}/>:
+          rows && <><h2>Last four periods</h2>
             <small>Claims open {PERIOD.delay} seconds after each period. Estimates lock on the first claim.</small>
-            {pool.claims.length===0 && <p>No claims available.</p>}
-            {pool.claims.map(({week,pay})=><div className="claim" key={week}>
-              <span>#{week} · {pay.some(n=>n>0n)?pay.map((n,i)=>format(n,MINTS.findIndex(m=>m.equals(pool.ordered[i])))).join(' + '):'Rent only'}</span>
-              <button className="primary" disabled={busy} onClick={()=>run(week)}>Claim</button>
-            </div>)}
+            {rows.every(pool=>!pool.claims.length) && <p>No claims available.</p>}
+            {rows.flatMap((pool,index)=>pool.claims.map(({week,pay})=><div className="claim" key={index+'-'+week}>
+              <span>{pool.pair.map(m=>coins[MINTS.findIndex(n=>n.equals(m))].name).join(' / ')} · #{week} · {pay.some(n=>n>0n)?pay.map((n,i)=>format(n,MINTS.findIndex(m=>m.equals(pool.ordered[i])))).join(' + '):'Rent only'}</span>
+              <button className="primary" disabled={busy} onClick={()=>run(week,undefined,pool.pair)}>Claim</button>
+            </div>))}
           </>}
         {busy && <p role="status">Waiting for {wallet?.name??'your wallet'} and {net.name}…</p>}
         {error && <p role="alert">{error}</p>}

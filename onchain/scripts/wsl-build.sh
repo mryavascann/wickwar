@@ -38,7 +38,7 @@ fi
 cd "$work/programs/wickwar"
 export ANCHOR_IDL_BUILD_PROGRAM_PATH="$PWD"
 cargo test --locked --lib "${features[@]}"
-cargo test --locked --features idl-build __anchor_private_print_idl -- --nocapture --test-threads=1 > "$work/idl.log"
+cargo test --locked --features idl-build "${features[@]}" __anchor_private_print_idl -- --nocapture --test-threads=1 > "$work/idl.log"
 python3 "$src/scripts/idl.py" "$work/idl.log" "$work/wickwar.json"
 cargo build-sbf --tools-version v1.58 --arch v3 "${features[@]}"
 test -s "$work/programs/target/deploy/wickwar.so"

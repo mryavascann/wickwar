@@ -1,3 +1,4 @@
+import {playable} from '../coins'
 import {Transaction,type AccountInfo,type Connection,type PublicKey,type TransactionInstruction} from '@solana/web3.js'
 import {MINTS,TOKEN,ata,coinIndex,emptyPda,hasEntryFaucet} from './transactions'
 import {FAUCET,format} from './policy'
@@ -20,15 +21,21 @@ function tokenBalance(account:TokenAccount,wallet:PublicKey,mint:PublicKey){
   return account.data.readBigUInt64LE(64)
 }
 
-const readTokenAccounts=(rpc:Connection,wallet:PublicKey)=>rpc.getMultipleAccountsInfo(MINTS.map(mint=>ata(wallet,mint)))
-
 export async function readWalletCoins(rpc:Connection,wallet:PublicKey){
-  const [bonk,pengu]=await readTokenAccounts(rpc,wallet)
-  return [tokenBalance(bonk,wallet,MINTS[0])??0n,tokenBalance(pengu,wallet,MINTS[1])??0n] as const
+  const accounts=await rpc.getMultipleAccountsInfo(playable.map(c=>ata(wallet,MINTS[c.index])))
+  const balances:bigint[]=[]
+  playable.forEach(({index},i)=>{balances[index]=tokenBalance(accounts[i],wallet,MINTS[index])??0n})
+  return balances
+}
+
+// Only the two ATAs prepared by this transaction count towards wallet rent.
+async function entryAccounts(rpc:Connection,wallet:PublicKey,items:TransactionInstruction[]){
+  const keys=items.slice(1,3).map(item=>item.keys[1].pubkey)
+  return {keys,accounts:await rpc.getMultipleAccountsInfo(keys)}
 }
 
 export type EntryReceipt = {
-  coin:0|1
+  coin:number
   stake:bigint
   testTokens:bigint
   matchLock:number
@@ -52,7 +59,7 @@ export function receiptLines(receipt:EntryReceipt){
 }
 
 async function entryPlan(rpc:Connection,wallet:PublicKey,seat:0|1,stake:bigint,
-  reserve:number,items:TransactionInstruction[],accounts:TokenAccount[],coin:0|1,testTokens:bigint){
+  reserve:number,items:TransactionInstruction[],accounts:TokenAccount[],coin:number,testTokens:bigint){
 
   const block=await rpc.getLatestBlockhash()
   const message=new Transaction({feePayer:wallet,...block}).add(...items).compileMessage()
@@ -83,7 +90,7 @@ export async function estimateEntry(rpc:Connection,wallet:PublicKey,seat:0|1,sta
   reserve:number,items:TransactionInstruction[],mint=MINTS[seat]){
   const coin=coinIndex(mint)
   const testTokens=hasEntryFaucet(items,wallet,mint)?FAUCET[coin]:0n
-  const accounts=await readTokenAccounts(rpc,wallet)
+  const {accounts}=await entryAccounts(rpc,wallet,items)
   return entryPlan(rpc,wallet,seat,stake,reserve,items,accounts,coin,testTokens)
 }
 
@@ -91,8 +98,8 @@ export async function checkEntry(rpc:Connection,wallet:PublicKey,seat:0|1,stake:
   reserve:number,items:TransactionInstruction[],mint=MINTS[seat]){
   const coin=coinIndex(mint)
   const testTokens=hasEntryFaucet(items,wallet,mint)?FAUCET[coin]:0n
-  const accounts=await readTokenAccounts(rpc,wallet)
-  const source=accounts[coin]
+  const {keys,accounts}=await entryAccounts(rpc,wallet,items)
+  const source=accounts[keys.findIndex(key=>key.equals(ata(wallet,mint)))]
   const held=tokenBalance(source,wallet,mint)
   if((held===undefined && (!testTokens || !emptyPda(source))) || (held??0n)+testTokens<stake)
     throw new EntryError('You need '+format(stake,coin)+' in your associated token account.')

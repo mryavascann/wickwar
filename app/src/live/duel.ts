@@ -1,10 +1,12 @@
+import {coins,playable} from '../coins'
+import {guestAmount} from './matchmaking'
 import {net,explorer} from './config'
 import {checkEntry,estimateEntry} from './entry'
 import {Keypair,PublicKey,SYSVAR_CLOCK_PUBKEY,type Connection,type TransactionInstruction} from '@solana/web3.js'
 import {decodeRoom,type Room} from './room'
 import * as ix from './transactions'
 import {login,quote,send,sweep,wait,type Wallet} from './network'
-import {acceptable,action,READY_SECONDS,selectionOpen,type Stakes} from './policy'
+import {acceptable,action,READY_SECONDS,selectionOpen} from './policy'
 
 // Covers settlement account rent and fees. Delegation is paid in the join transaction.
 export function sessionReserve(tokenRent:number){
@@ -16,8 +18,8 @@ type Step=NonNullable<ReturnType<typeof action>>
 export class Duel {
   room?:Room
   seat?:0|1
-  // Quotes stay in BONK/PENGU order. Room stakes are in host/guest order.
-  stakes?:Stakes
+  // Quotes use permanent coin indices. Room stakes are in host/guest order.
+  stakes?:readonly bigint[]
   links:{label:string,url:string}[]=[]
   complete=false
   private doneAt=0
@@ -59,17 +61,22 @@ export class Duel {
       }
     },...(block?[Promise.resolve(block)]:[]))
   }
-  async setup(){await this.submit('Test mints',ix.setupMints(this.wallet.publicKey),false,true)}
+  async setup(){
+    const infos=await this.l1.getMultipleAccountsInfo(ix.MINTS)
+    for(const {index,name} of coins){
+      if(!infos[index]) await this.submit('Test '+name,ix.setupMint(this.wallet.publicKey,index),false,true)
+    }
+  }
 
-  private entryItems(mint:PublicKey,address?:PublicKey){
+  private entryItems(mint:PublicKey,address?:PublicKey,host=this.room?.mintA){
     const wallet=this.wallet.publicKey, key=this.session.publicKey
-    return address ? ix.join(wallet,key,address,this.reserve,mint)
+    return address ? ix.join(wallet,key,address,this.reserve,mint,host)
       : ix.create(wallet,key,this.stakes!,this.reserve,mint)
   }
 
-  async preview(mint:PublicKey,stake:bigint,address?:PublicKey){
+  async preview(mint:PublicKey,stake:bigint,address?:PublicKey,host?:PublicKey){
     return estimateEntry(this.l1,this.wallet.publicKey,address?1:0,stake,this.reserve,
-      this.entryItems(mint,address),mint)
+      this.entryItems(mint,address,host),mint)
   }
 
   async joinRival(address:PublicKey,mint:PublicKey,stake:bigint){
@@ -93,13 +100,18 @@ export class Duel {
     const wallet=this.wallet.publicKey, key=this.session.publicKey
     if(this.address){
       await this.read()
-      if(this.room?.phase!==10 || this.seat!==undefined || !acceptable(this.stakes!,stakes) ||
-         (picked && !this.room.mintB.equals(picked)) || (expectedStake!==undefined && expectedStake!==this.room.stake[1]))
+      if(this.room?.phase!==10 || this.seat!==undefined) throw Error('Invalid invitation')
+      const mint=picked??this.room.mintB
+      const stake=guestAmount(this.room,mint)
+      const host=ix.coinIndex(this.room.mintA),guest=ix.coinIndex(mint)
+      const offer:bigint[]=[]
+      offer[host]=this.room.stake[0]
+      offer[guest]=stake
+      if(!coins[host].playable || !coins[guest].playable || !stake || !acceptable(offer,stakes,[host,guest]) || (expectedStake!==undefined && expectedStake!==stake))
         throw Error('Invalid invitation')
-      const mint=this.room.mintB
-      await this.submit('Join',this.entryItems(mint,this.address),false,true,{side:1,stake:this.room.stake[1],mint})
+      await this.submit('Join',this.entryItems(mint,this.address),false,true,{side:1,stake,mint})
     } else {
-      if(!this.stakes || !acceptable(this.stakes,stakes)){
+      if(!this.stakes || !acceptable(this.stakes,stakes,playable.map(c=>c.index))){
         this.stakes=stakes
         throw Error('Review the new quote')
       }
@@ -182,7 +194,10 @@ export class Duel {
     if(!ix.roomAddress(r.a,r.sessionA).equals(key) || !ix.validPair(r.mintA,r.mintB))
       throw Error('Invalid room')
     this.room=r
-    this.stakes=ix.coinIndex(r.mintA)===0?r.stake:[r.stake[1],r.stake[0]]
+    const offer:bigint[]=[]
+    offer[ix.coinIndex(r.mintA)]=r.stake[0]
+    offer[ix.coinIndex(r.mintB)]=r.stake[1]
+    this.stakes=offer
     this.seat=r.a.equals(this.wallet.publicKey)?0:r.b.equals(this.wallet.publicKey)?1:undefined
     if(r.phase===3){
       this.nextBaseRead=0
@@ -230,7 +245,7 @@ export class Duel {
       case 'start': return this.submit('Ready',ix.start(payer,key),true,wallet)
       case 'finish': return this.submit('Finish',ix.finish(payer,key,!r.crank.equals(PublicKey.default)),true,wallet)
       case 'expire': return this.submit('Expire',ix.expire(key),false,wallet)
-      case 'settle': return this.submit('Settle',ix.settle(payer,key,r.a,r.b,r.createdAt,r.game.result,r.mintA),false,wallet)
+      case 'settle': return this.submit('Settle',ix.settle(payer,key,r.a,r.b,r.createdAt,r.game.result,r.mintA,r.mintB),false,wallet)
     }
   }
 }

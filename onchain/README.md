@@ -15,13 +15,14 @@ node scripts/e2e.mjs --kuru
 The build uses WSL, Cargo, Python 3 and Solana SBF tools. From this directory run `wsl.exe bash scripts/wsl-build.sh`. The script stages only source files in a new build directory under `~/wickwar-onchain`, runs the Anchor tests, assembles the IDL from Anchor's idl-build output and exports both files to `target-out/`. Running with `--kuru` prints the offline plan. Repeat the Node dry run after building to check transaction encoding against the IDL.
 
 Run `wsl.exe bash scripts/wsl-build.sh --mainnet` to build `target-out/wickwar-mainnet.so`.
-Mainnet rooms accept only the official BONK and PENGU mints in either order so the staked tokens match the price feeds.
+The permanent coin order is BONK, PENGU, WIF, POPCAT, FARTCOIN, MEW. Mainnet accepts two different official mints. The scheduled tick reads the lower index first, independently of seat and mint byte order.
 
 ## Client contract
 
 Each player pays about 0.0045 SOL per live match in MagicBlock fees. Match account rent is returned.
 
-- Room seeds are `["room", A, sessionA]`. Generate a fresh session per room. The two stake values are exact SPL base units in seat order. The devnet client uses dBONK, dPENGU. Use distinct legacy SPL mints without a freeze authority.
+- Room seeds are `["room", A, sessionA]`. Generate a fresh session per room. The two stake values are exact SPL base units in seat order. On devnet, call `init_test_mint(index)` for each missing test mint. It is safe to repeat. Use distinct legacy SPL mints without a freeze authority.
+- `create_room` fixes the guest mint. With `create_quick`, sign six amounts in permanent coin order. Zero disables a guest option. Both host and default guest must be funded in the offer. During phase 10 the first three rows of `game.open` store these amounts as unsigned little-endian bit patterns. Joining selects the approved guest amount and clears those rows.
 - The two vaults and choices use `["vault" or "choice", room, seat]` with one-byte seats 0 and 1. Only the room and choices are delegated. The program sets up private access for each wallet and its session before opening selection.
 - Room phases are 10 waiting, 11 joined, 12 delegated, 1 selecting, 4 locked and waiting for a fresh pair, 2 sampling and 3 finished. Round indices start at zero. Read only the first `count[i]` values in `game.samples[i]`. Opening prices are in units of 10^-12. Each candle starts at 0 ppm. An unrevealed line is 9.
 - Each round locks once. A fresh pair at the selection deadline or up to three seconds later starts the candle. The opening tick is separate from the 40 samples.
@@ -40,10 +41,10 @@ Use the join timestamp for both `day = floor(timestamp / day_length)` and `week 
 |---|---|---|
 | Pair | `["pair", wallet_lo, wallet_hi, day]` | One counted flag per wallet pair per UTC day |
 | League | `["league", week, mint_lo, mint_hi]` | `wins: [u64; 2]`, `pot: [u64; 2]`, `snapshot: bool` |
-| Pool | `["pool", week, mint]` | SPL token account with its own PDA as authority |
+| Pool | `["pool", week, mint_lo, mint_hi, mint]` | Self-authorized SPL token account. BONK/PENGU and disposable E2E pairs retain `["pool", week, mint]`. |
 | Player | `["player", week, mint_lo, mint_hi, wallet]` | `wins: [u32; 2]` for both coins |
 
-Only the first decisive settlement for a pair that day counts. It adds one win to the winning mint in the league and the winner's record. The settlement payer funds newly created accounts. The live client gives the winner's session the first opportunity to settle and delays the loser's fallback. The daily limit spans devnet periods. The two live test mints can only be paired with each other. Use disjoint mint pairs for separate custom devnet tests because pools are per mint and leagues are per mint pair.
+Only the first decisive settlement for a pair that day counts. It adds one win to the winning mint in the league and the winner's record. The settlement payer funds newly created accounts. The live client gives the winner's session the first opportunity to settle and delays the loser's fallback. On devnet, use disjoint mint pairs for disposable E2E tests. Those pairs retain legacy per-mint pools and must use two unregistered test mints.
 
 ## Claiming both tokens
 

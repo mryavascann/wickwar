@@ -1,10 +1,11 @@
+import {playable,trial} from '../coins'
 import depth from './depth.json'
 import { noise } from './effects'
 
 export type Point = [number, number]
 export type Camera = { C: Point, Z: number, th: number, sh: Point }
 export type Pose = { idx: number, pos: Point, ground: Point, height: number, p: number, lift: number }
-type Fighter = 'bonk' | 'pengu'
+type Fighter = string
 type Shot = { start: number, end: number, from: Point, to: Point, z: Point, curve: (t: number) => number }
 type PathKey = { pos: Point, height: number, p: number }
 type Reaction = {
@@ -57,7 +58,7 @@ const drawings = (holds: number[]) => holds.map((hold, idx) => ({ idx, hold }))
 const land: Point = [680, 775]
 const moon: Clip = {
   counter: false,
-  move: 'moon-bonk', attacker: 'bonk', defender: 'pengu', effect: 'fire', line: 3, airborne: true,
+  move: trial[0].moves[0], attacker: trial[0].character, defender: trial[1].character, effect: 'fire', line: 3, airborne: true,
   launch: 48, dive: 84, impact: 96, close: 100, world: 118, end: 252, focus: [800, 640], land,
   drawings: drawings([24, 24, 6, 8, 8, 8, 6, 12, 34, 16, 32, 74]),
   path: {
@@ -88,7 +89,7 @@ function template(attacker: Fighter, move: string, line: number): Clip {
   }
   return {
     ...moon, move, line, attacker, airborne,
-    defender: attacker === 'bonk' ? 'pengu' : 'bonk', effect: attacker === 'bonk' ? 'fire' : 'ice',
+    defender: attacker === moon.attacker ? moon.defender : moon.attacker, effect: attacker === moon.attacker ? 'fire' : 'ice',
     drawings: drawings([18, 18, 12, 9, 9, 9, 9, 12, 34, 16, 32, 74]),
     path: { ...moon.path, control: [550, airborne ? apexY - 70 : 870], apex },
     camera: [
@@ -102,7 +103,7 @@ function template(attacker: Fighter, move: string, line: number): Clip {
 
 function counterClip(base: Clip): Clip {
   const power = Math.abs(base.line) / 3
-  const leap = base.attacker === 'bonk'
+  const leap = base.attacker === moon.attacker
   const land: Point = [748, 780]
   const rest: Point = [495 - 55 * power, 875 + 50 * power]
   const push = 1.48 + .24 * power
@@ -135,12 +136,8 @@ export function sheetsFor(c: Clip): [string, string] {
     c.defender + (c.counter ? '/react-back' : '/react-front')]
 }
 
-const moves = {
-  bonk: ['moon-bonk', 'burn-arc', 'pup-leap', 'bonk-tap', 'tail-sweep', 'dig-strike', 'dog-pile'],
-  pengu: ['iceberg-drop', 'aurora-spin', 'icicle-hop', 'flipper-slap', 'belly-slide', 'frost-spikes', 'huddle-avalanche'],
-}
 export const clips: Record<string, Clip> = Object.fromEntries(
-  (['bonk', 'pengu'] as const).flatMap(who => moves[who].flatMap((move, i) => {
+  playable.flatMap(({character:who,moves}) => moves.flatMap((move, i) => {
     const base = move === moon.move ? moon : template(who, move, 3 - i)
     const counter = counterClip(base)
     return [[move, base], [counter.move, counter]]

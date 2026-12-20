@@ -1,8 +1,8 @@
 import {createHash} from 'node:crypto'
 import {PublicKey,SYSVAR_CLOCK_PUBKEY,SystemProgram,type Connection} from '@solana/web3.js'
 import {expect,test} from 'vitest'
-import {PROGRAM,periodAccounts,TOKEN,poolRules} from './transactions'
-import {readPool,share} from './poolData'
+import {MINTS,PROGRAM,periodAccounts,TOKEN,poolRules} from './transactions'
+import {readPools,readPool,share} from './poolData'
 
 test('periods use the chain clock, not the browser clock',()=>{
   expect(poolRules(false)).toEqual({title:'Pool · 15-minute periods on devnet',seconds:900,delay:60,day:900})
@@ -41,7 +41,13 @@ test('only the last four periods with an open record after the delay can be clai
   }
   const get=(key:PublicKey)=>data.get(String(key))??null
   const rpc={getAccountInfo:get,getMultipleAccountsInfo:(keys:PublicKey[])=>keys.map(get)} as unknown as Connection
+  const extra=periodAccounts(7,owner,[MINTS[2],MINTS[3]])
+  fixture(extra.league,'League',41).writeBigUInt64LE(1n,16)
+  fixture(extra.record,'Player',16).writeUInt32LE(1,12)
   clock.writeBigInt64LE(9059n,32)
+  const rows=await readPools(rpc,owner,[0,1,2,3])
+  expect(rows).toHaveLength(6)
+  expect(rows.filter(row=>row.claims.length).map(row=>row.pair)).toEqual([[MINTS[0],MINTS[1]],[MINTS[2],MINTS[3]]])
   const snapshot=await readPool(rpc,owner)
   expect(snapshot).toMatchObject({week:10,wins:[4n,3n],mine:[2n,0n],amounts:[40n,0n]})
   expect(snapshot.claims).toEqual([{week:7,pay:[20n,0n]},{week:6,pay:[50n,0n]}])

@@ -22,8 +22,8 @@ function check(ix: TransactionInstruction, name: string, flags: string) {
 }
 
 test('devnet mint addresses, caller-only faucet and session funding precede the stake', () => {
-  expect(MINTS.map(String)).toEqual(['4uy1XvcLqafpSLxu4EYufaf3wPScWgiZNSEF21gKLTtz','7uXD6Crp5rtxfrnn5pfBP1U1iLq3pmgCc6Ug7L5EBmsS'])
-  expect(check(setupMints(a).at(-1)!,'init_test_mints','Swwrr').slice(1,3)).toEqual(MINTS.map(String))
+  expect(MINTS.slice(0,2).map(String)).toEqual(['4uy1XvcLqafpSLxu4EYufaf3wPScWgiZNSEF21gKLTtz','7uXD6Crp5rtxfrnn5pfBP1U1iLq3pmgCc6Ug7L5EBmsS'])
+  expect(check(setupMints(a).at(-1)!,'init_test_mints','Swwrr').slice(1,3)).toEqual(MINTS.slice(0,2).map(String))
   expect(String(room)).toBe('AgY5zGJHysHBo5Bg1syvtReY67mg3GBhfLY4Tgr5JYVV')
   for (const [i,ixs] of [create(a,sa,stake,funds),join(b,sb,room,funds)].entries()) {
     const wallet = i ? b : a
@@ -119,4 +119,15 @@ test('claim uses canonical mint bytes, little-endian period and signer-owned des
   const tx=claim(b,week).at(-1)!
   expect(check(tx,'claim','Srrwwwwwwrrr').slice(0,9)).toEqual([b,lo,hi,league,record,...pools,ata(b,lo),ata(b,hi)].map(String))
   expect(tx.data.subarray(8)).toEqual(bytes)
+})
+
+test('quick offer encodes six amounts and joins with just the actual two token accounts',()=>{
+  const amounts=[1n,2n,3n,4n,0n,0n]
+  const ix=create(a,sa,amounts,funds,MINTS[3]).at(-1)!
+  check(ix,'create_quick','Swrrwwwrr')
+  expect(amounts.map((_,i)=>ix.data.readBigUInt64LE(8+i*8))).toEqual(amounts)
+  expect(ix.data.subarray(56)).toEqual(sa.toBuffer())
+  const items=join(b,sb,room,funds,MINTS[2],MINTS[3])
+  expect(items.slice(1,3).map(i=>i.keys[1].pubkey)).toEqual([ata(b,MINTS[2]),ata(b,MINTS[3])])
+  expect(new Transaction({feePayer:b,recentBlockhash:String(PROGRAM)}).add(...items).serialize({requireAllSignatures:false}).length).toBeLessThanOrEqual(1232)
 })

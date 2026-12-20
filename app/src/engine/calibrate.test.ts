@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import lines from '../data/lines.json'
+import table from '../data/lines.json'
+const lines=table['0-1']
 import replays from '../data/replays.json'
 import { candleExtrema, extractReplays, fitThresholds, gridOracle, gridTicks } from './calibrate'
 

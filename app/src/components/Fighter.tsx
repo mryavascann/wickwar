@@ -1,7 +1,10 @@
-export type Side = 'BONK' | 'PENGU'
+import {byName,type Side} from '../coins'
+export type {Side} from '../coins'
 
 export function Fighter({side}:{side:Side}) {
-  const dog = side==='BONK'
+  const coin=byName(side)
+  if(coin.index>1) return <img className="fighter" alt={side} src={import.meta.env.BASE_URL+'art/'+coin.character+'/turn.webp'}/>
+  const dog = coin.index===0
   return <svg className="fighter" viewBox="0 0 120 110" aria-label={side} role="img">
     <g stroke="#11151c" strokeWidth="5" strokeLinejoin="round">
       {dog ? <>

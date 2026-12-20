@@ -174,8 +174,8 @@ export function addresses(keys) {
     magicFeeVault: sdk.magicFeeVaultPdaFromValidator(new PublicKey(VALIDATOR)),
     permissionProgram: sdk.PERMISSION_PROGRAM_ID,
     permissionA: sdk.permissionPdaFromAccount(choiceA), permissionB: sdk.permissionPdaFromAccount(choiceB),
-    bonk: new PublicKey("4WWpu2fva3uZjmZS95fezYFfoydmYi3PU7ApnqG9cYss"),
-    pengu: new PublicKey("4guYu7di8tSfFgt7hWntxr2v4ZJLf6yp4X8Dq7ECEbqW"),
+    feedA: new PublicKey("4WWpu2fva3uZjmZS95fezYFfoydmYi3PU7ApnqG9cYss"),
+    feedB: new PublicKey("4guYu7di8tSfFgt7hWntxr2v4ZJLf6yp4X8Dq7ECEbqW"),
   };
   for (const suffix of ["Room", "ChoiceA", "ChoiceB"]) {
     const account = accounts[suffix[0].toLowerCase() + suffix.slice(1)];
@@ -193,9 +193,9 @@ const instructions = Object.fromEntries(Object.entries({
   delegate_match: "payer room choiceA choiceB bufferRoom delegationRecordRoom delegationMetadataRoom bufferChoiceA delegationRecordChoiceA delegationMetadataChoiceA bufferChoiceB delegationRecordChoiceB delegationMetadataChoiceB ownerProgram delegationProgram systemProgram",
   start_match: "payer room choiceA choiceB crank vault magicProgram hydraProgram permissionA permissionB permissionProgram",
   choose: "signer room choice",
-  tick: "room choiceA choiceB instructionsSysvar bonk pengu crank vault magicProgram hydraProgram magicContext magicFeeVault",
+  tick: "room choiceA choiceB instructionsSysvar feedA feedB crank vault magicProgram hydraProgram magicContext magicFeeVault",
   expire: "room",
-  finish: "payer room choiceA choiceB crank vault magicProgram hydraProgram magicContext",
+  finish: "payer room choiceA choiceB crank vault magicProgram hydraProgram magicContext magicFeeVault",
   settle: "payer room vaultA vaultB mintA mintB aa ab ba bb poolA poolB league pair a b choiceA choiceB player tokenProgram systemProgram",
   claim: "player mintLo mintHi league record poolLo poolHi ataLo ataHi tokenProgram associatedTokenProgram systemProgram",
 }).map(([name, fields]) => [name, fields.split(" ")]));

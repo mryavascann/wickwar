@@ -1,12 +1,14 @@
 import { expect, test } from 'vitest'
 import matches from '../../../spec/golden-matches.json'
-import thresholds from '../../../spec/lines.json'
+import table from '../../../spec/lines.json'
 import shipped from '../data/lines.json'
 import { advance, choose, pathFor, start } from './match'
 import { outcome, play, score, type Round } from './rules'
 
+const thresholds=table['0-1']
 test('ships the shared ppm thresholds and all reference matches', () => {
-  expect(shipped).toEqual(thresholds)
+  expect(shipped).toEqual(table)
+  expect(Object.keys(table)).toHaveLength(15)
   expect(matches).toHaveLength(28)
 })
 
@@ -17,7 +19,7 @@ test.each(matches)('$name agrees with Rust after every candle', ({ up, down, can
   const sums = [0, 0]
   for (const candle of candles) {
     const { U, D, lines: [a, b] } = candle
-    const round = play(history, a, b, [U, -D], shipped)
+    const round = play(history, a, b, [U, -D], thresholds)
     history.push(round)
     expect([round.hitA, round.hitB]).toEqual(candle.hits)
     expect(['B', null, 'A'][round.winner + 1]).toBe(candle.winner)

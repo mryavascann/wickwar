@@ -1,7 +1,8 @@
+import {coins,playable} from '../coins'
 import type {Connection,PublicKey} from '@solana/web3.js'
 import bs58 from 'bs58'
 import {decodeRoom,discriminator,ROOM_SIZE} from './room'
-import {PROGRAM,roomAddress,validPair} from './transactions'
+import {MINTS,coinIndex,PROGRAM,roomAddress,validPair} from './transactions'
 
 export type Rival = {
   address:PublicKey
@@ -13,6 +14,13 @@ export type Rival = {
 }
 
 export type OpenRoom = Rival & {guestMint:PublicKey}
+export function guestAmount(room:ReturnType<typeof decodeRoom>,mint:PublicKey){
+  if(mint.equals(room.mintA)) return 0n
+  if(mint.equals(room.mintB)) return room.stake[1]
+  const index=coinIndex(mint)
+  return BigInt.asUintN(64,room.game.open[Math.floor(index/2)][index%2])
+}
+
 const WAITING = 10
 export const MAX_AGE_SECONDS = 15 * 60
 
@@ -39,8 +47,12 @@ export async function openRooms(l1:Pick<Connection,'getProgramAccounts'>,player:
     if(room.phase!==WAITING || room.createdAt<earliest || room.createdAt>latest
       || room.a.equals(player) || !validPair(room.mintA,room.mintB)
       || !roomAddress(room.a,room.sessionA).equals(pubkey)) continue
-    rivals.push({address:pubkey,rival:room.a,rivalMint:room.mintA,stake:room.stake[0],
-      guestMint:room.mintB,guestStake:room.stake[1],createdAt:room.createdAt})
+    if(!coins[coinIndex(room.mintA)].playable) continue
+    for(const {index} of playable){
+      const guestMint=MINTS[index],guestStake=guestAmount(room,guestMint)
+      if(guestStake>0n) rivals.push({address:pubkey,rival:room.a,rivalMint:room.mintA,stake:room.stake[0],
+        guestMint,guestStake,createdAt:room.createdAt})
+    }
   }
   return rivals
 }
@@ -49,6 +61,6 @@ export async function findRivals(l1:Pick<Connection,'getProgramAccounts'>,player
   pickedMint:PublicKey,now?:number):Promise<Rival[]>{
   const rooms=await openRooms(l1,player,now)
   return rooms.filter(room=>room.guestMint.equals(pickedMint))
-    .sort((a,b)=>b.createdAt-a.createdAt).slice(0,2)
+    .sort((a,b)=>a.createdAt-b.createdAt).slice(0,2)
     .map(({guestMint,...rival})=>rival)
 }

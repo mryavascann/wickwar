@@ -25,6 +25,42 @@ pub struct Room {
     pub ready: u8,
 }
 impl Room {
+    pub fn set_quick_stakes(&mut self, stakes: [u64; 6]) -> Result<()> {
+        let a = coins::checked_index(self.mint_a)?;
+        let b = coins::checked_index(self.mint_b)?;
+        require!(stakes[a] > 0 && stakes[b] > 0, MeasurementError::BadStake);
+        // Waiting rooms have no opening prices. Preserve all 64 bits per stake.
+        for (row, pair) in self.game.open.iter_mut().zip(stakes.chunks_exact(2)) {
+            *row = [pair[0] as i64, pair[1] as i64];
+        }
+        Ok(())
+    }
+
+    pub fn join_stake(&self, mint: Pubkey) -> Result<u64> {
+        require!(
+            valid_pair(self.mint_a, mint),
+            MeasurementError::InvalidMintPair
+        );
+        if self.game.open[..3]
+            .iter()
+            .flatten()
+            .all(|&value| value == 0)
+        {
+            require_keys_eq!(self.mint_b, mint, MeasurementError::InvalidMintPair);
+            return Ok(self.stake[1]);
+        }
+        let index = coins::checked_index(mint)?;
+        let stake = self.game.open[index / 2][index % 2] as u64;
+        require!(stake > 0, MeasurementError::BadStake);
+        Ok(stake)
+    }
+
+    pub fn record_join(&mut self, mint: Pubkey, stake: u64) {
+        self.mint_b = mint;
+        self.stake[1] = stake;
+        self.game.open = [[0; 2]; 4];
+    }
+
     pub fn expire(&mut self, now: i64) -> Result<()> {
         require!(
             self.phase == JOINED && now >= self.created_at + 120,
