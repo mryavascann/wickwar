@@ -94,6 +94,44 @@ describe('wallet additions', () => {
     await send(rpc,wallet,[transfer(owner,2000)])
     expect(rpc.sendRawTransaction).toHaveBeenCalledOnce()
   })
+  const ASSOCIATED = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
+  const TOKEN = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
+  const openAccount=(payer:PublicKey,owner:PublicKey)=>new TransactionInstruction({programId:ASSOCIATED,data:Buffer.from([1]),keys:[
+    {pubkey:payer,isSigner:true,isWritable:true},{pubkey:Keypair.generate().publicKey,isSigner:false,isWritable:true},
+    {pubkey:owner,isSigner:false,isWritable:false},{pubkey:Keypair.generate().publicKey,isSigner:false,isWritable:false},
+    {pubkey:SystemProgram.programId,isSigner:false,isWritable:false},{pubkey:TOKEN,isSigner:false,isWritable:false}]})
+  it('accepts Phantom replacing our compute budget with its own limit and priority fee', async () => {
+    const {owner,wallet}=await walletThat(tx=>new Transaction().add(
+      ComputeBudgetProgram.setComputeUnitLimit({units:212345}),
+      ComputeBudgetProgram.setComputeUnitPrice({microLamports:5000}),
+      ...tx.instructions.filter(ix=>!ix.programId.equals(ComputeBudgetProgram.programId)),
+      new TransactionInstruction({programId:LIGHTHOUSE,keys:[],data:Buffer.from([1])})))
+    const rpc=mockRpc()
+    await send(rpc,wallet,[ComputeBudgetProgram.setComputeUnitLimit({units:800000}),
+      openAccount(owner.publicKey,owner.publicKey),transfer(owner,2000)])
+    expect(rpc.sendRawTransaction).toHaveBeenCalledOnce()
+  })
+  it('accepts a token account the wallet opens and pays for itself', async () => {
+    const {owner,wallet}=await walletThat(tx=>new Transaction().add(
+      openAccount(owner.publicKey,owner.publicKey),...tx.instructions))
+    const rpc=mockRpc()
+    await send(rpc,wallet,[transfer(owner,2000)])
+    expect(rpc.sendRawTransaction).toHaveBeenCalledOnce()
+  })
+  it('rejects a token account opened for someone else', async () => {
+    const {owner,wallet}=await walletThat(tx=>new Transaction().add(
+      openAccount(owner.publicKey,Keypair.generate().publicKey),...tx.instructions))
+    const rpc=mockRpc()
+    await expect(send(rpc,wallet,[transfer(owner,2000)])).rejects.toThrow(/Transaction changed: added ATokenG/)
+    expect(rpc.sendRawTransaction).not.toHaveBeenCalled()
+  })
+  it('rejects a wallet that drops one of our instructions', async () => {
+    const {owner,wallet}=await walletThat(tx=>new Transaction().add(tx.instructions[1]))
+    const rpc=mockRpc()
+    await expect(send(rpc,wallet,[openAccount(owner.publicKey,owner.publicKey),transfer(owner,2000)]))
+      .rejects.toThrow(/Transaction changed: /)
+    expect(rpc.sendRawTransaction).not.toHaveBeenCalled()
+  })
   it('rejects any other added instruction and names its program', async () => {
     const {owner,wallet}=await walletThat(tx=>new Transaction().add(...tx.instructions,
       new TransactionInstruction({programId:SystemProgram.programId,keys:[],data:Buffer.from([9])})))

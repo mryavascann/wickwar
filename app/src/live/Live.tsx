@@ -181,7 +181,7 @@ function Match(){
             onFind={target?undefined:()=>run('Searching…',()=>search(duel),'Search unavailable.')}
             onConfirm={()=>run('Confirm in Phantom…',()=>rival
               ? duel.joinRival(rival.address,MINTS[coin],stake)
-              : duel.enter(MINTS[coin],stake),'Entry failed. Check '+net.name+' SOL and transaction status. Both stakes must be within 10% of $1.')}/>
+              : duel.enter(MINTS[coin],stake),'Entry failed.')}/>
           {rival && <button className="secondary" disabled={!!busy} onClick={resetSearch}>Back to lobby</button>}
         </>}
         {room && !canEnter && !room.settled && room.phase>=10 && <h2>{stages[room.phase]}</h2>}

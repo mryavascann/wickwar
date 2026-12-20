@@ -78,22 +78,37 @@ export async function phantom(wallets=getWallets().get()){
     }
   }
 }
-// Phantom may add a priority fee and Lighthouse guard checks when it signs.
-// Accept only those additions: every one of our instructions must remain, in
+// Phantom may replace our compute budget with its own unit limit and priority
+// fee, add Lighthouse guard checks, and open the signer's own token accounts.
+// Accept only those changes: every other instruction of ours must remain, in
 // order and unchanged, with the same fee payer and blockhash.
-const WALLET_ADDITIONS=[ComputeBudgetProgram.programId.toBase58(),'L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95']
+const BUDGET=ComputeBudgetProgram.programId
+const GUARD=new PublicKey('L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95')
+const ASSOCIATED=new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
+function walletAddition(ix:TransactionInstruction,payer:PublicKey){
+  const signers=ix.keys.filter(k=>k.isSigner)
+  if(ix.programId.equals(BUDGET) || ix.programId.equals(GUARD)) return signers.length===0
+  // CreateIdempotent or Create: the wallet pays for and owns the new account.
+  return ix.programId.equals(ASSOCIATED) && ix.data.length<=1 && (ix.data[0]??0)<=1
+    && ix.keys.length===6 && ix.keys[0].isSigner && signers.every(k=>k.pubkey.equals(payer))
+    && ix.keys[0].pubkey.equals(payer) && ix.keys[2].pubkey.equals(payer)
+}
 export function walletChange(sent:Transaction,signed:Transaction){
   if(!signed.feePayer?.equals(sent.feePayer!)) return 'fee payer'
   if(signed.recentBlockhash!==sent.recentBlockhash) return 'blockhash'
   const same=(a:TransactionInstruction,b:TransactionInstruction)=>a.programId.equals(b.programId)
     && a.data.equals(b.data) && a.keys.length===b.keys.length
     && a.keys.every((k,i)=>k.pubkey.equals(b.keys[i].pubkey) && k.isSigner===b.keys[i].isSigner)
+  // Compare decoded messages on both sides: decoding marks every use of a
+  // signing account as a signer, such as the wallet as a token account owner.
+  const decoded=Transaction.from(sent.serialize({requireAllSignatures:false,verifySignatures:false}))
+  const ours=decoded.instructions.filter(ix=>!ix.programId.equals(BUDGET))
   let next=0
   for(const ix of signed.instructions){
-    if(next<sent.instructions.length && same(ix,sent.instructions[next])) next++
-    else if(!WALLET_ADDITIONS.includes(ix.programId.toBase58())) return 'added '+ix.programId.toBase58()
+    if(next<ours.length && same(ix,ours[next])) next++
+    else if(!walletAddition(ix,sent.feePayer!)) return 'added '+ix.programId.toBase58()
   }
-  return next===sent.instructions.length?undefined:'removed or edited instruction '+next
+  return next===ours.length?undefined:'removed or edited instruction '+next
 }
 export type Wallet=Awaited<ReturnType<typeof phantom>>
 export const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))
