@@ -7,7 +7,7 @@ import {Keypair,PublicKey} from '@solana/web3.js'
 import {Battle} from './Battle'
 import {Duel,sessionReserve} from './duel'
 import {Pool} from './Pool'
-import {net,explorer} from './config'
+import {net,explorer,devnetPaused} from './config'
 import {EntryError,formatSol,purchaseLines,readWalletCoins,receiptLines} from './entry'
 import {verifiedRpc,validateMints,login,connectWallet,quote,reason} from './network'
 import {WalletButton} from './WalletButton'
@@ -321,7 +321,9 @@ function Match(){
         {!duel && <>
           <p>{invite!==null?'Connect to see your invited side.':'Choose a fighter, then use Quick match.'} Pick a line the live price will touch in 20 seconds. Each line burns after one use.</p>
           {net.mainnet && <p>Real tokens. $1 or $5 per side.</p>}
-          <WalletButton autoConnect disabled={!!busy} onPick={(name,silent)=>run('Connecting…',()=>connect(name,silent),'Check '+name+', the invitation and your '+net.name+' connection. Try again.',silent)}/>
+          {!net.mainnet && devnetPaused()
+            ? <p className="maintenance">The devnet test duel is under maintenance. Play the <a href="?live&net=mainnet">live duel on mainnet</a> or the <a href="/">free trial</a>.</p>
+            : <WalletButton autoConnect disabled={!!busy} onPick={(name,silent)=>run('Connecting…',()=>connect(name,silent),'Check '+name+', the invitation and your '+net.name+' connection. Try again.',silent)}/>}
         </>}
         {duel?.stakes && (!rival || playing) && <div className="stakes">{duel.stakes.map((n,i)=>!catalog[i].playable?null:
           <div key={i}><small>{fighters[i]} · {i===hostCoin?'Host':looking || !room?'Guest offer':'Guest'}</small><b>{format(n,i)}</b></div>)}</div>}

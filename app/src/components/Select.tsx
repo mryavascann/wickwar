@@ -2,6 +2,7 @@ import {useRef,useState,type ReactNode} from 'react'
 import './Select.css'
 import type {Side} from './Fighter'
 import {Turntable} from './Turntable'
+import {devnetPaused} from '../live/config'
 
 import {byName,playable} from '../coins'
 
@@ -60,7 +61,8 @@ export function Select({side,otherSide,rival,onPick,children,help,cards}:Props){
           <a href="?live&net=mainnet">Live duel<small>Mainnet · Real tokens · $1 or $5</small></a>
           <button onClick={()=>firstFighter.current?.focus()}>Free trial<small>Bot · Recorded prices</small></button>
         </div>
-        <a className="live-link" href="?live&net=devnet">Devnet duel · Test tokens only</a>
+        {devnetPaused()?<span className="live-link">Devnet duel · Under maintenance</span>
+          :<a className="live-link" href="?live&net=devnet">Devnet duel · Test tokens only</a>}
       </> : <div className="eyebrow">{pair?pair.map(c=>c.name).join(' / '):children || cards?'QUICK MATCH':'FREE TRIAL'} · BEST OF THREE</div>}
     </div>
     <div className="slots" aria-live="polite">

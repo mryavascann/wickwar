@@ -5,6 +5,9 @@ export function poolRules(mainnet:boolean){
     : {title:'Pool · 15-minute periods on devnet',seconds:900,delay:60,day:900}
 }
 export const decimals=coins.map(c=>c.decimals)
+// The devnet duel runs a newer program than this client until the client catches up.
+// Production shows it as under maintenance; tests and local builds keep it open.
+export const devnetPaused=()=>import.meta.env.PROD===true
 export function selectNetwork(search:string,override?:string){
   const requested=new URLSearchParams(search).get('net')
   const mainnet=requested===null || requested==='mainnet'
