@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { PublicKey, SystemInstruction, Transaction, type TransactionInstruction } from '@solana/web3.js'
+import { ComputeBudgetProgram, PublicKey, SystemInstruction, Transaction, type TransactionInstruction } from '@solana/web3.js'
 import { expect, test } from 'vitest'
 import {
   PROGRAM, MINTS, roomAddress, choiceAddress, ata, setupMints, create, join, delegate,
@@ -66,7 +66,10 @@ test('get_ready only needs the signer and writable room', () => {
 })
 
 test.each([false,true])('finish includes the fee vault and sets crank writable only when live (%s)', live => {
-  const keys = check(finish(sb,room,live)[0],'finish',live?'Swwwwwrrwwwwr':'Swwwrwrrwwrrr')
+  const items = finish(sb,room,live)
+  expect(items).toHaveLength(2)
+  expect(items[0]).toEqual(ComputeBudgetProgram.setComputeUnitLimit({units:600_000}))
+  const keys = check(items[1],'finish',live?'Swwwwwrrwwwwr':'Swwwrwrrwwrrr')
   expect(keys).toEqual([
     String(sb),String(room),String(choiceAddress(room,0)),String(choiceAddress(room,1)),
     'FEQ3Evm9cTgno9HL4b57WsM41Kk8am5VnzGYTsnqYyaU',

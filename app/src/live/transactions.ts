@@ -3,7 +3,7 @@ import {net} from './config'
 export {poolRules} from './config'
 import { Buffer } from 'buffer'
 import {
-  ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, TransactionInstruction, type AccountMeta, type AccountInfo, type Connection,
+  ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction, type AccountMeta, type AccountInfo, type Connection,
 } from '@solana/web3.js'
 
 export const PROGRAM = new PublicKey('B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ')
@@ -184,7 +184,8 @@ export function choose(session: PublicKey, room: PublicKey, side: Seat, line: nu
 }
 
 export function finish(payer: PublicKey, room: PublicKey, crankLive: boolean) {
-  return [instruction('finish',[...hydraAccounts(payer,room,crankLive),write(CONTEXT),write(FEE_VAULT),...permissionAccounts(room,crankLive)])]
+  return [ComputeBudgetProgram.setComputeUnitLimit({units:600_000}),
+    instruction('finish',[...hydraAccounts(payer,room,crankLive),write(CONTEXT),write(FEE_VAULT),...permissionAccounts(room,crankLive)])]
 }
 
 export function expire(room: PublicKey) {
@@ -251,28 +252,48 @@ export async function prepareSettlement(rpc:Connection,payer:PublicKey,room:Publ
   createdAt:number,result:number,hostMint:PublicKey,guestMint:PublicKey){
   const targets=payoutTargets(a,b,hostMint,guestMint)
   const infos=await rpc.getMultipleAccountsInfo(targets.map(t=>t.address))
-  const missing:TransactionInstruction[]=[], replacements:TransactionInstruction[]=[], signers:Keypair[]=[]
+  const loser=result===1?b:result===2?a:undefined
+  const missing:{owner:PublicKey,item:TransactionInstruction}[]=[]
+  const replacements:{owner:PublicKey,signer:Keypair,items:TransactionInstruction[]}[]=[]
   let rent:number|undefined
   for(const [i,target] of targets.entries()){
     const {owner,mint}=target, info=infos[i]
     if(!info || emptyPda(info)){
-      missing.push(ensureAta(payer,owner,mint))
+      missing.push({owner,item:ensureAta(payer,owner,mint)})
     } else if(!usableRecipient(info,owner,mint)){
       rent??=await rpc.getMinimumBalanceForRentExemption(TOKEN_SPACE)
       const fresh=Keypair.generate()
       target.address=fresh.publicKey
-      signers.push(fresh)
-      replacements.push(
+      replacements.push({owner,signer:fresh,items:[
         SystemProgram.createAccount({fromPubkey:payer,newAccountPubkey:fresh.publicKey,lamports:rent,space:TOKEN_SPACE,programId:TOKEN}),
         new TransactionInstruction({programId:TOKEN,keys:[write(fresh.publicKey),read(mint)],
           data:Buffer.concat([Buffer.of(18),owner.toBuffer()])}), // InitializeAccount3
-      )
+      ]})
     }
   }
-  // Two replacements fit the 1232-byte packet only without ATA instructions.
-  const extra=Math.max(0,signers.length-2)
-  const batches=extra || (signers.length===2 && missing.length)
-    ? [{items:[...missing.splice(0),...replacements.splice(0,2*extra)],signers:signers.splice(0,extra)}]:[]
-  const items=settle(payer,room,a,b,createdAt,result,hostMint,guestMint,targets,[...missing,...replacements])
-  return [...batches,{items,signers}]
+  // Two replacements fit only without ATA instructions. Keep all loser setup atomic.
+  const setup:TransactionInstruction[]=[]
+  const prepare={items:[] as TransactionInstruction[],signers:[] as Keypair[]}
+  for(const {owner,item} of missing){
+    if(replacements.length>=2 && !loser?.equals(owner)) prepare.items.push(item)
+    else setup.push(item)
+  }
+  const limit=setup.length?1:2
+  while(replacements.length>limit){
+    const index=replacements.findIndex(r=>!loser?.equals(r.owner))
+    if(index<0) throw Error('Cannot fit losing recipients in the 1232-byte settlement packet')
+    const [entry]=replacements.splice(index,1)
+    prepare.items.push(...entry.items)
+    prepare.signers.push(entry.signer)
+  }
+  setup.push(...replacements.flatMap(r=>r.items))
+  const items=settle(payer,room,a,b,createdAt,result,hostMint,guestMint,targets,setup)
+  const batches=prepare.items.length?[prepare]:[]
+  batches.push({items,signers:replacements.map(r=>r.signer)})
+  // Validate both packets before paying rent. Serialization includes signature slots.
+  for(const batch of batches){
+    new Transaction({feePayer:payer,recentBlockhash:PublicKey.default.toBase58()})
+      .add(...batch.items).serialize({requireAllSignatures:false,verifySignatures:false})
+  }
+  return batches
 }

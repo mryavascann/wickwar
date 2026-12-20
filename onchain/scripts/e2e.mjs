@@ -317,17 +317,18 @@ export async function fund(rpc, report, payer, mints, players = []) {
   }
 }
 
-export async function settlementAccounts(rpc, acc) {
+export async function settlementAccounts(rpc, acc, result) {
+  const loser = result === 1 ? acc.b : result === 2 ? acc.a : undefined;
   const names = ["aa", "ab", "ba", "bb"];
   const infos = await rpc.getMultipleAccountsInfo(names.map(n => acc[n]));
-  const destinations = {}, instructions = [], signers = [], missing = [];
+  const destinations = {}, replacements = [], missing = [];
   let rent;
   for (const [i, name] of names.entries()) {
     const address = acc[name], owner = i < 2 ? acc.a : acc.b, mint = i % 2 ? acc.mintB : acc.mintA;
     const info = infos[i];
     destinations[name] = address;
     if (!info || (!info.data.length && info.owner.equals(SystemProgram.programId))) {
-      missing.push(createAssociatedTokenAccountIdempotentInstruction(acc.payer, address, owner, mint));
+      missing.push({ owner, item: createAssociatedTokenAccountIdempotentInstruction(acc.payer, address, owner, mint) });
       continue;
     }
     const account = info.owner.equals(TOKEN_PROGRAM_ID) && info.data.length === ACCOUNT_SIZE && unpackAccount(address, info);
@@ -336,18 +337,29 @@ export async function settlementAccounts(rpc, acc) {
     rent ??= await rpc.getMinimumBalanceForRentExemption(ACCOUNT_SIZE);
     const fresh = Keypair.generate();
     destinations[name] = fresh.publicKey;
-    signers.push(fresh);
-    instructions.push(
+    replacements.push({ owner, signer: fresh, instructions: [
       SystemProgram.createAccount({ fromPubkey: acc.payer, newAccountPubkey: fresh.publicKey,
         lamports: rent, space: ACCOUNT_SIZE, programId: TOKEN_PROGRAM_ID }),
       createInitializeAccount3Instruction(fresh.publicKey, mint, owner),
-    );
+    ] });
   }
-  // The 1232-byte settlement packet fits at most two replacements.
-  const extra = Math.max(0, signers.length - 2);
-  const prepare = { instructions: instructions.splice(0, extra * 2), signers: signers.splice(0, extra) };
-  if (signers.length === 2) prepare.instructions.unshift(...missing.splice(0));
-  return { prepare, instructions: [...missing, ...instructions], signers, destinations };
+  // Two replacements fit only without ATA instructions. Keep all loser setup atomic.
+  const instructions = [];
+  const prepare = { instructions: [], signers: [] };
+  for (const { owner, item } of missing) {
+    if (replacements.length >= 2 && !loser?.equals(owner)) prepare.instructions.push(item);
+    else instructions.push(item);
+  }
+  const limit = instructions.length ? 1 : 2;
+  while (replacements.length > limit) {
+    const index = replacements.findIndex(r => !loser?.equals(r.owner));
+    requireOk(index >= 0, "Cannot fit losing recipients in the 1232-byte settlement packet");
+    const [entry] = replacements.splice(index, 1);
+    prepare.instructions.push(...entry.instructions);
+    prepare.signers.push(entry.signer);
+  }
+  instructions.push(...replacements.flatMap(r => r.instructions));
+  return { prepare, instructions, signers: replacements.map(r => r.signer), destinations };
 }
 
 async function balances(rpc, acc) {
@@ -450,18 +462,20 @@ export function canFinish(state, now, doneForMs) {
   return [1, 2, 4].includes(state.phase) && Number(now) > Number(state.game.lastTime) + 15;
 }
 
-// Y-2: can the rival learn a pending choice from transaction history, or load
-// the private account into a transaction of their own? Only booleans and
-// trimmed error texts are stored, never account data.
-export async function leakProbe(report, program, ix, acc, tee, keys) {
+// Y-2: can the rival learn a pending choice? Runs after the host has chosen
+// and before the guest chooses. Only booleans, labels and trimmed errors are
+// stored, never account data.
+// PROBE is a devnet-only program that returns the first 64 bytes of account 0.
+export async function leakProbe(report, program, ix, acc, tee, keys, probeProgram) {
   const [, b, , , , sessionB] = keys;
   const obs = { choiceVisible: null, readOnlyAccepted: null };
   const details = {};
   const sigA = report.signatures.find(s => s.label === "choose A #1")?.signature;
+  const trim = e => String(e?.message ?? e).slice(0, 160);
   try {
     const listed = await tee[1].getSignaturesForAddress(acc.room, { limit: 50 });
     details.rivalListsChooseA = Boolean(sigA && listed.some(x => x.signature === sigA));
-  } catch (e) { details.listError = String(e?.message ?? e).slice(0, 160); }
+  } catch (e) { details.listError = trim(e); }
   try {
     const tx = sigA && await tee[1].getTransaction(sigA, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
     if (!sigA) details.choiceNote = "no choose A signature";
@@ -474,21 +488,38 @@ export async function leakProbe(report, program, ix, acc, tee, keys) {
         keysList[i.programIdIndex].equals(program.programId) && i.data.length >= 9 && i.data[8] === line);
       details.rivalSeesTransaction = true;
     }
-  } catch (e) { obs.choiceVisible = false; details.choiceError = String(e?.message ?? e).slice(0, 160); }
+  } catch (e) { obs.choiceVisible = false; details.choiceError = trim(e); }
+  // The rival's own transaction lists the private account read-only. An
+  // instruction-level error means the validator loaded the account and ran it.
+  const simulate = async instruction => {
+    const tx = new Transaction({ feePayer: key(b), ...(await tee[1].getLatestBlockhash()) }).add(instruction);
+    tx.sign(b, ...(instruction.keys.some(k => k.isSigner && k.pubkey.equals(key(sessionB))) ? [sessionB] : []));
+    return (await tee[1].simulateTransaction(tx)).value;
+  };
   try {
     const probeIx = await ix("get_ready", [], { signer: acc.sessionB });
     probeIx.keys.push({ pubkey: acc.choiceA, isSigner: false, isWritable: false });
-    const tx = new Transaction({ feePayer: key(b), ...(await tee[1].getLatestBlockhash()) }).add(probeIx);
-    tx.sign(b, sessionB);
-    const sim = await tee[1].simulateTransaction(tx);
-    const logs = sim.value.logs ?? [];
-    obs.readOnlyAccepted = logs.some(l => l.includes(`Program ${program.programId} invoke`));
-    details.readOnlyError = sim.value.err ? JSON.stringify(sim.value.err).slice(0, 160) : null;
-  } catch (e) { obs.readOnlyAccepted = false; details.readOnlyError = String(e?.message ?? e).slice(0, 160); }
+    const sim = await simulate(probeIx);
+    obs.readOnlyAccepted = !sim.err || Boolean(sim.err?.InstructionError);
+    details.readOnlyError = sim.err ? JSON.stringify(sim.err).slice(0, 160) : null;
+  } catch (e) { obs.readOnlyAccepted = false; details.readOnlyError = trim(e); }
+  if (probeProgram) {
+    try {
+      const own = await tee[0].getAccountInfo(acc.choiceA);
+      const sim = await simulate(new TransactionInstruction({
+        programId: probeProgram, keys: [{ pubkey: acc.choiceA, isSigner: false, isWritable: false }], data: Buffer.alloc(0),
+      }));
+      const got = sim.returnData?.data?.[0] ? Buffer.from(sim.returnData.data[0], "base64") : null;
+      const want = own ? Buffer.from(own.data).subarray(0, 64) : null;
+      details.rivalProgram = sim.err ? "refused" : !got ? "no-return-data" :
+        want && got.equals(want) ? "same-bytes" : got.every(x => x === 0) ? "zeroed" : "different";
+      details.rivalProgramError = sim.err ? JSON.stringify(sim.err).slice(0, 160) : null;
+    } catch (e) { details.rivalProgram = "error"; details.rivalProgramError = trim(e); }
+  }
   return { ...privacySummary(obs), ...details };
 }
 
-async function match(report, program, ix, keys, l1, tee, finish) {
+async function match(report, program, ix, keys, l1, tee, finish, probeProgram) {
   const acc = report.accounts;
   const [a, b, , , sessionA, sessionB] = keys;
   const read = async () => {
@@ -538,17 +569,27 @@ async function match(report, program, ix, keys, l1, tee, finish) {
     // Each round opens with a short intro; the engine refuses picks before its start slot and time.
     if (BigInt(await tee[0].getSlot("confirmed")) < BigInt(String(room.game.startSlot)) ||
       Date.now() / 1000 < Number(String(room.game.startTime)) + 0.5) return false;
-    const turns = await Promise.allSettled([sessionA, sessionB].map(async (session, i) => {
+    const pick = async i => {
+      const session = i ? sessionB : sessionA;
       const choice = i ? acc.choiceB : acc.choiceA;
       const choose = await ix("choose", [STRATEGIES[i][next]], { signer: key(session), choice });
       // The wallet pays, the session authorizes only this instruction.
       await send(report, "TEE", tee[i], "choose " + (i ? "B" : "A") + " #" + (next + 1),
         i ? b : a, [choose], session);
-    }));
-    for (const result of turns) if (result.status === "rejected") throw result.reason;
+    };
+    if (next === 0 && report.additionalPrivacy?.status === "not-run") {
+      // Probe while only the host has chosen. Cap it so the guest still picks in time.
+      await pick(0);
+      report.additionalPrivacy = await Promise.race([
+        leakProbe(report, program, ix, acc, tee, keys, probeProgram),
+        sleep(4000).then(() => ({ ...privacySummary(), status: "timeout" })),
+      ]);
+      await pick(1);
+    } else {
+      const turns = await Promise.allSettled([0, 1].map(pick));
+      for (const result of turns) if (result.status === "rejected") throw result.reason;
+    }
     report.roundsSubmitted = ++next;
-    if (next === 1 && report.additionalPrivacy?.status === "not-run")
-      report.additionalPrivacy = await leakProbe(report, program, ix, acc, tee, keys);
     return false;
   }, 160_000, "Hydra completion and return to L1");
 }
@@ -614,14 +655,19 @@ async function run(keys, plan, program, l1) {
       report.poolsBeforeSettle = (await l1.getMultipleAccountsInfo(pools))
         .map((info, i) => info ? unpackAccount(pools[i], info).amount.toString() : "0");
     }
-    const payout = await settlementAccounts(l1, acc);
+    const payout = await settlementAccounts(l1, acc, result.game.result);
     const { prepare, destinations } = payout;
+    const settlement = [budget, ...payout.instructions, await ix("settle", [], destinations)];
+    // Check both packet sizes before paying rent for preparation.
+    for (const items of [prepare.instructions, settlement]) {
+      if (items.length) new Transaction({ feePayer: key(payer), recentBlockhash: PublicKey.default.toBase58() })
+        .add(...items).serialize({ requireAllSignatures: false, verifySignatures: false });
+    }
     if (prepare.instructions.length) {
       await send(report, "L1", l1, "prepare recipients", payer, prepare.instructions, ...prepare.signers);
     }
     report.destinations = destinations;
-    await send(report, "L1", l1, "settle", payer,
-      [budget, ...payout.instructions, await ix("settle", [], destinations)], ...payout.signers);
+    await send(report, "L1", l1, "settle", payer, settlement, ...payout.signers);
     checkClosed(await l1.getMultipleAccountsInfo([acc.room, acc.choiceA, acc.choiceB, acc.vaultA, acc.vaultB]));
     report.room.settled = true;
     report.after = await balances(l1, { ...acc, ...destinations });
@@ -669,7 +715,9 @@ async function run(keys, plan, program, l1) {
     const instruction = await ix("finish", [], { payer: acc.a });
     const state = decode(program, "room", await tee[0].getAccountInfo(acc.room));
     finishPrivileges(instruction, acc, !state.crank.equals(PublicKey.default));
-    await send(report, "TEE", tee[0], "finish", a, [instruction]);
+    await send(report, "TEE", tee[0], "finish", a, [
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 600_000 }), instruction,
+    ]);
   };
   async function recover() {
     const info = await l1.getAccountInfo(acc.room);
@@ -736,7 +784,7 @@ async function run(keys, plan, program, l1) {
     const transaction = await waitFor(() => l1.getTransaction(signature, { commitment: "confirmed" }),
       10_000, "delegation balances", 750);
     report.delegation = delegationBalances(transaction, acc);
-    await match(report, program, ix, keys, l1, tee, finish);
+    await match(report, program, ix, keys, l1, tee, finish, plan.probe && new PublicKey(plan.probe));
     report.stage = "undelegate";
     await waitFor(restored, 90_000, "return of all accounts", 1500);
     report.stage = "settle";
@@ -772,7 +820,7 @@ export async function main(args) {
     "Expected --pair i,j with distinct indices from 0 to 5");
   const { values } = parseArgs({ args, options: {
     payer: { type: "string" }, program: { type: "string" }, kuru: { type: "boolean" },
-    "reuse-session": { type: "boolean" }, claim: { type: "boolean" }, pair: { type: "string" },
+    "reuse-session": { type: "boolean" }, claim: { type: "boolean" }, pair: { type: "string" }, probe: { type: "string" },
   } });
   requireOk((values.program ?? (values.kuru && PROGRAM)) === PROGRAM, "Expected WickWar devnet --program");
   let pair;
@@ -796,6 +844,7 @@ export async function main(args) {
     ...(pair && { pair }),
     instructions, accounts: addresses(keys, pair), stake: pair ? pair.map(i => Math.max(MINIMUMS[i], 10 ** COINS[i].decimals)) : STAKE,
     lamportsPerPlayer: FUND, claim: Boolean(values.claim),
+    ...(values.probe && { probe: new PublicKey(values.probe).toBase58() }),
     flow: ["fund", "dBONK (5)", "dPENGU (6)", "create_room", "join_room", "delegate_match",
       "TEE get_ready B", "TEE get_ready A", "TEE start_match", "TEE privacy probe", "TEE choose x2 per round", "Hydra tick", "undelegate", "settle"],
     recovery: ["cancel_room", "expire or TEE finish", "settle"],

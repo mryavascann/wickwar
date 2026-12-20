@@ -31,8 +31,29 @@ function setup(bad:number[],missing:number[],offset=32){
     }),
     getSignatureStatuses:async()=>({value:[{confirmationStatus:'confirmed'}]}),
   } as unknown as Connection
-  return {rpc,build:()=>prepareSettlement(rpc,payer.publicKey,room,a,b,100,1,mints[0],mints[1])}
+  return {rpc,build:(result=1)=>prepareSettlement(rpc,payer.publicKey,room,a,b,100,result,mints[0],mints[1])}
 }
+
+test.each([
+  {result:3,bad:[0,1,2],missing:[],prepared:[0]},
+  {result:4,bad:[0,1,2,3],missing:[],prepared:[0,1]},
+  {result:2,bad:[0,1],missing:[],prepared:[]},
+  {result:2,bad:[0,1,2],missing:[],prepared:[2]},
+  {result:1,bad:[0,2,3],missing:[],prepared:[0]},
+  {result:2,bad:[0,1,2,3],missing:[],prepared:[2,3]},
+  {result:1,bad:[0,1,2,3],missing:[],prepared:[0,1]},
+  {result:1,bad:[0,1],missing:[2,3],prepared:[0]},
+])('settles result $result with bad $bad and missing $missing',async({result,bad,missing,prepared})=>{
+  const batches=await setup(bad,missing).build(result)
+  const last=batches.at(-1)!
+  const addresses=last.items.at(-1)!.keys.slice(6,10).map(k=>k.pubkey)
+  const prior=batches.slice(0,-1)
+  expect(prior.flatMap(batch=>batch.signers.map(s=>s.publicKey))).toEqual(prepared.map(i=>addresses[i]))
+  expect(last.signers.map(s=>s.publicKey)).toEqual(bad.filter(i=>!prepared.includes(i)).map(i=>addresses[i]))
+  for(const i of missing) expect(last.items.some(ix=>ix.data.equals(Buffer.of(1)) && ix.keys[1].pubkey.equals(atas[i]))).toBe(true)
+  for(const {items} of batches) new Transaction({feePayer:payer.publicKey,recentBlockhash:String(PROGRAM)})
+    .add(...items).serialize({requireAllSignatures:false,verifySignatures:false})
+})
 
 test.each([[],[0,1,2,3]].map(missing=>({missing})))('opens only missing payout ATAs ($missing)',async({missing})=>{
   const {rpc,build}=setup([],missing)

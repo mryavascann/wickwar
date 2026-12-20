@@ -424,3 +424,30 @@ test("leak probe reports a visible choose transaction and an accepted read-only 
   assert.equal(blocked.rivalListsChooseA, false);
   assert.match(blocked.readOnlyError, /denied/);
 });
+
+test("leak probe compares the rival program's view of the host choice with the host's own read", async () => {
+  const { leakProbe } = await import("./e2e.mjs");
+  const programId = Keypair.generate().publicKey, probe = Keypair.generate().publicKey;
+  const room = Keypair.generate().publicKey, choiceA = Keypair.generate().publicKey;
+  const b = Keypair.generate(), sessionB = Keypair.generate();
+  const blockhash = { blockhash: bs58.encode(Buffer.alloc(32, 7)), lastValidBlockHeight: 1 };
+  const ix = async () => ({ programId, keys: [{ pubkey: sessionB.publicKey, isSigner: true, isWritable: false }], data: Buffer.alloc(8) });
+  const secret = Buffer.alloc(44, 0); secret.fill(5, 8, 40); secret[40] = 1;
+  const rival = returned => ({
+    getSignaturesForAddress: async () => [], getTransaction: async () => null,
+    getLatestBlockhash: async () => blockhash,
+    simulateTransaction: async tx => tx.instructions[0].programId.equals(probe) ? returned :
+      { value: { err: { InstructionError: [0, { Custom: 6002 }] }, logs: [] } },
+  });
+  const host = { getAccountInfo: async () => ({ data: secret }) };
+  const report = { signatures: [] };
+  const keys = [null, b, null, null, null, sessionB];
+  const run = returned => leakProbe(report, { programId }, ix, { room, choiceA, sessionB: sessionB.publicKey }, [host, rival(returned)], keys, probe);
+  const same = await run({ value: { err: null, returnData: { data: [secret.toString("base64"), "base64"] } } });
+  assert.equal(same.rivalProgram, "same-bytes");
+  assert.equal(same.readOnlyAccepted, true);
+  assert.equal((await run({ value: { err: null, returnData: { data: [Buffer.alloc(44).toString("base64"), "base64"] } } })).rivalProgram, "zeroed");
+  assert.equal((await run({ value: { err: { InstructionError: [0, "MissingAccount"] } } })).rivalProgram, "refused");
+  assert.equal((await run({ value: { err: null, returnData: null } })).rivalProgram, "no-return-data");
+  assert.equal(JSON.stringify(same).includes(secret.toString("base64")), false);
+});
