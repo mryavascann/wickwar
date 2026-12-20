@@ -136,9 +136,15 @@ footer{font:12px/1.55 Arial;margin:24px auto 0;max-width:465px}
 
 .arena{z-index:-1;display:grid;place-items:center;overflow:hidden}
 .arena:after{background:linear-gradient(#060c1beb,transparent 31% 73%,#050919bb)}
-.arena .scene{position:absolute;width:clamp(100vw,177.78dvh,106vw);max-height:100%;height:auto}
+/* Taller than 16:9: sit the street on the bottom edge so the near fighter reaches it as at 16:9,
+   and fade only the top into the page fill. */
+.arena .scene{position:absolute;width:clamp(100vw,177.78dvh,106vw);max-height:100%;height:auto;bottom:0}
 @media(max-aspect-ratio:5/3){
- .arena .scene{mask-image:linear-gradient(transparent,#000 8% 94%,transparent)}
+ .arena .scene{mask-image:linear-gradient(transparent,#000 14%)}
+}
+/* Portrait phones: keep the thin street strip above the bottom controls. */
+@media(max-aspect-ratio:3/4){
+ .arena .scene{bottom:clamp(44px,6dvh,64px);mask-image:linear-gradient(transparent,#000 14% 92%,transparent)}
 }
 @media(min-aspect-ratio:16/9){
  .arena .scene{width:177.78dvh;mask-image:linear-gradient(90deg,transparent,#000 7% 93%,transparent)}
