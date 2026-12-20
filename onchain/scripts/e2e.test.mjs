@@ -451,3 +451,45 @@ test("leak probe compares the rival program's view of the host choice with the h
   assert.equal((await run({ value: { err: null, returnData: null } })).rivalProgram, "no-return-data");
   assert.equal(JSON.stringify(same).includes(secret.toString("base64")), false);
 });
+
+test("leak probe runs permitted controls so an access refusal is told apart from an unusable probe", async () => {
+  const { leakProbe } = await import("./e2e.mjs");
+  const programId = Keypair.generate().publicKey, probe = Keypair.generate().publicKey;
+  const room = Keypair.generate().publicKey, choiceA = Keypair.generate().publicKey, choiceB = Keypair.generate().publicKey;
+  const a = Keypair.generate(), b = Keypair.generate(), sessionB = Keypair.generate();
+  const blockhash = { blockhash: bs58.encode(Buffer.alloc(32, 7)), lastValidBlockHeight: 1 };
+  const ix = async () => ({ programId, keys: [{ pubkey: sessionB.publicKey, isSigner: true, isWritable: false }], data: Buffer.alloc(8) });
+  const bytes = { [choiceA]: Buffer.alloc(44, 3), [choiceB]: Buffer.alloc(44, 9), [room]: Buffer.alloc(44, 4) };
+  const echo = tx => {
+    const target = tx.instructions[0].keys[0].pubkey;
+    return { value: { err: null, returnData: { data: [bytes[target].toString("base64"), "base64"] } } };
+  };
+  const node = (allowed, denyProbe) => ({
+    getSignaturesForAddress: async () => [], getTransaction: async () => null,
+    getLatestBlockhash: async () => blockhash,
+    getAccountInfo: async key => allowed.some(k => k.equals(key)) ? { data: bytes[key] } : null,
+    simulateTransaction: async tx => {
+      if (!tx.instructions[0].programId.equals(probe)) return { value: { err: { InstructionError: [0, { Custom: 6002 }] }, logs: [] } };
+      const target = tx.instructions[0].keys[0].pubkey;
+      if (denyProbe === "all" || !allowed.some(k => k.equals(target))) throw new Error('403 Forbidden: {"error":"Access denied"}');
+      return echo(tx);
+    },
+  });
+  const report = { signatures: [] };
+  const keys = [a, b, null, null, null, sessionB];
+  const acc = { room, choiceA, choiceB, sessionB: sessionB.publicKey };
+  const run = (host, rival) => leakProbe(report, { programId }, ix, acc, [host, rival], keys, probe);
+
+  const guarded = await run(node([choiceA]), node([choiceB, room]));
+  assert.equal(guarded.rivalProgram, "denied");
+  assert.equal(guarded.openProgram, "same-bytes");
+  assert.equal(guarded.rivalOwnProgram, "same-bytes");
+  assert.equal(guarded.hostProgram, "same-bytes");
+
+  const unusable = await run(node([choiceA], "all"), node([choiceB], "all"));
+  assert.equal(unusable.rivalProgram, "denied");
+  assert.equal(unusable.rivalOwnProgram, "denied");
+  assert.equal(unusable.hostProgram, "denied");
+  assert.equal((await run(node([choiceA], "all"), node([choiceB, room], "all"))).openProgram, "denied");
+  assert.equal(JSON.stringify(guarded).includes(bytes[choiceA].toString("base64")), false);
+});

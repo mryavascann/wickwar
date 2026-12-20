@@ -467,7 +467,7 @@ export function canFinish(state, now, doneForMs) {
 // stored, never account data.
 // PROBE is a devnet-only program that returns the first 64 bytes of account 0.
 export async function leakProbe(report, program, ix, acc, tee, keys, probeProgram) {
-  const [, b, , , , sessionB] = keys;
+  const [a, b, , , , sessionB] = keys;
   const obs = { choiceVisible: null, readOnlyAccepted: null };
   const details = {};
   const sigA = report.signatures.find(s => s.label === "choose A #1")?.signature;
@@ -491,10 +491,10 @@ export async function leakProbe(report, program, ix, acc, tee, keys, probeProgra
   } catch (e) { obs.choiceVisible = false; details.choiceError = trim(e); }
   // The rival's own transaction lists the private account read-only. An
   // instruction-level error means the validator loaded the account and ran it.
-  const simulate = async instruction => {
-    const tx = new Transaction({ feePayer: key(b), ...(await tee[1].getLatestBlockhash()) }).add(instruction);
-    tx.sign(b, ...(instruction.keys.some(k => k.isSigner && k.pubkey.equals(key(sessionB))) ? [sessionB] : []));
-    return (await tee[1].simulateTransaction(tx)).value;
+  const simulate = async (instruction, conn = tee[1], payer = b) => {
+    const tx = new Transaction({ feePayer: key(payer), ...(await conn.getLatestBlockhash()) }).add(instruction);
+    tx.sign(payer, ...(instruction.keys.some(k => k.isSigner && k.pubkey.equals(key(sessionB))) ? [sessionB] : []));
+    return (await conn.simulateTransaction(tx)).value;
   };
   try {
     const probeIx = await ix("get_ready", [], { signer: acc.sessionB });
@@ -503,18 +503,33 @@ export async function leakProbe(report, program, ix, acc, tee, keys, probeProgra
     obs.readOnlyAccepted = !sim.err || Boolean(sim.err?.InstructionError);
     details.readOnlyError = sim.err ? JSON.stringify(sim.err).slice(0, 160) : null;
   } catch (e) { obs.readOnlyAccepted = false; details.readOnlyError = trim(e); }
-  if (probeProgram) {
+  // Run the probe program over a choice account and compare what it returns
+  // with a read by someone allowed to see it. The two controls run the same
+  // probe where access is permitted, and the last one over the public room,
+  // so a refusal of the rival can be told apart from a probe program that the
+  // TEE will not run at all.
+  const view = async (name, account, conn, payer, reference) => {
     try {
-      const own = await tee[0].getAccountInfo(acc.choiceA);
+      const own = await reference.getAccountInfo(account);
       const sim = await simulate(new TransactionInstruction({
-        programId: probeProgram, keys: [{ pubkey: acc.choiceA, isSigner: false, isWritable: false }], data: Buffer.alloc(0),
-      }));
+        programId: probeProgram, keys: [{ pubkey: account, isSigner: false, isWritable: false }], data: Buffer.alloc(0),
+      }), conn, payer);
       const got = sim.returnData?.data?.[0] ? Buffer.from(sim.returnData.data[0], "base64") : null;
       const want = own ? Buffer.from(own.data).subarray(0, 64) : null;
-      details.rivalProgram = sim.err ? "refused" : !got ? "no-return-data" :
+      details[name] = sim.err ? "refused" : !got ? "no-return-data" :
         want && got.equals(want) ? "same-bytes" : got.every(x => x === 0) ? "zeroed" : "different";
-      details.rivalProgramError = sim.err ? JSON.stringify(sim.err).slice(0, 160) : null;
-    } catch (e) { details.rivalProgram = "error"; details.rivalProgramError = trim(e); }
+      if (sim.err) details[name + "Error"] = JSON.stringify(sim.err).slice(0, 160);
+    } catch (e) {
+      const message = trim(e);
+      details[name] = /\b403\b|access denied/i.test(message) ? "denied" : "error";
+      details[name + "Error"] = message;
+    }
+  };
+  if (probeProgram) {
+    await view("rivalProgram", acc.choiceA, tee[1], b, tee[0]);
+    if (acc.choiceB) await view("rivalOwnProgram", acc.choiceB, tee[1], b, tee[1]);
+    if (a) await view("hostProgram", acc.choiceA, tee[0], a, tee[0]);
+    await view("openProgram", acc.room, tee[1], b, tee[1]);
   }
   return { ...privacySummary(obs), ...details };
 }
