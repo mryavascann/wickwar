@@ -1,11 +1,12 @@
 import lines from './data/lines.json'
 
 const names=['BONK','PENGU','WIF','POPCAT','FARTCOIN','MEW'] as const
+const minimums=[500_000_000n,3_000_000n,100_000n,400_000_000n,150_000n,4_000_000n]
 export type Side=typeof names[number]
 function coin(index:number,mint:string,decimals:number,feed:string,color:string,faucet:bigint,
   playable=false,moves?:string[],pose?:readonly [string,number,number]){
   const name=names[index], character=name.toLowerCase()
-  return {index,name,character,mint,decimals,feed,color,playable,pose,
+  return {index,minStake:minimums[index],name,character,mint,decimals,feed,color,playable,pose,
     faucet:faucet*10n**BigInt(decimals),
     moves:moves??['up3','up2','up1','center','down1','down2','down3'].map(move=>character+'-'+move)}
 }

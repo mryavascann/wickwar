@@ -52,7 +52,8 @@ export async function quote(tee:Connection){
     const a=accounts[i]
     if(!a || String(a.owner)!==oracle) throw Error('Missing price pair')
     times.push(Number(a.data.readBigInt64LE(93)))
-    amounts[c.index]=stakeFor(a.data,c.decimals,now,FEEDS[c.index].toBytes())
+    const units=stakeFor(a.data,c.decimals,now,FEEDS[c.index].toBytes())
+    amounts[c.index]=units<c.minStake?c.minStake:units
   }
   if(Math.max(...times)-Math.min(...times)>2) throw Error('Missing price pair')
   return amounts

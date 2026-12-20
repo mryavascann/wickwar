@@ -9,7 +9,7 @@ const {verifiedRpc,phantom,validateMints}=await import('./network')
 const {format}=await import('./policy')
 const {checkEntry}=await import('./entry')
 const wallet=Keypair.generate().publicKey, session=Keypair.generate().publicKey
-const items=create(wallet,session,[100000n,2000000n,3000000n,4000000000n],8000000)
+const items=create(wallet,session,[500000000n,3000000n,3000000n,4000000000n],8000000)
 
 test('only explicit mainnet selects real tokens and weekly settlement',()=>{
   expect(selectNetwork('?live').chain).toBe('solana:devnet')
@@ -79,13 +79,13 @@ test('entry checks the staking ATA and total SOL including rent and fee',async()
 test('an unfunded host stops before signing or sending',async()=>{
   const api=await import('./network')
   const {Duel}=await import('./duel')
-  const quote=vi.spyOn(api,'quote').mockResolvedValue([100000n,2000000n,3000000n,4000000000n])
+  const quote=vi.spyOn(api,'quote').mockResolvedValue([500000000n,3000000n,3000000n,4000000000n])
   const owner={name:'Phantom',publicKey:wallet,sign:vi.fn()}
   const rpc={getMultipleAccountsInfo:async()=>[null,null],sendRawTransaction:vi.fn()} as unknown as Connection
   try{
     const duel=new Duel(owner,Keypair.generate(),rpc,rpc)
-    duel.stakes=[100000n,2000000n,3000000n,4000000000n]
-    await expect(duel.enter()).rejects.toThrow('1 BONK')
+    duel.stakes=[500000000n,3000000n,3000000n,4000000000n]
+    await expect(duel.enter()).rejects.toThrow('5000 BONK')
     expect(owner.sign).not.toHaveBeenCalled()
     expect(rpc.sendRawTransaction).not.toHaveBeenCalled()
   }finally{quote.mockRestore()}

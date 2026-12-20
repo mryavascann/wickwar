@@ -18,7 +18,12 @@ test('matches the TEE oracle layout and signs, rejects stale and unverified pric
   expect(()=>stakeFor(feed,5,100,Buffer.alloc(32))).toThrow()
 })
 test('bounds both sides of an invitation and rounds only the fee down',()=>{
-  expect(acceptable([100n,90n],[100n,100n])).toBe(true)
+  const floors=[500_000_000n,3_000_000n,100_000n,400_000_000n,150_000n,4_000_000n]
+  for(const [i,v] of floors.entries()){
+    expect(acceptable(floors,floors,[i])).toBe(true)
+    expect(acceptable(floors.map((x,j)=>i===j?v-1n:x),floors,[i])).toBe(false)
+  }
+  expect(acceptable([500_000_000n,9_000_000n],[500_000_000n,10_000_000n])).toBe(true)
   expect(acceptable([111n,100n],[100n,100n])).toBe(false)
   expect(acceptable([100n,1n],[100n,100n])).toBe(false)
   expect(acceptable([100n,10_000_000_001n],[100n,10_000_000_001n])).toBe(false)

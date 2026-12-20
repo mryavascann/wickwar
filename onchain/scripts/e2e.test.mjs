@@ -34,7 +34,7 @@ test("mint setup signs real SPL transactions with capped transfers, correct unit
     assert.equal(data.decimals, 5 + i);
     assert.equal(data.freezeAuthority, null);
     const minted = decodeMintToInstruction(transactions[i + 1].at(-1));
-    assert.equal(minted.data.amount, 10n ** BigInt(5 + i));
+    assert.equal(minted.data.amount, [500_000_000n, 3_000_000n][i]);
     assert.ok(minted.keys.destination.pubkey.equals(i ? report.accounts.bb : report.accounts.aa));
   }
 });
@@ -271,7 +271,7 @@ test("pair plans match all Rust test mints, decimals and ordered feeds", async (
     assert.equal(plan.idlChecked, true);
     const { mintA, mintB, feedA, feedB, mintLo, mintHi, poolA, poolLo, poolHi } = plan.accounts;
     assert.deepEqual([mintA, mintB].map(String), pair.map(i => coins[i][1]));
-    assert.deepEqual(plan.stake, pair.map(i => 10 ** Number(coins[i][2])));
+    assert.deepEqual(plan.stake, pair.map(i => Math.max(10 ** Number(coins[i][2]), [500_000_000,3_000_000,100_000,400_000_000,150_000,4_000_000][i])));
     assert.deepEqual([feedA, feedB].map(String), [...pair].sort().map(i => coins[i][3]));
     assert.ok(poolA.equals(mintA.equals(mintLo) ? poolLo : poolHi));
     if (pair[0] === 2) {
@@ -290,7 +290,7 @@ test("pair input rejects invalid indices and leaves the disposable plan unchange
     await assert.rejects(main(["--kuru", "--pair=" + value]), e => e.constructor.name === "RunError" && /pair/.test(e.message));
   const plan = await main(["--kuru"]);
   assert.ok(!("pair" in plan));
-  assert.deepEqual(plan.stake, [100_000, 1_000_000]);
+  assert.deepEqual(plan.stake, [500_000_000, 3_000_000]);
   assert.deepEqual(plan.flow.slice(0, 3), ["fund", "dBONK (5)", "dPENGU (6)"]);
 });
 

@@ -20,7 +20,8 @@ const L1 = "https://api.devnet.solana.com";
 const TEE = "https://devnet-tee.magicblock.app";
 const VALIDATOR = "MTEWGuqxUpYZGFJQcp8tLN7x5v9BSeoFHYWQQ3n3xzo";
 const HYDRA = new PublicKey("eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf");
-const STAKE = [100_000, 1_000_000];
+const MINIMUMS = [500_000_000, 3_000_000, 100_000, 400_000_000, 150_000, 4_000_000];
+const STAKE = MINIMUMS.slice(0, 2);
 const STRATEGIES = [[1, 2, 3, 0], [-2, -1, 0, -3]];
 const FUND = 25_000_000; // Per player, in lamports.
 const HOST_SHARE = 4_500_000;
@@ -730,7 +731,7 @@ export async function main(args) {
   }
   const plan = {
     ...(pair && { pair }),
-    instructions, accounts: addresses(keys, pair), stake: pair ? pair.map(i => 10 ** COINS[i].decimals) : STAKE,
+    instructions, accounts: addresses(keys, pair), stake: pair ? pair.map(i => Math.max(MINIMUMS[i], 10 ** COINS[i].decimals)) : STAKE,
     lamportsPerPlayer: FUND, claim: Boolean(values.claim),
     flow: ["fund", "dBONK (5)", "dPENGU (6)", "create_room", "join_room", "delegate_match",
       "TEE get_ready B", "TEE start_match", "TEE privacy probe", "TEE choose x2 per round", "Hydra tick", "undelegate", "settle"],

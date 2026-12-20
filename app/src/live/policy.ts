@@ -36,7 +36,7 @@ export const FAUCET=coins.map(c=>c.faucet)
 export function acceptable(stakes:readonly bigint[], quote:readonly bigint[], indices=stakes.map((_,i)=>i)){
   return indices.every(i=>{
     const v=stakes[i]
-    return v>0n && (net.mainnet || v<=FAUCET[i]) && v*10n>=9n*quote[i] && v*10n<=11n*quote[i]
+    return v>=coins[i].minStake && (net.mainnet || v<=FAUCET[i]) && v*10n>=9n*quote[i] && v*10n<=11n*quote[i]
   })
 }
 

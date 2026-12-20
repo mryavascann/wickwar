@@ -6,7 +6,7 @@ import * as ix from './transactions'
 import * as net from './network'
 
 vi.mock('./network',async load=>({
-  ...await load<typeof net>(),send:vi.fn(async()=> 'tx'), sweep:vi.fn(), quote:vi.fn(async()=>[100n,200n,300n,400n])
+  ...await load<typeof net>(),send:vi.fn(async()=> 'tx'), sweep:vi.fn(), quote:vi.fn(async()=>[1000000000n,200000000n,3000000n,400000000n])
 }))
 
 function setup(){
@@ -19,8 +19,8 @@ function setup(){
   bytes.set(session.publicKey.toBytes(),72)
   bytes.set(ix.MINTS[0].toBytes(),136)
   bytes.set(ix.MINTS[1].toBytes(),168)
-  bytes.writeBigUInt64LE(100n,200)
-  bytes.writeBigUInt64LE(200n,208)
+  bytes.writeBigUInt64LE(1000000000n,200)
+  bytes.writeBigUInt64LE(200000000n,208)
   bytes.writeBigInt64LE(100n,216)
   bytes[224]=10
   let delegated=false
@@ -191,10 +191,10 @@ test('visitor cannot join a substituted mint or oversized invitation',async()=>{
   bytes[136]++
   await expect(visitor.tick()).rejects.toThrow()
   bytes[136]--
-  bytes.writeBigUInt64LE(10000n,208)
+  bytes.writeBigUInt64LE(10000000000n,208)
   await expect(visitor.enter()).rejects.toThrow()
   expect(net.send).not.toHaveBeenCalled()
-  bytes.writeBigUInt64LE(200n,208)
+  bytes.writeBigUInt64LE(200000000n,208)
   await visitor.enter()
   expect(net.send).toHaveBeenCalledWith(duel.l1,visitor.wallet,expect.any(Array),false,expect.any(Function))
 })
@@ -203,9 +203,9 @@ test('creation respects the displayed amounts and cancellation belongs to the ho
   vi.clearAllMocks()
   const {duel,wallet,session,l1,addr}=setup()
   duel.address=undefined
-  duel.stakes=[99n,202n,300n,400n]
+  duel.stakes=[990000000n,202000000n,3000000n,400000000n]
   await duel.enter()
-  expect(net.send).toHaveBeenCalledWith(l1,wallet,ix.create(wallet.publicKey,session.publicKey,[99n,202n,300n,400n],8000000),false,expect.any(Function))
+  expect(net.send).toHaveBeenCalledWith(l1,wallet,ix.create(wallet.publicKey,session.publicKey,[990000000n,202000000n,3000000n,400000000n],8000000),false,expect.any(Function))
   await duel.tick()
   await duel.cancel()
   expect(net.send).toHaveBeenCalledWith(l1,wallet,ix.cancel(wallet.publicKey,addr),false,expect.any(Function))
@@ -276,16 +276,16 @@ test('PENGU host and BONK guest keep coin quotes separate from room order',async
   const {duel,bytes,wallet,session,l1,tee,addr}=setup()
   const [bonk,pengu]=ix.MINTS
   duel.address=undefined
-  duel.stakes=[99n,202n,300n,400n]
+  duel.stakes=[990000000n,202000000n,3000000n,400000000n]
   await duel.enter(pengu)
   const create=vi.mocked(net.send).mock.calls[0][2]
   expect(create[3].data[8]).toBe(1)
   expect(create.at(-1)!.keys.slice(2,5).map(k=>k.pubkey)).toEqual([pengu,bonk,ix.ata(wallet.publicKey,pengu)])
-  expect([8,16,24,32].map(i=>create.at(-1)!.data.readBigUInt64LE(i))).toEqual([99n,202n,300n,400n])
+  expect([8,16,24,32].map(i=>create.at(-1)!.data.readBigUInt64LE(i))).toEqual([990000000n,202000000n,3000000n,400000000n])
   bytes.set(pengu.toBytes(),136)
   bytes.set(bonk.toBytes(),168)
-  bytes.writeBigUInt64LE(202n,200)
-  bytes.writeBigUInt64LE(99n,208)
+  bytes.writeBigUInt64LE(202000000n,200)
+  bytes.writeBigUInt64LE(990000000n,208)
   await duel.tick()
   await duel.cancel()
   expect(vi.mocked(net.send).mock.calls[1][2].at(-1)!.keys[3].pubkey).toEqual(ix.ata(wallet.publicKey,pengu))
@@ -307,12 +307,12 @@ test('a changed rival stake cannot be signed and leaves the lobby available',asy
   vi.clearAllMocks()
   const {l1,tee,addr,session,wallet}=setup()
   const visitor=new Duel({...wallet,publicKey:ix.PROGRAM},session,l1,tee)
-  visitor.stakes=[100n,201n]
-  await expect(visitor.joinRival(addr,ix.MINTS[1],201n)).rejects.toThrow('Invalid invitation')
+  visitor.stakes=[1000000000n,201000000n]
+  await expect(visitor.joinRival(addr,ix.MINTS[1],201000000n)).rejects.toThrow('Invalid invitation')
   expect(visitor.address).toBeUndefined()
-  expect(visitor.stakes).toEqual([100n,201n])
+  expect(visitor.stakes).toEqual([1000000000n,201000000n])
   expect(net.send).not.toHaveBeenCalled()
-  await visitor.joinRival(addr,ix.MINTS[1],200n)
+  await visitor.joinRival(addr,ix.MINTS[1],200000000n)
   expect(visitor.address).toEqual(addr)
   expect(net.send).toHaveBeenCalledOnce()
 })
@@ -322,14 +322,14 @@ test('a WIF guest joins a POPCAT quick offer without using its default BONK stak
   const {bytes,session,wallet,l1,tee,addr}=setup()
   bytes.set(ix.MINTS[3].toBytes(),136)
   bytes.set(ix.MINTS[0].toBytes(),168)
-  bytes.writeBigUInt64LE(400n,200)
-  bytes.writeBigUInt64LE(100n,208)
-  bytes.writeBigUInt64LE(300n,297+16)
+  bytes.writeBigUInt64LE(400000000n,200)
+  bytes.writeBigUInt64LE(1000000000n,208)
+  bytes.writeBigUInt64LE(3000000n,297+16)
   const host=new Duel(wallet,session,l1,tee,addr)
   await host.tick()
-  expect(host.stakes).toEqual([100n,undefined,300n,400n])
+  expect(host.stakes).toEqual([1000000000n,undefined,3000000n,400000000n])
   const visitor=new Duel({...wallet,publicKey:ix.PROGRAM},session,l1,tee)
-  await visitor.joinRival(addr,ix.MINTS[2],300n)
+  await visitor.joinRival(addr,ix.MINTS[2],3000000n)
   const items=vi.mocked(net.send).mock.calls[0][2]
   expect(items.at(-2)!.keys[2].pubkey).toEqual(ix.MINTS[2])
   expect(items.slice(1,3).map(i=>i.keys[3].pubkey)).toEqual(ix.MINTS.slice(2,4))
