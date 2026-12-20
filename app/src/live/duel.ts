@@ -49,7 +49,7 @@ export class Duel {
   private record(label:string,tee:boolean,sig:string){
     this.links.push({label,url:explorer('tx',sig,tee)})
   }
-  private async submit(label:string,items:TransactionInstruction[],tee=false,wallet=false,entry?:{side:0|1,stake:bigint,mint:PublicKey}){
+  private async submit(label:string,items:TransactionInstruction[],tee=false,wallet=false,entry?:{side:0|1,stake:bigint,mint:PublicKey},signers:Keypair[]=[]){
     const block=net.mainnet && entry
       ? await checkEntry(this.l1,this.wallet.publicKey,entry.side,entry.stake,this.reserve,items,entry.mint)
       : undefined
@@ -59,7 +59,7 @@ export class Duel {
         this.submitted=true
         this.address??=ix.roomAddress(this.wallet.publicKey,this.session.publicKey)
       }
-    },...(block?[Promise.resolve(block)]:[]))
+    },...(signers.length?[undefined,signers] as const:block?[Promise.resolve(block)] as const:[] as const))
   }
   async setup(){
     const infos=await this.l1.getMultipleAccountsInfo(ix.MINTS)
@@ -252,7 +252,13 @@ export class Duel {
       case 'start': return this.submit('Ready',ix.start(payer,key),true,wallet)
       case 'finish': return this.submit('Finish',ix.finish(payer,key,!r.crank.equals(PublicKey.default)),true,wallet)
       case 'expire': return this.submit('Expire',ix.expire(key),false,wallet)
-      case 'settle': return this.submit('Settle',ix.settle(payer,key,r.a,r.b,r.createdAt,r.game.result,r.mintA,r.mintB),false,wallet)
+      case 'settle': {
+        const batches=await ix.prepareSettlement(this.l1,payer,key,r.a,r.b,r.createdAt,r.game.result,r.mintA,r.mintB)
+        for(const [i,{items,signers}] of batches.entries()){
+          await this.submit(i===batches.length-1?'Settle':'Prepare recipients',items,false,wallet,undefined,signers)
+        }
+        return
+      }
     }
   }
 }

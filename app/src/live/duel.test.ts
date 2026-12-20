@@ -27,7 +27,7 @@ function setup(){
   const clock=Buffer.alloc(40)
   clock.writeBigInt64LE(101n,32)
   function rpc(tee:boolean){
-    return {getMultipleAccountsInfo:async(keys:typeof addr[])=>keys.map(key=>
+    return {getMultipleAccountsInfo:async(keys:typeof addr[])=>keys.length===4 && !keys.some(k=>k.equals(addr)) ? keys.map(()=>null) : keys.map(key=>
       key.equals(SYSVAR_CLOCK_PUBKEY)?{data:clock}:{data:bytes,owner:delegated&&!tee?ix.DELEGATION:ix.PROGRAM})} as Connection
   }
   const l1=rpc(false), tee=rpc(true)

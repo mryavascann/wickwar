@@ -3,7 +3,7 @@ import {net} from './config'
 export {poolRules} from './config'
 import { Buffer } from 'buffer'
 import {
-  ComputeBudgetProgram, PublicKey, SystemProgram, TransactionInstruction, type AccountMeta, type AccountInfo,
+  ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, TransactionInstruction, type AccountMeta, type AccountInfo, type Connection,
 } from '@solana/web3.js'
 
 export const PROGRAM = new PublicKey('B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ')
@@ -214,19 +214,60 @@ export function claim(wallet:PublicKey,week:number,pair?:readonly [PublicKey,Pub
   ],u64(BigInt(week)))]
 }
 
-export function settle(payer: PublicKey, room: PublicKey, a: PublicKey, b: PublicKey, createdAt: number, result:number, hostMint:PublicKey,guestMint:PublicKey) {
+function payoutTargets(a:PublicKey,b:PublicKey,hostMint:PublicKey,guestMint:PublicKey) {
+  return [a,b].flatMap(owner=>[hostMint,guestMint].map(mint=>({owner,mint,address:ata(owner,mint)})))
+}
+
+export function settle(payer: PublicKey, room: PublicKey, a: PublicKey, b: PublicKey, createdAt: number, result:number, hostMint:PublicKey,guestMint:PublicKey,
+  recipients=payoutTargets(a,b,hostMint,guestMint), setup=recipients.map(({owner,mint})=>ensureAta(payer,owner,mint))) {
   const mints=[hostMint,guestMint] as const
   const day = Math.floor(createdAt / PERIOD.day)
   const period = periodAccounts(Math.floor(createdAt / PERIOD.seconds),result===2?b:a,mints)
   const ordered = [a.toBuffer(),b.toBuffer()].sort(Buffer.compare)
-  const recipients = [a,b].flatMap(owner => mints.map(mint => ({owner,mint})))
-  // A player can close an empty ATA during the duel. Recreate it before paying out.
-  return [budget(), ...recipients.map(({owner,mint}) => ensureAta(payer,owner,mint)),instruction('settle',[
+  return [budget(), ...setup,instruction('settle',[
     signer(payer),write(room),write(vault(room,0)),write(vault(room,1)),...mints.map(read),
-    ...recipients.map(({owner,mint}) => write(ata(owner,mint))),
+    ...recipients.map(({address}) => write(address)),
     ...mints.map(mint => write(period.pools[period.ordered.findIndex(m=>m.equals(mint))])),
     write(period.league),write(pda(PROGRAM,'pair',...ordered,u64(BigInt(day)))),
     write(a),write(b),write(choiceAddress(room,0)),write(choiceAddress(room,1)),write(period.record),
     read(TOKEN),read(SYSTEM),
   ])]
+}
+
+// Legacy SPL Token Account layout. Delegate and close authority are COption<Pubkey>.
+const TOKEN_SPACE=165
+function usableRecipient(info:AccountInfo<Buffer>,owner:PublicKey,mint:PublicKey){
+  const {data}=info
+  return info.owner.equals(TOKEN) && data.length===TOKEN_SPACE && data[108]===1
+    && mint.equals(new PublicKey(data.subarray(0,32))) && owner.equals(new PublicKey(data.subarray(32,64)))
+    && data.readUInt32LE(72)===0 && data.readUInt32LE(129)===0
+}
+
+export async function prepareSettlement(rpc:Connection,payer:PublicKey,room:PublicKey,a:PublicKey,b:PublicKey,
+  createdAt:number,result:number,hostMint:PublicKey,guestMint:PublicKey){
+  const targets=payoutTargets(a,b,hostMint,guestMint)
+  const infos=await rpc.getMultipleAccountsInfo(targets.map(t=>t.address))
+  const missing:TransactionInstruction[]=[], replacements:TransactionInstruction[]=[], signers:Keypair[]=[]
+  let rent:number|undefined
+  for(const [i,target] of targets.entries()){
+    const {owner,mint}=target, info=infos[i]
+    if(!info || emptyPda(info)){
+      missing.push(ensureAta(payer,owner,mint))
+    } else if(!usableRecipient(info,owner,mint)){
+      rent??=await rpc.getMinimumBalanceForRentExemption(TOKEN_SPACE)
+      const fresh=Keypair.generate()
+      target.address=fresh.publicKey
+      signers.push(fresh)
+      replacements.push(
+        SystemProgram.createAccount({fromPubkey:payer,newAccountPubkey:fresh.publicKey,lamports:rent,space:TOKEN_SPACE,programId:TOKEN}),
+        new TransactionInstruction({programId:TOKEN,keys:[write(fresh.publicKey),read(mint)],
+          data:Buffer.concat([Buffer.of(18),owner.toBuffer()])}), // InitializeAccount3
+      )
+    }
+  }
+  // Three or four new signatures plus setup exceed the 1232-byte packet limit.
+  const extra=Math.max(0,signers.length-2)
+  const batches=extra?[{items:replacements.splice(0,2*extra),signers:signers.splice(0,extra)}]:[]
+  const items=settle(payer,room,a,b,createdAt,result,hostMint,guestMint,targets,[...missing,...replacements])
+  return [...batches,{items,signers}]
 }

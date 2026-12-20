@@ -1,3 +1,4 @@
+import "./settlement.test.mjs";
 import { readFeed, freshPair, summarize } from "./feeds.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";

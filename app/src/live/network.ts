@@ -167,10 +167,11 @@ export function reason(e:unknown){
 }
 
 export async function send(rpc:Connection,payer:Wallet|Keypair,ix:TransactionInstruction[],tee=false,
-  submitted?:(sig:string)=>void, block=rpc.getLatestBlockhash()){
+  submitted?:(sig:string)=>void, block=rpc.getLatestBlockhash(), signers:Keypair[]=[]){
   const tx=new Transaction({feePayer:payer.publicKey,...await block}).add(...ix)
   if(payer instanceof Keypair) tx.sign(payer)
   const signed=payer instanceof Keypair?tx:await payer.sign(tx)
+  if(signers.length) signed.partialSign(...signers)
   const raw=signed.serialize()
   const sig=bs58.encode(signed.signature!)
   if(await rpc.sendRawTransaction(raw,{preflightCommitment:'confirmed'})!==sig) throw Error('Signature mismatch')

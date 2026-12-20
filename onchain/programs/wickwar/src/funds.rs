@@ -1,6 +1,31 @@
 use super::*;
 use anchor_spl::token::{self, Mint, Token, TokenAccount, Transfer};
 
+#[cfg(test)]
+#[test]
+fn settlement_accepts_a_fresh_destination_instead_of_a_reassigned_ata() {
+    use anchor_lang::solana_program::program_option::COption;
+    use token::spl_token::state::Account as SplAccount;
+
+    let owner = Pubkey::new_unique();
+    let mint = Pubkey::new_unique();
+    let other = Pubkey::new_unique();
+    let mut account = SplAccount {
+        owner: other,
+        mint,
+        ..Default::default()
+    };
+    assert!(!safe_recipient(&account, owner, mint));
+    account.owner = owner;
+    assert!(safe_recipient(&account, owner, mint));
+    assert!(!safe_recipient(&account, owner, other));
+    account.delegate = COption::Some(other);
+    assert!(!safe_recipient(&account, owner, mint));
+    account.delegate = COption::None;
+    account.close_authority = COption::Some(other);
+    assert!(!safe_recipient(&account, owner, mint));
+}
+
 // Both instructions have the same accounts, with session at different offsets.
 macro_rules! create_accounts {
     ($name:ident, $stakes:ident: $ty:ty) => {
@@ -111,13 +136,13 @@ pub struct Settle<'info> {
     #[account(address=room.mint_b)]
     pub mint_b: Box<Account<'info, Mint>>,
 
-    #[account(mut,constraint=aa.owner==room.a,constraint=aa.mint==room.mint_a)]
+    #[account(mut, constraint = safe_recipient(&aa, room.a, room.mint_a))]
     pub aa: Box<Account<'info, TokenAccount>>,
-    #[account(mut,constraint=ab.owner==room.a,constraint=ab.mint==room.mint_b)]
+    #[account(mut, constraint = safe_recipient(&ab, room.a, room.mint_b))]
     pub ab: Box<Account<'info, TokenAccount>>,
-    #[account(mut,constraint=ba.owner==room.b,constraint=ba.mint==room.mint_a)]
+    #[account(mut, constraint = safe_recipient(&ba, room.b, room.mint_a))]
     pub ba: Box<Account<'info, TokenAccount>>,
-    #[account(mut,constraint=bb.owner==room.b,constraint=bb.mint==room.mint_b)]
+    #[account(mut, constraint = safe_recipient(&bb, room.b, room.mint_b))]
     pub bb: Box<Account<'info, TokenAccount>>,
 
     #[account(init_if_needed,payer=payer,token::mint=mint_a,token::authority=pool_a,seeds=[b"pool".as_ref(),&room.week().to_le_bytes(),pool_pair_seed(&room.mint_a,&room.mint_b,0),pool_pair_seed(&room.mint_a,&room.mint_b,1),mint_a.key().as_ref()],bump)]
@@ -290,8 +315,15 @@ pub fn cancel(c: &mut CancelRoom, bump: u8) -> Result<()> {
     )?;
     close_vault(&c.token_program, &c.vault_a, c.a.to_account_info(), r, bump)
 }
-// The caller may pay settlement costs, but cannot pick a different
-// token account with the same owner and an outstanding delegate.
+fn safe_recipient(account: &token::spl_token::state::Account, owner: Pubkey, mint: Pubkey) -> bool {
+    account.owner == owner
+        && account.mint == mint
+        && account.delegate.is_none()
+        && account.close_authority.is_none()
+}
+
+// Only the devnet faucet requires a canonical associated token address.
+#[cfg(any(test, not(feature = "mainnet")))]
 pub fn recipient(owner: Pubkey, mint: Pubkey) -> Pubkey {
     let ata = pubkey!("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
     Pubkey::find_program_address(&[owner.as_ref(), token::ID.as_ref(), mint.as_ref()], &ata).0
@@ -302,9 +334,6 @@ pub fn settle_once(c: &mut Settle, bump: u8, player_bump: u8) -> Result<()> {
         r.phase == engine::DONE && !r.settled,
         MeasurementError::BadPhase
     );
-    for account in [&c.aa, &c.ab, &c.ba, &c.bb] {
-        require_keys_eq!(account.key(), recipient(account.owner, account.mint));
-    }
     let result = r.game.result;
     require!(
         matches!(

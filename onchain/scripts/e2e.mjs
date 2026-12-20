@@ -8,6 +8,7 @@ import {
   SYSVAR_INSTRUCTIONS_PUBKEY, SYSVAR_CLOCK_PUBKEY,
 } from "@solana/web3.js";
 import {
+  ACCOUNT_SIZE, createInitializeAccount3Instruction,
   TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID, MINT_SIZE, getAssociatedTokenAddressSync, createInitializeMint2Instruction,
   createAssociatedTokenAccountInstruction, createAssociatedTokenAccountIdempotentInstruction, createMintToInstruction, unpackAccount,
 } from "@solana/spl-token";
@@ -305,6 +306,38 @@ export async function fund(rpc, report, payer, mints, players = []) {
   }
 }
 
+export async function settlementAccounts(rpc, acc) {
+  const names = ["aa", "ab", "ba", "bb"];
+  const infos = await rpc.getMultipleAccountsInfo(names.map(n => acc[n]));
+  const destinations = {}, instructions = [], signers = [], missing = [];
+  let rent;
+  for (const [i, name] of names.entries()) {
+    const address = acc[name], owner = i < 2 ? acc.a : acc.b, mint = i % 2 ? acc.mintB : acc.mintA;
+    const info = infos[i];
+    destinations[name] = address;
+    if (!info || (!info.data.length && info.owner.equals(SystemProgram.programId))) {
+      missing.push(createAssociatedTokenAccountIdempotentInstruction(acc.payer, address, owner, mint));
+      continue;
+    }
+    const account = info.owner.equals(TOKEN_PROGRAM_ID) && info.data.length === ACCOUNT_SIZE && unpackAccount(address, info);
+    if (account && account.isInitialized && !account.isFrozen && account.owner.equals(owner)
+      && account.mint.equals(mint) && !account.delegate && !account.closeAuthority) continue;
+    rent ??= await rpc.getMinimumBalanceForRentExemption(ACCOUNT_SIZE);
+    const fresh = Keypair.generate();
+    destinations[name] = fresh.publicKey;
+    signers.push(fresh);
+    instructions.push(
+      SystemProgram.createAccount({ fromPubkey: acc.payer, newAccountPubkey: fresh.publicKey,
+        lamports: rent, space: ACCOUNT_SIZE, programId: TOKEN_PROGRAM_ID }),
+      createInitializeAccount3Instruction(fresh.publicKey, mint, owner),
+    );
+  }
+  // The 1232-byte settlement packet fits at most two replacements.
+  const extra = Math.max(0, signers.length - 2);
+  const prepare = { instructions: instructions.splice(0, extra * 2), signers: signers.splice(0, extra) };
+  return { prepare, instructions: [...missing, ...instructions], signers, destinations };
+}
+
 async function balances(rpc, acc) {
   const names = ["aa", "ab", "ba", "bb", "vaultA", "vaultB", "poolA", "poolB", "a", "b", "payer"];
   const data = await rpc.getMultipleAccountsInfo(names.map(k => acc[k]));
@@ -515,11 +548,22 @@ async function run(keys, plan, program, l1) {
     report.tickFreshness = tickFreshness(result.game);
     report.room = { phase: result.phase, game: result.game };
     report.outcome = [null, "A", "B", "refund", "refund"][result.game.result];
-    if (plan.pair) report.poolsBeforeSettle = (await balances(l1, acc)).pools;
-    await send(report, "L1", l1, "settle", payer, [budget, await ix("settle")]);
+    if (plan.pair) {
+      const pools = [acc.poolA, acc.poolB];
+      report.poolsBeforeSettle = (await l1.getMultipleAccountsInfo(pools))
+        .map((info, i) => info ? unpackAccount(pools[i], info).amount.toString() : "0");
+    }
+    const payout = await settlementAccounts(l1, acc);
+    const { prepare, destinations } = payout;
+    if (prepare.signers.length) {
+      await send(report, "L1", l1, "prepare recipients", payer, prepare.instructions, ...prepare.signers);
+    }
+    report.destinations = destinations;
+    await send(report, "L1", l1, "settle", payer,
+      [budget, ...payout.instructions, await ix("settle", [], destinations)], ...payout.signers);
     checkClosed(await l1.getMultipleAccountsInfo([acc.room, acc.choiceA, acc.choiceB, acc.vaultA, acc.vaultB]));
     report.room.settled = true;
-    report.after = await balances(l1, acc);
+    report.after = await balances(l1, { ...acc, ...destinations });
     const prior = plan.pair ? { ...report.before, pools: report.poolsBeforeSettle } : report.before;
     checkPayout(prior, report.after, report.outcome, plan.stake);
   };
