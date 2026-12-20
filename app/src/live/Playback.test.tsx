@@ -18,7 +18,7 @@ test('a delayed reveal survives the candle transition and polling until its last
   bytes[224]=1
   const room=decodeRoom(bytes)
   const root=createRoot(document.body)
-  const render=async()=>act(async()=>{root.render(<Battle room={room} seat={0}/>)})
+  const render=async()=>act(async()=>{root.render(<Battle hostCoin={0} guestCoin={1} room={room} seat={0}/>)})
   const tick=async(ms:number)=>act(async()=>{frame(ms)})
   try{
     await render()

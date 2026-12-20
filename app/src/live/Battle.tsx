@@ -3,7 +3,7 @@ import { Fighter } from '../components/Fighter'
 import { battle } from '../components/battle'
 import { RoundBanner } from '../components/RoundBanner'
 import { keys, label } from '../components/Chart'
-import {coins,pairLines,opponent} from '../coins'
+import {coins,pairLines} from '../coins'
 import type { Round } from '../engine/rules'
 import { Scene } from '../scene/Scene'
 import type { Room } from './room'
@@ -15,8 +15,8 @@ import './battle.css'
 type Props = {
   room: Room
   seat: 0 | 1
-  hostCoin?: number
-  guestCoin?: number
+  hostCoin: number
+  guestCoin: number
   onChoose?: (line:number, round:number)=>Promise<void>
 }
 const sides=coins.map(c=>c.name)
@@ -139,7 +139,7 @@ export function Battle(props:Props) {
   // independently of the next pick window and candle.
   const [played,setPlayed] = useState(()=>Math.max(0,history.length-Number(phase!==2)))
   const reveal = history[played]
-  const host=props.hostCoin??0, guest=props.guestCoin??opponent(host)
+  const {hostCoin:host,guestCoin:guest}=props
   const [coin,rival]=seat===0?[host,guest]:[guest,host]
   const pair=[Math.min(host,guest),Math.max(host,guest)].map(i=>sides[i]).join(' / ')
   const clip=battle(sides[coin],reveal,sides[rival])

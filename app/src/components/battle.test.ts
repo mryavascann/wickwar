@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import { lines } from '../engine/rules'
-import { clips, sample } from '../scene/timeline'
+import { playable } from '../coins'
+import { clips, sample, sheetsFor } from '../scene/timeline'
 import { battle } from './battle'
 
 test('each winner uses their own line, with the player dodged on a tie',()=>{
@@ -32,3 +33,30 @@ for (const side of ['BONK', 'PENGU'] as const) {
     expect(b.height).toBeGreaterThan(a.height)
   })
 }
+
+test('every live pair uses the room opponent on all seven attacks and counters',()=>{
+  for(const player of playable) for(const rival of playable){
+    if(player===rival) continue
+    for(const line of lines) for(const counter of [false,true]){
+      const other=line===0?1:0
+      const round={a:counter?other:line,b:counter?line:other,hitA:!counter,hitB:counter,winner:counter?-1:1}
+      const shot=battle(player.name,round,rival.name)
+      const attacker=counter?rival:player
+      expect({...clips[shot.move],...shot}).toMatchObject({
+        attacker:attacker.character,defender:(counter?player:rival).character,line,counter,
+        move:counter?attacker.character+'-counter-'+line:attacker.moves[3-line]
+      })
+    }
+  }
+})
+
+test('POPCAT fights WIF with the selected move and reacts to WIF counters',()=>{
+  const round={a:-2,b:2,hitA:true,hitB:false,winner:1}
+  const win=battle('POPCAT',round,'WIF')
+  expect(win).toMatchObject({move:'echo-quake',defender:'wif'})
+  expect(sheetsFor({...clips[win.move],...win})).toEqual(['popcat/echo-quake','wif/react-front'])
+  const loss=battle('POPCAT',{...round,hitA:false,hitB:true,winner:-1},'WIF')
+  expect(loss).toMatchObject({move:'wif-counter-2',defender:'popcat'})
+  expect(sheetsFor({...clips[loss.move],...loss})).toEqual(['wif/strike-front','popcat/react-back'])
+  expect(battle('WIF',undefined,'POPCAT')).toMatchObject({move:'hat-drop',defender:'popcat'})
+})

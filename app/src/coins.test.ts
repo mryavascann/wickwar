@@ -1,3 +1,5 @@
+import sharp from 'sharp'
+import {readFileSync} from 'node:fs'
 import {expect,test} from 'vitest'
 import {Keypair,PublicKey} from '@solana/web3.js'
 import {coins,playable,pairLines} from './coins'
@@ -7,7 +9,7 @@ import {clips,sheetsFor} from './scene/timeline'
 import {battle} from './components/battle'
 
 test('six canonical mints, feeds and fifteen unordered pairs',()=>{
-  expect(playable.map(c=>c.name)).toEqual(['BONK','PENGU'])
+  expect(playable.map(c=>c.name)).toEqual(['BONK','PENGU','WIF','POPCAT'])
   expect(coins.map(c=>c.decimals)).toEqual([5,6,6,9,6,5])
   const oracle=new PublicKey('PriCems5tHihc6UDXDjzjeawomAwBduWMGAi8ZUjppd')
   for(const [i,m] of MINTS.entries()){
@@ -51,4 +53,11 @@ test('devnet grants use whole tokens rounded to the reference BONK value',()=>{
   const prices=[20141/1e10,333203/1e8,11655842/1e8,2462880/1e8,6685940/1e8,26745/1e8]
   for(const c of coins.slice(2))
     expect(c.faucet).toBe(BigInt(Math.round(10_000_000*prices[0]/prices[c.index]))*10n**BigInt(c.decimals))
+})
+
+test.each(playable)('$name uses the first idle frame as its selection pose',async c=>{
+  const key=c.character+'/'+c.moves[0]
+  const {x,y,w,h}=JSON.parse(readFileSync('public/art/index.json','utf8'))[key].frames[0]
+  const {width,height}=await sharp('public/art/'+key+'.webp').metadata()
+  expect(c.pose).toEqual([[x,y,w,h].join(' '),width,height])
 })

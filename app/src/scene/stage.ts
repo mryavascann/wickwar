@@ -1,14 +1,17 @@
 ﻿import {Application, Assets, BlurFilter, Container, Rectangle, RenderTexture, Sprite, Texture} from 'pixi.js'
-import {clips,depthAt,ease,easeOut,sample,scale,sheetsFor,w2s,type Clip,type Point,type Pose} from './timeline'
+import {playable} from '../coins'
+import {depthAt,ease,easeOut,elements,sample,scale,sheetsFor,w2s,type Clip,type Point,type Pose} from './timeline'
 import {effects,motion,noise} from './effects'
 import {highlights,plate,post,quad} from './shaders'
 
 type Cell={x:number,y:number,w:number,h:number,ax:number,ay:number,cx:number,cy:number}
-type Index=Record<string,{idleHeight:number,frames:Cell[]}>
+type Index=Record<string,{idleHeight:number,sourceWidth?:number,frames:Cell[]}>
 type Drawing=Cell & {tex:Texture}
 const root=import.meta.env.BASE_URL+'art/'
 const image=(key:string)=>Assets.load<Texture>(root+key+'.webp')
-const spx=1456/2720
+// Fire also plays when the street sign falls, regardless of the attacker.
+const shared=['vfx/fire','vfx/smoke','vfx/debris','vfx/speed-lines']
+const sparks={fire:0xffa640,ice:0x62dfff,yarn:0xff7ab8,pop:0xffd45a}
 const center:Point=[960,540]
 
 function softDisc(shadow:boolean){
@@ -54,19 +57,25 @@ export async function createStage(host:HTMLDivElement){
   const sheets:Record<string,Drawing[]>={}
   const pool:Sprite[]=[]
   let used=0,dead=false
-  function keys(c:Clip){
-    return [...sheetsFor(c),c.defender+'/cutin-hit',
-      'vfx/'+c.effect,'vfx/fire','vfx/smoke','vfx/debris','vfx/speed-lines']
-  }
   // Fill the shared Pixi cache without drawing warm-up frames over the current clip.
-  async function preload(){
-    for(const key of new Set(Object.values(clips).flatMap(keys))){
-      if(dead) return
+  let warming=0
+  async function preload(c:Clip){
+    const run=++warming
+    const keys=new Set(shared)
+    for(const {character,moves} of playable){
+      if(character!==c.attacker && character!==c.defender) continue
+      for(const name of [...moves,'strike-front','react-front','react-back','cutin-hit'])
+        keys.add(character+'/'+name)
+      keys.add('vfx/'+elements[character])
+    }
+    for(const key of keys){
+      if(dead || run!==warming) return
       if(!sheets[key]) await image(key).catch(()=>{}) // Retry on demand.
     }
   }
   async function load(c:Clip){
-    await Promise.all([...new Set(keys(c))].map(async key=>{
+    const keys=new Set([...sheetsFor(c),c.defender+'/cutin-hit','vfx/'+c.effect,...shared])
+    await Promise.all([...keys].map(async key=>{
       if(sheets[key]) return
       const {source}=await image(key)
       if(dead) return
@@ -118,6 +127,7 @@ export async function createStage(host:HTMLDivElement){
     function burst(key:string,j:number,p:number,pos:Point,k:number,alpha:number){
       const d=sheets['vfx/'+key][j]
       const smoke=key==='smoke'
+      const spx=1456/(index['vfx/'+key].sourceWidth??2720)
       const spr=place(d,p,pos,k*spx,0,alpha,!smoke)
       spr.anchor.set(d.cx/d.w,(d.cy+(smoke?498*.22:0))/d.h)
       if(alpha>1) put(d.tex,[spr.x,spr.y],spr.scale.x,spr.rotation,alpha-1,true).anchor.copyFrom(spr.anchor)
@@ -197,7 +207,8 @@ export async function createStage(host:HTMLDivElement){
           c.focus[1]+60*(r(3)-.5)+motion(wf,-900+720*r(4),380,1.6)
         const pos=w2s(cam,.8,[x,y])
         if(pos[0]<-12||pos[0]>1932||pos[1]<-12||pos[1]>1092) continue
-        put(spark,pos,.28+r(5)*(ambient?.26:.4),0,life,true).tint=ice?0x62dfff:ambient?0xff8026:0xffa640
+        put(spark,pos,.28+r(5)*(ambient?.26:.4),0,life,true).tint=
+          ambient && c.effect==='fire'?0xff8026:sparks[c.effect]
       }
       if(!idle && f>=c.events.speed && f<c.impact){
         const target=w2s(cam,.85,a.pos)

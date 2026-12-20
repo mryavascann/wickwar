@@ -46,6 +46,22 @@ async function settle(ms=0){
   await act(async()=>{await vi.advanceTimersByTimeAsync(ms)})
 }
 
+test('warms the actual pair once, then refreshes on a new opponent',async()=>{
+  vi.useFakeTimers()
+  plan.failures=0
+  async function show(move:string,defender:string){
+    await act(async()=>root.render(<Scene move={move} defender={defender} miss={false} idle preload/>))
+    await settle(100)
+  }
+  await show('hat-drop','popcat')
+  await show('popcat-counter-2','wif')
+  await show('hat-drop','pengu')
+  const preload=created[0].preload
+  expect(preload).toHaveBeenCalledTimes(2)
+  expect(preload).toHaveBeenNthCalledWith(1,expect.objectContaining({attacker:'wif',defender:'popcat'}))
+  expect(preload).toHaveBeenNthCalledWith(2,expect.objectContaining({attacker:'wif',defender:'pengu'}))
+})
+
 test('a scene that fails once rebuilds its stage and plays',async()=>{
   vi.useFakeTimers()
   plan.failures=1

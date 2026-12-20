@@ -160,11 +160,11 @@ test('quotes enabled feeds at permanent indices, including a gap and nine decima
       data.writeBigUInt64LE(1n,125)
       return {owner,data}
     }),{data:clock}])
-  playable.push(coins[3])
+  playable.splice(2,1)
   try{
     const amounts=await quote({getMultipleAccountsInfo} as unknown as Connection)
     expect(amounts[3]).toBe(2_000_000_000n)
     expect(amounts[2]).toBeUndefined()
     expect(getMultipleAccountsInfo.mock.calls[0][0].slice(0,-1)).toEqual([FEEDS[0],FEEDS[1],FEEDS[3]])
-  }finally{playable.pop()}
+  }finally{playable.splice(2,0,coins[2])}
 })

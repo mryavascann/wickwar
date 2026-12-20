@@ -5,7 +5,7 @@ import * as ix from './transactions'
 import * as net from './network'
 
 vi.mock('./network',async load=>({
-  ...await load<typeof net>(),send:vi.fn(async()=> 'tx'), sweep:vi.fn(), quote:vi.fn(async()=>[100n,200n])
+  ...await load<typeof net>(),send:vi.fn(async()=> 'tx'), sweep:vi.fn(), quote:vi.fn(async()=>[100n,200n,300n,400n])
 }))
 
 function setup(){
@@ -202,9 +202,9 @@ test('creation respects the displayed amounts and cancellation belongs to the ho
   vi.clearAllMocks()
   const {duel,wallet,session,l1,addr}=setup()
   duel.address=undefined
-  duel.stakes=[99n,202n]
+  duel.stakes=[99n,202n,300n,400n]
   await duel.enter()
-  expect(net.send).toHaveBeenCalledWith(l1,wallet,ix.create(wallet.publicKey,session.publicKey,[99n,202n],8000000),false,expect.any(Function))
+  expect(net.send).toHaveBeenCalledWith(l1,wallet,ix.create(wallet.publicKey,session.publicKey,[99n,202n,300n,400n],8000000),false,expect.any(Function))
   await duel.tick()
   await duel.cancel()
   expect(net.send).toHaveBeenCalledWith(l1,wallet,ix.cancel(wallet.publicKey,addr),false,expect.any(Function))
@@ -239,10 +239,10 @@ test('guest winner settles immediately and the host waits before falling back',a
     await duel.tick()
     expect(net.send).not.toHaveBeenCalled()
     await guest.tick()
-    expect(net.send).toHaveBeenCalledWith(l1,sb,ix.settle(sb.publicKey,addr,wallet.publicKey,b,100,2),false,expect.any(Function))
+    expect(net.send).toHaveBeenCalledWith(l1,sb,ix.settle(sb.publicKey,addr,wallet.publicKey,b,100,2,ix.MINTS[0],ix.MINTS[1]),false,expect.any(Function))
     clock.mockReturnValue(110000)
     await duel.tick()
-    expect(net.send).toHaveBeenCalledWith(l1,session,ix.settle(session.publicKey,addr,wallet.publicKey,b,100,2),false,expect.any(Function))
+    expect(net.send).toHaveBeenCalledWith(l1,session,ix.settle(session.publicKey,addr,wallet.publicKey,b,100,2,ix.MINTS[0],ix.MINTS[1]),false,expect.any(Function))
   } finally {clock.mockRestore()}
 })
 
@@ -275,12 +275,12 @@ test('PENGU host and BONK guest keep coin quotes separate from room order',async
   const {duel,bytes,wallet,session,l1,tee,addr}=setup()
   const [bonk,pengu]=ix.MINTS
   duel.address=undefined
-  duel.stakes=[99n,202n]
+  duel.stakes=[99n,202n,300n,400n]
   await duel.enter(pengu)
   const create=vi.mocked(net.send).mock.calls[0][2]
   expect(create[3].data[8]).toBe(1)
   expect(create.at(-1)!.keys.slice(2,5).map(k=>k.pubkey)).toEqual([pengu,bonk,ix.ata(wallet.publicKey,pengu)])
-  expect([8,16].map(i=>create.at(-1)!.data.readBigUInt64LE(i))).toEqual([202n,99n])
+  expect([8,16,24,32].map(i=>create.at(-1)!.data.readBigUInt64LE(i))).toEqual([99n,202n,300n,400n])
   bytes.set(pengu.toBytes(),136)
   bytes.set(bonk.toBytes(),168)
   bytes.writeBigUInt64LE(202n,200)
@@ -318,20 +318,18 @@ test('a changed rival stake cannot be signed and leaves the lobby available',asy
 
 test('a WIF guest joins a POPCAT quick offer without using its default BONK stake',async()=>{
   vi.clearAllMocks()
-  const {coins}=await import('../coins')
   const {bytes,session,wallet,l1,tee,addr}=setup()
   bytes.set(ix.MINTS[3].toBytes(),136)
   bytes.set(ix.MINTS[0].toBytes(),168)
   bytes.writeBigUInt64LE(400n,200)
   bytes.writeBigUInt64LE(100n,208)
   bytes.writeBigUInt64LE(300n,297+16)
+  const host=new Duel(wallet,session,l1,tee,addr)
+  await host.tick()
+  expect(host.stakes).toEqual([100n,undefined,300n,400n])
   const visitor=new Duel({...wallet,publicKey:ix.PROGRAM},session,l1,tee)
-  vi.mocked(net.quote).mockResolvedValueOnce([100n,200n,300n,400n])
-  coins[2].playable=coins[3].playable=true
-  try{
-    await visitor.joinRival(addr,ix.MINTS[2],300n)
-    const items=vi.mocked(net.send).mock.calls[0][2]
-    expect(items.at(-2)!.keys[2].pubkey).toEqual(ix.MINTS[2])
-    expect(items.slice(1,3).map(i=>i.keys[3].pubkey)).toEqual(ix.MINTS.slice(2,4))
-  }finally{coins[2].playable=coins[3].playable=false}
+  await visitor.joinRival(addr,ix.MINTS[2],300n)
+  const items=vi.mocked(net.send).mock.calls[0][2]
+  expect(items.at(-2)!.keys[2].pubkey).toEqual(ix.MINTS[2])
+  expect(items.slice(1,3).map(i=>i.keys[3].pubkey)).toEqual(ix.MINTS.slice(2,4))
 })

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import {trial,trialPair} from './coins'
+import {coins,trial,trialPair} from './coins'
 import { Fighter, type Side } from './components/Fighter'
 import { Chart, keys, label } from './components/Chart'
 import { battle } from './components/battle'
@@ -21,6 +21,8 @@ const verdict = (n:number) => n===1?'You win':n===-1?'Bot wins':'Draw'
 const hit = (ok:boolean) => ok?'Hit':'Miss'
 const params = new URLSearchParams(location.search)
 const preview = params.get('scene')
+// ?scene=<move>&defender=<character> previews any matchup, e.g. a WIF counter on POPCAT.
+const previewDefender = coins.find(c => c.playable && c.character === params.get('defender'))?.character
 const debug = params.get('debug')==='1'
 const Live=lazy(()=>import('./live/Live'))
 
@@ -140,7 +142,7 @@ function App(){
 }
 createRoot(document.getElementById('root')!).render(
   preview && Object.hasOwn(clips,preview)
-    ? <div className="preview"><Scene move={preview} miss={params.get('miss')==='1'} idle={false} loop debug={debug}/></div>
+    ? <div className="preview"><Scene move={preview} defender={previewDefender} miss={params.get('miss')==='1'} idle={false} loop debug={debug}/></div>
     : params.has('live') || params.has('room')
       ? <Suspense fallback={<main>Loading live duel…</main>}><Live/></Suspense>
       : <App/>

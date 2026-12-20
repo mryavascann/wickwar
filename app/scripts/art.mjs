@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -89,14 +90,20 @@ function light({ pixels, w, h }) {
   }
 }
 
+export function cellBounds(width, height, i) {
+  const col = i % 4, row = Math.floor(i / 4)
+  const left = Math.round(col * width / 4), top = Math.round(row * height / 3)
+  const right = Math.round((col + 1) * width / 4), bottom = Math.round((row + 1) * height / 3)
+  return [left + 6, top + 6, right - left - 12, bottom - top - 12]
+}
+
 async function atlas(key) {
   const { data, info: { width, height } } = await sharp(`${root}/src/${key}.png`)
     .ensureAlpha().raw().toBuffer({ resolveWithObject: true })
   const single = key.endsWith('/cutin-hit') || key === 'vfx/speed-lines'
   const cells = single
     ? [{ pixels: data, w: width, h: height, cx: width / 2, cy: height / 2 }]
-    : Array.from({ length: 12 }, (_, i) => cropCell(data, width,
-      (i % 4) * width / 4 + 6, Math.floor(i / 4) * height / 3 + 6, width / 4 - 12, height / 3 - 12, 16, 48))
+    : Array.from({ length: 12 }, (_, i) => cropCell(data, width, ...cellBounds(width, height, i), 16, 48))
 
   // Group similar heights, keeping the frame array in playback order.
   let packedWidth = 0, packedHeight = 0
@@ -125,7 +132,8 @@ async function atlas(key) {
   })
   const raw = { width: packedWidth, height: packedHeight, channels: 4 }
   await sharp(buffer, { raw }).webp(quality).toFile(`${root}/${key}.webp`)
-  return { idleHeight: frames[0].h, frames }
+  const sourceWidth = !single && key.startsWith('vfx/') && width !== 2720 ? width : undefined
+  return { idleHeight: frames[0].h, sourceWidth, frames }
 }
 
 async function arena() {
@@ -165,11 +173,16 @@ async function arena() {
 async function main() {
   const index = {}
   await arena()
-  for (const group of ['bonk', 'pengu', 'vfx']) {
+  for (const group of ['bonk', 'pengu', 'wif', 'popcat', 'vfx']) {
     await mkdir(`${root}/${group}`, { recursive: true })
     for (const file of (await readdir(`${root}/src/${group}`)).sort()) {
       if (!file.endsWith('.png') || file.endsWith('-alt.png')) continue
       const key = group + '/' + file.slice(0, -4)
+      if (file === 'turn.png') {
+        // Re-encoding an existing turnaround only grows it, so keep the shipped file.
+        if (!existsSync(`${root}/${key}.webp`)) await sharp(`${root}/src/${key}.png`).webp(quality).toFile(`${root}/${key}.webp`)
+        continue
+      }
       index[key] = await atlas(key)
       console.log(key, index[key].frames.length)
     }

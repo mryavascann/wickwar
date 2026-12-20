@@ -6,6 +6,9 @@ export type Point = [number, number]
 export type Camera = { C: Point, Z: number, th: number, sh: Point }
 export type Pose = { idx: number, pos: Point, ground: Point, height: number, p: number, lift: number }
 type Fighter = string
+export const elements: Record<Fighter, 'fire' | 'ice' | 'yarn' | 'pop'> = {
+  bonk: 'fire', pengu: 'ice', wif: 'yarn', popcat: 'pop',
+}
 type Shot = { start: number, end: number, from: Point, to: Point, z: Point, curve: (t: number) => number }
 type PathKey = { pos: Point, height: number, p: number }
 type Reaction = {
@@ -14,7 +17,7 @@ type Reaction = {
 }
 export type Clip = {
   counter: boolean,
-  move: string, line: number, attacker: Fighter, defender: Fighter, effect: 'fire' | 'ice',
+  move: string, line: number, attacker: Fighter, defender: Fighter, effect: typeof elements[Fighter],
   impact: number, close: number, world: number, end: number, dive: number, launch: number,
   focus: Point, land: Point, airborne: boolean, drawings: { idx: number, hold: number }[],
   path: { start: PathKey, control: Point, apex: PathKey, finish: PathKey },
@@ -58,7 +61,8 @@ const drawings = (holds: number[]) => holds.map((hold, idx) => ({ idx, hold }))
 const land: Point = [680, 775]
 const moon: Clip = {
   counter: false,
-  move: trial[0].moves[0], attacker: trial[0].character, defender: trial[1].character, effect: 'fire', line: 3, airborne: true,
+  move: trial[0].moves[0], attacker: trial[0].character, defender: trial[1].character,
+  effect: elements[trial[0].character], line: 3, airborne: true,
   launch: 48, dive: 84, impact: 96, close: 100, world: 118, end: 252, focus: [800, 640], land,
   drawings: drawings([24, 24, 6, 8, 8, 8, 6, 12, 34, 16, 32, 74]),
   path: {
@@ -89,7 +93,8 @@ function template(attacker: Fighter, move: string, line: number): Clip {
   }
   return {
     ...moon, move, line, attacker, airborne,
-    defender: attacker === moon.attacker ? moon.defender : moon.attacker, effect: attacker === moon.attacker ? 'fire' : 'ice',
+    // Trial and standalone preview default. Live duels supply the room opponent.
+    defender: trial.find(c => c.character !== attacker)!.character, effect: elements[attacker],
     drawings: drawings([18, 18, 12, 9, 9, 9, 9, 12, 34, 16, 32, 74]),
     path: { ...moon.path, control: [550, airborne ? apexY - 70 : 870], apex },
     camera: [
@@ -103,7 +108,7 @@ function template(attacker: Fighter, move: string, line: number): Clip {
 
 function counterClip(base: Clip): Clip {
   const power = Math.abs(base.line) / 3
-  const leap = base.attacker === moon.attacker
+  const leap = base.attacker === 'bonk' || base.attacker === 'popcat'
   const land: Point = [748, 780]
   const rest: Point = [495 - 55 * power, 875 + 50 * power]
   const push = 1.48 + .24 * power

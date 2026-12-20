@@ -25,7 +25,7 @@ test('devnet mint addresses, caller-only faucet and session funding precede the 
   expect(MINTS.slice(0,2).map(String)).toEqual(['4uy1XvcLqafpSLxu4EYufaf3wPScWgiZNSEF21gKLTtz','7uXD6Crp5rtxfrnn5pfBP1U1iLq3pmgCc6Ug7L5EBmsS'])
   expect(check(setupMints(a).at(-1)!,'init_test_mints','Swwrr').slice(1,3)).toEqual(MINTS.slice(0,2).map(String))
   expect(String(room)).toBe('AgY5zGJHysHBo5Bg1syvtReY67mg3GBhfLY4Tgr5JYVV')
-  for (const [i,ixs] of [create(a,sa,stake,funds),join(b,sb,room,funds)].entries()) {
+  for (const [i,ixs] of [create(a,sa,stake,funds),join(b,sb,room,funds,MINTS[1],MINTS[0])].entries()) {
     const wallet = i ? b : a
     const session = i ? sb : sa
     const [,aa,ab,faucet,transfer,entry] = ixs
@@ -46,12 +46,12 @@ test('devnet mint addresses, caller-only faucet and session funding precede the 
 })
 
 test('join atomically delegates all three PDAs and fits one wallet signature', () => {
-  const joinTx = join(b,sb,room,funds)
+  const joinTx = join(b,sb,room,funds,MINTS[1],MINTS[0])
   expect(joinTx.at(-1)).toEqual(delegate(b,room).at(-1))
   const keys = check(joinTx.at(-1)!,'delegate_match','Swwwwwwwwwwwwrrr')
   expect(keys.slice(4,7)).toEqual(['AmNy7ghxx6v1d817h71LtKzi8ZNtGdDh3KctdKccNA32',
     '2F93HPqvefQjDhSoB8TNTnHt7VUnX1JZooewjgJx3P7o','71Z1kTrEtE9dMmUsmYptG9eCh2iC5zniQMwDsSKEFWPk'])
-  for (const [payer,ixs] of [[a,create(a,sa,stake,funds)],[b,joinTx],[sa,settle(sa,room,a,b,created,1)],[a,claim(a,10)]] as const) {
+  for (const [payer,ixs] of [[a,create(a,sa,stake,funds)],[b,joinTx],[sa,settle(sa,room,a,b,created,1,MINTS[0],MINTS[1])],[a,claim(a,10)]] as const) {
     const tx = new Transaction({feePayer:payer,recentBlockhash:String(PROGRAM)}).add(...ixs)
     expect(tx.compileMessage().header.numRequiredSignatures).toBe(1)
     expect(tx.serialize({requireAllSignatures:false,verifySignatures:false}).length).toBeLessThanOrEqual(1232)
@@ -91,7 +91,7 @@ test('TEE requests include both permission PDAs and only the chosen seat for a m
 test('recovery and settlement pin destinations and use the original chain day', () => {
   expect(check(cancel(a,room).at(-1)!,'cancel_room','Swwwwr').slice(3,5)).toEqual(['EheChdpV8mhdSxeHGD1omuxatJ2nPN8WsQvdB1iw7g6v',String(choiceAddress(room,0))])
   check(expire(room)[0],'expire','w')
-  const keys = check(settle(sa,room,a,b,created,2).at(-1)!,'settle','Swwwrrwwwwwwwwwwwwwrr')
+  const keys = check(settle(sa,room,a,b,created,2,MINTS[0],MINTS[1]).at(-1)!,'settle','Swwwrrwwwwwwwwwwwwwrr')
   expect(keys.slice(6,10)).toEqual(['EheChdpV8mhdSxeHGD1omuxatJ2nPN8WsQvdB1iw7g6v','5d9EfCjpVw9xREWQjXF9786v7r8h2xVN49axhv5aXtry',
     '5D7uK9vT1PJSuZCYNY4G5A38c2Ah8xy4C1Kwet1Dgjm5','63jrCP3Bq5p49smaNcRBbQ8HvpXHevHewd2w1gFfcogC'])
   // Devnet counts a wallet pair once per 900-second period.
@@ -99,11 +99,11 @@ test('recovery and settlement pin destinations and use the original chain day', 
   const wallets = [a,b].map(k=>k.toBuffer()).sort(Buffer.compare)
   expect(keys[13]).toBe(String(PublicKey.findProgramAddressSync([Buffer.from('pair'),...wallets,day],PROGRAM)[0]))
   expect(keys[13]).toBe('AjZGL7tcbU2KhX7tVFnE3d1LqWdGccjToM6on4MRwERN')
-  expect(String(settle(sb,room,b,a,created,1).at(-1)!.keys[13].pubkey)).toBe(keys[13])
+  expect(String(settle(sb,room,b,a,created,1,MINTS[0],MINTS[1]).at(-1)!.keys[13].pubkey)).toBe(keys[13])
   const {league,record,pools}=periodAccounts(Math.floor(created/900),b)
   expect(keys.slice(10,13)).toEqual([...pools,league].map(String))
   expect(keys.slice(14,19)).toEqual([a,b,choiceAddress(room,0),choiceAddress(room,1),record].map(String))
-  expect(settle(sa,room,a,b,created,3).at(-1)!.keys[18].pubkey).toEqual(periodAccounts(Math.floor(created/900),a).record)
+  expect(settle(sa,room,a,b,created,3,MINTS[0],MINTS[1]).at(-1)!.keys[18].pubkey).toEqual(periodAccounts(Math.floor(created/900),a).record)
 })
 
 test('claim uses canonical mint bytes, little-endian period and signer-owned destinations',()=>{
@@ -122,6 +122,8 @@ test('claim uses canonical mint bytes, little-endian period and signer-owned des
 })
 
 test('quick offer encodes six amounts and joins with just the actual two token accounts',()=>{
+  const sparse=create(a,sa,[0n,0n,3n,4n],funds,MINTS[3]).at(-1)!
+  expect(sparse.keys[3].pubkey).toEqual(MINTS[2])
   const amounts=[1n,2n,3n,4n,0n,0n]
   const ix=create(a,sa,amounts,funds,MINTS[3]).at(-1)!
   check(ix,'create_quick','Swrrwwwrr')

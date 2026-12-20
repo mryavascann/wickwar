@@ -1,4 +1,4 @@
-import {coins,opponent} from '../coins'
+import {coins} from '../coins'
 import {net,decimals} from './config'
 import type {Room} from './room'
 export type Stakes = readonly [bigint,bigint]
@@ -46,7 +46,7 @@ export function format(value:bigint,i:number){
   return String(value/scale)+(fraction?'.'+fraction:'')+(net.mainnet?' ':' d')+coins[i].name
 }
 
-export function winnings(stakes:Stakes,result:number,hostCoin=0,guestCoin=opponent(hostCoin)){
+export function winnings(stakes:Stakes,result:number,hostCoin:number,guestCoin:number){
   if(result!==1 && result!==2) return (result===3?'Draw':'Void')+' · Full refund'
   const win=result-1, other=1-win
   const pair=[hostCoin,guestCoin], coin=pair[win]

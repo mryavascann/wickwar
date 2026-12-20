@@ -10,7 +10,7 @@ vi.mock('./network',()=>({
   verifiedRpc:vi.fn(async()=>{throw Error('Unexpected network')}),
   connectWallet:vi.fn(async()=>({name:'Phantom',publicKey:PublicKey.default})),
   walletChoices:()=>[{name:'Phantom',icon:''}],watchWallets:()=>()=>{},
-  validateMints:vi.fn(),login:vi.fn(),quote:vi.fn(async()=>[100000n,2000000n]),reason:(e:unknown)=>String(e)
+  validateMints:vi.fn(),login:vi.fn(),quote:vi.fn(async()=>[100000n,2000000n,3000000n,4000000000n]),reason:(e:unknown)=>String(e)
 }))
 vi.mock('./matchmaking',()=>({findRivals:vi.fn(),openRooms:vi.fn(async()=>[]),MAX_AGE_SECONDS:900}))
 vi.mock('./Battle',()=>({Battle:()=>null}))
@@ -185,7 +185,7 @@ test.each([false,true])('room polling and listing lifetime (invited: %s)',async 
       return
     }
     expect(document.querySelector('.roster button + button small')?.textContent).toContain('No PENGU yet · 1 rival waiting')
-    expect(document.body.textContent).toContain('1 rival waiting for PENGU')
+    expect(document.body.textContent).toContain('1 rival waiting for PENGU (host: BONK)')
     await advance(10000)
     expect(openRooms).toHaveBeenCalledTimes(2)
     expect(document.body.textContent).toContain('No one is waiting. Quick match opens your room.')
@@ -306,6 +306,15 @@ test('entry distinguishes session funds from the non-refundable MagicBlock fee',
     expect(join).not.toHaveBeenCalled()
     await act(async()=>buttonNamed('Join').click())
     expect(join).toHaveBeenCalledWith(MINTS[0],MINTS[1],2050000n)
+    await act(async()=>buttonNamed('Back to lobby').click())
+    await act(async()=>document.querySelectorAll<HTMLButtonElement>('.roster button')[2].click())
+    vi.mocked(findRivals).mockResolvedValueOnce([{address:MINTS[1],rival:MINTS[0],rivalMint:MINTS[3],stake:4000000000n,guestStake:3010000n,createdAt:2}])
+    await act(async()=>buttonNamed('Quick match').click())
+    expect(document.querySelector('.slot')?.textContent).toContain('P1 WIF')
+    expect(document.querySelector('.slot + .slot')?.textContent).toContain('P2 POPCAT')
+    expect(document.querySelector('.entry-ticket dl')?.textContent).toContain('3.01 WIF')
+    await act(async()=>buttonNamed('Join').click())
+    expect(join).toHaveBeenLastCalledWith(MINTS[1],MINTS[2],3010000n)
     join.mockRestore()
     enter.mockRestore()
   }finally{
@@ -363,7 +372,7 @@ test.each(['setup','pool'])('mainnet %s warns before connection and preserves ne
     const {default:Live}=await import('./Live')
     const {connectWallet}=await import('./network')
     await act(async()=>root.render(<Live/>))
-    expect(document.querySelector('header')?.textContent).toBe('Solana mainnet · Real BONK and PENGU')
+    expect(document.querySelector('header')?.textContent).toBe('Solana mainnet · Real BONK, PENGU, WIF, and POPCAT')
     expect(document.body.textContent?.split('Real tokens. About $1 per side.')).toHaveLength(2)
     expect(document.body.textContent).not.toMatch(/devnet|test mints|test tokens/i)
     expect(document.querySelector('nav a')?.getAttribute('href')).toBe(page==='pool'?'?live&net=mainnet':'?live&net=mainnet&pool')

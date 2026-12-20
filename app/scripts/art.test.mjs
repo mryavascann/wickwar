@@ -1,5 +1,45 @@
 import { expect, it } from 'vitest'
-import { anchor, cropCell } from './art.mjs'
+import { readFileSync } from 'node:fs'
+import sharp from 'sharp'
+import { playable } from '../src/coins'
+import { anchor, cellBounds, cropCell } from './art.mjs'
+
+it.each([[1672, 941], [1673, 940], [2720, 1530]])('rounds both edges of each cell on a %ix%i sheet', (w, h) => {
+  for (let i = 0; i < 12; i++) {
+    const [x, y, width, height] = cellBounds(w, h, i)
+    const col = i % 4, row = Math.floor(i / 4)
+    expect([x - 6, y - 6, x + width + 6, y + height + 6]).toEqual([
+      Math.round(col * w / 4), Math.round(row * h / 3),
+      Math.round((col + 1) * w / 4), Math.round((row + 1) * h / 3),
+    ])
+  }
+})
+
+const index = JSON.parse(readFileSync('public/art/index.json', 'utf8'))
+
+it.each(playable)('ships complete atlases and a separate turntable for $name', async ({ character, moves, pose }) => {
+  expect(moves).toHaveLength(7)
+  for (const move of [...moves, 'react-front', 'react-back', 'strike-front', 'cutin-hit']) {
+    const key = character + '/' + move
+    const sheet = index[key]
+    expect(sheet.frames).toHaveLength(move === 'cutin-hit' ? 1 : 12)
+    const { width, height } = await sharp('public/art/' + key + '.webp').metadata()
+    const { x, y, w, h } = sheet.frames[0]
+    expect(sheet.idleHeight).toBe(h)
+    if (move === moves[0]) expect(pose).toEqual([[x, y, w, h].join(' '), width, height])
+  }
+  expect(index[character + '/turn']).toBeUndefined()
+  expect((await sharp('public/art/' + character + '/turn.webp').metadata()).format).toBe('webp')
+})
+
+it('includes the new effects and skips alternate drawings', () => {
+  for (const fx of ['yarn', 'pop']) {
+    const sheet = index['vfx/' + fx]
+    expect(sheet.frames).toHaveLength(12)
+    expect(sheet.sourceWidth).toBe(fx === 'yarn' ? 1673 : 1672)
+  }
+  expect(Object.keys(index).some(key => key.endsWith('-alt'))).toBe(false)
+})
 
 it('weights dark pixels by opacity and squared inverse premultiplied brightness', () => {
   const pixels = Buffer.from([0, 0, 0, 255, 255, 255, 255, 255, 255, 0, 0, 128])

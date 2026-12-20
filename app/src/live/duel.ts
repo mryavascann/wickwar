@@ -70,8 +70,9 @@ export class Duel {
 
   private entryItems(mint:PublicKey,address?:PublicKey,host=this.room?.mintA){
     const wallet=this.wallet.publicKey, key=this.session.publicKey
-    return address ? ix.join(wallet,key,address,this.reserve,mint,host)
-      : ix.create(wallet,key,this.stakes!,this.reserve,mint)
+    if(!address) return ix.create(wallet,key,this.stakes!,this.reserve,mint)
+    if(!host) throw Error('Missing room host')
+    return ix.join(wallet,key,address,this.reserve,mint,host)
   }
 
   async preview(mint:PublicKey,stake:bigint,address?:PublicKey,host?:PublicKey){
@@ -197,8 +198,14 @@ export class Duel {
     const offer:bigint[]=[]
     offer[ix.coinIndex(r.mintA)]=r.stake[0]
     offer[ix.coinIndex(r.mintB)]=r.stake[1]
-    this.stakes=offer
     this.seat=r.a.equals(this.wallet.publicKey)?0:r.b.equals(this.wallet.publicKey)?1:undefined
+    if(this.seat===0 && r.phase===10 && r.b.equals(PublicKey.default)){
+      for(const {index} of playable){
+        const amount=guestAmount(r,ix.MINTS[index])
+        if(amount>0n) offer[index]=amount
+      }
+    }
+    this.stakes=offer
     if(r.phase===3){
       this.nextBaseRead=0
       this.doneAt ||= Date.now()

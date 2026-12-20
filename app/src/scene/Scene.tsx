@@ -17,7 +17,7 @@ export function Scene({move,defender,miss,idle,loop,debug,onReady,preload,onEnd}
   const host=useRef<HTMLDivElement>(null)
   const fps=useRef<HTMLElement>(null)
   const engine=useRef<Promise<Stage>|null>(null)
-  const warmed=useRef(false)
+  const warmed=useRef('')
   const [failed,setFailed]=useState(false)
   const [build,setBuild]=useState(0)
   const tries=useRef(0)
@@ -36,6 +36,7 @@ export function Scene({move,defender,miss,idle,loop,debug,onReady,preload,onEnd}
   useEffect(()=>{tries.current=0},[move])
   useEffect(()=>{
     const container=host.current!
+    warmed.current=''
     const task=import('./stage').then(({createStage})=>createStage(container))
     engine.current=task
     function lost(event:Event){
@@ -51,6 +52,7 @@ export function Scene({move,defender,miss,idle,loop,debug,onReady,preload,onEnd}
   useEffect(()=>{
     let stopped=false,id=0
     const clip=defender?{...clips[move],defender}:clips[move]
+    const pair=[clip.attacker,clip.defender].sort().join('/')
     function fail(error:unknown){
       if(stopped) return
       if(recover.current(error)) return
@@ -73,9 +75,9 @@ export function Scene({move,defender,miss,idle,loop,debug,onReady,preload,onEnd}
             tries.current=0
             setFailed(false)
             onReady?.()
-            if(preload && !warmed.current){
-              warmed.current=true
-              void stage.preload()
+            if(preload && warmed.current!==pair){
+              warmed.current=pair
+              void stage.preload(clip)
             }
           }
           prev=f

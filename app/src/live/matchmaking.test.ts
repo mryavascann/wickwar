@@ -78,15 +78,14 @@ test('reports RPC refusal with a short create option',async ()=>{
 })
 
 test('quick rooms offer only enabled, approved alternatives and skip the host coin',async()=>{
-  const {playable,coins}=await import('../coins')
   const room=waitingRoom(key(9),now-10)
   // The first three opening rows temporarily carry six little-endian offers.
   room.account.data.writeBigUInt64LE(99n,297+2*8)
   const rpc={getProgramAccounts:vi.fn().mockResolvedValue([room,waitingRoom(key(7),now-20,MINTS[4])])}
-  expect(await openRooms(rpc,player,now)).toHaveLength(1)
-  playable.push(coins[2])
-  try{
-    expect(await findRivals(rpc,player,MINTS[2],now)).toMatchObject([{guestStake:99n,rival:key(9)}])
-    expect(await findRivals(rpc,player,MINTS[0],now)).toEqual([])
-  }finally{playable.pop()}
+  room.account.data.writeBigUInt64LE(88n,297+3*8)
+  room.account.data.writeBigUInt64LE(77n,297+4*8)
+  expect(await openRooms(rpc,player,now)).toHaveLength(3)
+  expect(await findRivals(rpc,player,MINTS[2],now)).toMatchObject([{guestStake:99n,rival:key(9),rivalMint:MINTS[0]}])
+  expect(await findRivals(rpc,player,MINTS[3],now)).toMatchObject([{guestStake:88n,rival:key(9)}])
+  expect(await findRivals(rpc,player,MINTS[0],now)).toEqual([])
 })

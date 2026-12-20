@@ -7,7 +7,9 @@ import {byName,playable,trial} from '../coins'
 // First idle poses from public/art/index.json. Clip the surrounding atlas cells.
 export function Pose({side}:{side:Side}){
   const {character,moves,pose}=byName(side)
-  if(!pose) return <img className="pose" alt="" src={import.meta.env.BASE_URL+'art/'+character+'/turn.webp'}/>
+  if(!pose) return <svg className="pose" viewBox="0 0 8 9" aria-hidden="true">
+    <image href={import.meta.env.BASE_URL+'art/'+character+'/turn.webp'} width="32" height="18" preserveAspectRatio="none"/>
+  </svg>
   const sheet=character+'/'+moves[0]
   const [box,width,height]=pose
   const [,,w,h]=box.split(' ')
@@ -29,14 +31,15 @@ type Props={
 }
 export function Select({side,otherSide,rival,onPick,children,help,cards}:Props){
   const rosterCoins=cards?playable:trial
-  const other=otherSide??rosterCoins.find(c=>c.name!==side)!.name
-  const pair=side?[byName(side),byName(other)].sort((a,b)=>a.index-b.index):trial
+  const quick=!!(cards || children) && !otherSide
+  const other=otherSide??(quick?null:trial.find(c=>c.name!==side)!.name)
+  const pair=side && other?[byName(side),byName(other)].sort((a,b)=>a.index-b.index):trial
   const [pick,setPick]=useState<{side:Side,count:number}>()
   const [showHint,setShowHint]=useState(true)
   const roster=<div className={'roster'+(rosterCoins.length>2?' expanded':'')}>
     <h2>{help?'Pick your guide':'Choose your fighter'}</h2>
     {rosterCoins.map(({name:s,index:i,color})=><button key={s}
-      style={i<2?undefined:{background:'linear-gradient(120deg,#222941,'+color+')'}} disabled={cards?.disabled}
+      style={i<2?undefined:{background:'linear-gradient(120deg,#222941,'+color+')',borderColor:side===s?undefined:color}} disabled={cards?.disabled}
       aria-pressed={cards?side===s:undefined} onClick={()=>{
         setPick(previous=>({side:s,count:(previous?.count??0)+1}))
         onPick?.(s)
@@ -49,7 +52,7 @@ export function Select({side,otherSide,rival,onPick,children,help,cards}:Props){
     <div className="city"/>
     <div className="logo">
       <h1>WICK<em>WAR</em></h1>
-      <div className="eyebrow">{cards && playable.length>2 && !otherSide?'QUICK MATCH':pair.map(c=>c.name).join(' / ')} · BEST OF THREE</div>
+      <div className="eyebrow">{quick?'QUICK MATCH':pair.map(c=>c.name).join(' / ')} · BEST OF THREE</div>
     </div>
     <div className="slots" aria-live="polite">
       {[side,rival==='found'?other:null].map((fighter,i)=>
@@ -61,6 +64,6 @@ export function Select({side,otherSide,rival,onPick,children,help,cards}:Props){
         </div>)}
     </div>
     {cards && roster}
-    {children || (side ? <strong className="fight">{rival==='found'?'FIGHT':'VS'}</strong> : roster)}
+    {children || (!cards && (side ? <strong className="fight">{rival==='found'?'FIGHT':'VS'}</strong> : roster))}
   </section>
 }

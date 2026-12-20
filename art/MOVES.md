@@ -38,11 +38,38 @@ Round sky-blue and white penguin, PENGU coin emblem on the belt buckle and scarf
 | −2 | **Frost Spikes** | Ice spikes erupt from the street |
 | −3 | **Huddle Avalanche** | A huddle of spirit penguins rides an avalanche wave |
 
+## WIF · Yarn Sorcerer
+
+Shiba in a pink knit beanie with a WIF coin pin, a turquoise and pink knit sweater, a pink scarf and khaki pants. WIF fights with enchanted yarn.
+
+| Line | Move | What happens |
+|---|---|---|
+| +3 | **Hat Drop** | Drops a giant glowing knit beanie on the opponent |
+| +2 | **Pom-Pom Comet** | A rising uppercut launches a bright pom-pom trailing yarn |
+| +1 | **Beanie Hop** | Takes a short hop and whips yarn overhead |
+| 0 | **WIF Tap** | Quick punch with pink pom-pom sparks (always lands, loses to any other hit) |
+| −1 | **Yarn Trip** | Spins a yarn lasso along the ground to sweep the opponent’s feet |
+| −2 | **Knit Snare** | Strands of yarn rise from the street and knit a net |
+| −3 | **Unravel** | Sends a vortex of unraveling yarn forward |
+
+## POPCAT · Pop Boxer
+
+White and gray tabby boxer in a cropped purple jacket with a POPCAT coin on the back and yellow hand wraps. Every punch goes POP, sending out bubbles and rings of gold and purple sound.
+
+| Line | Move | What happens |
+|---|---|---|
+| +3 | **Mega Pop** | Leaps and lands with a giant ring of popping sound |
+| +2 | **Bubble Uppercut** | Throws a rising uppercut through a chain of bubbles |
+| +1 | **Pounce Pop** | Dashes forward and throws a pop punch with a shock ring |
+| 0 | **Pop Tap** | Quick punch with a pop ring (always lands, loses to any other hit) |
+| −1 | **Paw Sweep** | Sweeps low with a golden ring skimming the ground |
+| −2 | **Echo Quake** | Jumps and pounds the ground, sending rings of echoes down the street |
+| −3 | **Bass Drop** | A column of bass drops from above and bursts into sound and bubbles |
+
 ## Clip list
 
 | Clip | Count |
 |---|---:|
-| Move clips (7 per coin, attack lands) | 14 |
-| Whiff clip per coin (attack misses) | 2 |
-| Idle stance, camera behind each fighter | 2 |
-| Victory per coin | 2 |
+| Move clips (7 per coin, attack lands) | 28 |
+| Counter clips (7 per coin) | 28 |
+| Idle stance, camera behind each fighter | 4 |

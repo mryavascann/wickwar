@@ -23,8 +23,8 @@ test('bounds both sides of an invitation and rounds only the fee down',()=>{
   expect(acceptable([100n,1n],[100n,100n])).toBe(false)
   expect(acceptable([100n,10_000_000_001n],[100n,10_000_000_001n])).toBe(false)
   expect(format(12345000n,0)).toBe('123.45 dBONK')
-  expect(winnings([100n,101n],1)).toContain('0.000098 dPENGU')
-  expect(winnings([100n,101n],4)).toMatch(/refund/i)
+  expect(winnings([100n,101n],1,0,1)).toContain('0.000098 dPENGU')
+  expect(winnings([100n,101n],4,0,1)).toMatch(/refund/i)
 })
 test.each([0,1,2,3])('starts only with both ready before the 120-second cutoff (mask %i)',ready=>{
   const room={phase:12,ready,createdAt:10,game:{lastTime:20},settled:false}
@@ -48,5 +48,5 @@ test('uses chain time and waits for both choices before settlement',()=>{
 })
 
 test('a PENGU host receives the BONK prize in the correct units',()=>{
-  expect(winnings([2000000n,100000n],1,1)).toBe('PENGU wins 0.97 dBONK + 2 dPENGU returned')
+  expect(winnings([2000000n,100000n],1,1,0)).toBe('PENGU wins 0.97 dBONK + 2 dPENGU returned')
 })

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {renderToStaticMarkup} from 'react-dom/server'
-import {expect,test,vi} from 'vitest'
+import {expect,test} from 'vitest'
 import {coins,playable} from '../coins'
 import {Select} from './Select'
 
@@ -18,14 +18,15 @@ test.each([2,3,4,5,6])('renders %i live cards, keeping the trial and its poses u
   }finally{playable.splice(0,playable.length,...roster)}
 })
 
-test('a new attacker and defender use their own sprite directories',async()=>{
-  vi.resetModules()
-  const table=await import('../coins')
-  table.playable.push(...table.coins.slice(2))
-  try{
-    const {battle}=await import('./battle')
-    const {clips,sheetsFor}=await import('../scene/timeline')
-    const shot=battle('WIF',undefined,'POPCAT')
-    expect(sheetsFor({...clips[shot.move],...shot})).toEqual(['wif/wif-up3','popcat/react-front'])
-  }finally{table.playable.splice(2)}
+test('live roster shows a single atlas frame for each fighter before turn images load',()=>{
+  document.body.innerHTML=renderToStaticMarkup(<Select side={null} rival="waiting" cards={{disabled:false}}/>)
+  expect([...document.querySelectorAll('.roster .pose image')].map(i=>i.getAttribute('href'))).toEqual([
+    '/art/bonk/moon-bonk.webp','/art/pengu/iceberg-drop.webp','/art/wif/hat-drop.webp','/art/popcat/mega-pop.webp'
+  ])
+})
+
+test('a searching host has no assigned opponent until a guest joins',()=>{
+  document.body.innerHTML=renderToStaticMarkup(<Select side="WIF" rival="searching"><p>Waiting</p></Select>)
+  expect(document.querySelector('.eyebrow')?.textContent).toContain('QUICK MATCH')
+  expect(document.querySelector('.slot + .slot')?.textContent).toContain('Searching')
 })

@@ -2,6 +2,7 @@
 import {it,expect,vi} from 'vitest'
 import {readFileSync} from 'node:fs'
 import {clips} from './timeline'
+import {playable} from '../coins'
 
 it('assembles hits, misses and counters with the generated atlas and real Pixi sprites',async()=>{
   const index=JSON.parse(readFileSync('public/art/index.json','utf8'))
@@ -23,18 +24,25 @@ it('assembles hits, misses and counters with the generated atlas and real Pixi s
       return new pixi.Texture({source:new pixi.TextureSource({width:4096,height:4096})})
     })
     const stage=await createStage(document.createElement('div'))
-    await stage.preload()
+    const effects=['fire','ice','yarn','pop']
+    for(const a of playable) for(const b of playable){
+      if(a.index>=b.index) continue
+      vi.mocked(pixi.Assets.load).mockClear()
+      await stage.preload({...clips[a.moves[0]],defender:b.character})
+      const urls=vi.mocked(pixi.Assets.load).mock.calls.map(([url])=>url)
+      const keys=[...[a,b].flatMap(fighter=>[...fighter.moves,'strike-front','react-front','react-back','cutin-hit']
+        .map(move=>fighter.character+'/'+move)),
+        ...new Set(['fire','smoke','debris','speed-lines',effects[a.index],effects[b.index]].map(name=>'vfx/'+name))]
+      expect(urls.sort()).toEqual(keys.map(key=>'/art/'+key+'.webp').sort())
+      for(const key of keys) expect(index[key],key).toBeDefined()
+    }
     expect(render).not.toHaveBeenCalled()
-    const urls=vi.mocked(pixi.Assets.load).mock.calls.map(([url])=>url)
-    expect(new Set(urls).size).toBe(urls.length)
-    for(const key of Object.keys(index).filter(k=>/^(bonk|pengu)\//.test(k)))
-      expect(urls).toContain('/art/'+key+'.webp')
     for(const clip of Object.values(clips)){
       await stage.load(clip)
       stage.draw(clip,105,false,true)
       for(const miss of [false,true]) for(let f=0;f<clip.end;f++) stage.draw(clip,f,miss,false)
     }
-    expect(render).toHaveBeenCalledTimes(28*(252*2+1+9)*3) // 9 warm-up draws per load
+    expect(render).toHaveBeenCalledTimes(56*(252*2+1+9)*3) // 9 warm-up draws per load
     stage.destroy()
   }finally{vi.restoreAllMocks()}
 },20000)

@@ -1,4 +1,4 @@
-import {coins,opponent} from '../coins'
+import {coins} from '../coins'
 import {net} from './config'
 export {poolRules} from './config'
 import { Buffer } from 'buffer'
@@ -41,7 +41,6 @@ export function coinIndex(mint:PublicKey){
 export function validPair(a:PublicKey,b:PublicKey){
   return !a.equals(b) && [a,b].every(key=>MINTS.some(m=>m.equals(key)))
 }
-const defaultOther=(mint:PublicKey)=>MINTS[opponent(coinIndex(mint))]
 export const roomAddress = (wallet: PublicKey, session: PublicKey) => pda(PROGRAM,'room',wallet,session)
 export const choiceAddress = (room: PublicKey, side: Seat) => pda(PROGRAM,'choice',room,Uint8Array.of(side))
 export const ata = (wallet: PublicKey, mint: PublicKey) => pda(ASSOCIATED,wallet,TOKEN,mint)
@@ -114,9 +113,12 @@ function prepare(wallet: PublicKey, session: PublicKey, side: number, lamports: 
   ]
 }
 
-export function create(wallet: PublicKey, session: PublicKey, stake: readonly bigint[], lamports: number, hostMint=MINTS[0], guestMint=defaultOther(hostMint)) {
+export function create(wallet: PublicKey, session: PublicKey, stake: readonly bigint[], lamports: number, hostMint=MINTS[0], preferredGuest?:PublicKey) {
   const host=coinIndex(hostMint)
-  const guest=coinIndex(guestMint)
+  // A quick room needs one initial guest mint. Joining binds the actual pair.
+  const guest=preferredGuest?coinIndex(preferredGuest):coins.findIndex(c=>c.playable && c.index!==host && stake[c.index]>0n)
+  if(guest<0) throw Error('Invalid stake')
+  const guestMint=MINTS[guest]
   const quick=stake.length>2
   const amounts=quick?coins.map(c=>stake[c.index]??0n):[stake[host],stake[guest]]
   if (host===guest || !stake[host] || !stake[guest] || amounts.some(n=>n<0n)) throw new Error('Invalid stake')
@@ -127,7 +129,7 @@ export function create(wallet: PublicKey, session: PublicKey, stake: readonly bi
   ],...amounts.map(u64),session.toBytes())]
 }
 
-export function join(wallet: PublicKey, session: PublicKey, room: PublicKey, lamports: number, guestMint=MINTS[1], hostMint=defaultOther(guestMint)) {
+export function join(wallet: PublicKey, session: PublicKey, room: PublicKey, lamports: number, guestMint:PublicKey, hostMint:PublicKey) {
   return [...prepare(wallet,session,coinIndex(guestMint),lamports,hostMint),instruction('join_room',[
     signer(wallet),write(room),read(guestMint),write(ata(wallet,guestMint)),
     write(vault(room,1)),write(choiceAddress(room,1)),read(TOKEN),read(SYSTEM),
@@ -212,7 +214,7 @@ export function claim(wallet:PublicKey,week:number,pair?:readonly [PublicKey,Pub
   ],u64(BigInt(week)))]
 }
 
-export function settle(payer: PublicKey, room: PublicKey, a: PublicKey, b: PublicKey, createdAt: number, result:number, hostMint=MINTS[0],guestMint=defaultOther(hostMint)) {
+export function settle(payer: PublicKey, room: PublicKey, a: PublicKey, b: PublicKey, createdAt: number, result:number, hostMint:PublicKey,guestMint:PublicKey) {
   const mints=[hostMint,guestMint] as const
   const day = Math.floor(createdAt / PERIOD.day)
   const period = periodAccounts(Math.floor(createdAt / PERIOD.seconds),result===2?b:a,mints)

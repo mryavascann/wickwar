@@ -22,7 +22,7 @@ afterEach(()=>{
 })
 
 function render(side:'BONK'|'PENGU'|null='BONK',onPick=vi.fn()){
-  act(()=>root.render(<Select side={side} rival="found" onPick={onPick} cards={{disabled:false}}/>))
+  act(()=>root.render(<Select side={side} otherSide={side==='BONK'?'PENGU':'BONK'} rival="found" onPick={onPick} cards={{disabled:false}}/>))
   return onPick
 }
 

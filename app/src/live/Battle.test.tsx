@@ -40,7 +40,7 @@ test.each([
   const room=fixture()
   room.phase=3
   room.game.result=result
-  act(()=>root.render(<Battle room={room} seat={seat}/>))
+  act(()=>root.render(<Battle hostCoin={0} guestCoin={1} room={room} seat={seat}/>))
   expect(document.body.textContent).toContain(message)
   expect(document.body.textContent).not.toContain('Draw')
   expect(document.querySelector('table, .reveal')).toBeNull()
@@ -53,7 +53,7 @@ test('the opening counts down before the full eight-second selection and both cl
   const update = (time:number,slot:number)=>{
     game.lastTime = time
     game.lastSlot = slot
-    act(()=>root.render(<Battle room={room} seat={0} onChoose={onChoose}/>))
+    act(()=>root.render(<Battle hostCoin={0} guestCoin={1} room={room} seat={0} onChoose={onChoose}/>))
     return document.querySelector('.status')?.textContent
   }
   game.startTime = 103
@@ -82,7 +82,7 @@ test('the second player sees confirmed choices, live samples and a reveal during
   const room = fixture()
   const game = room.game
   const onChoose = vi.fn(async()=>{})
-  const update = ()=>act(()=>root.render(<Battle room={room} seat={1} onChoose={onChoose}/>))
+  const update = ()=>act(()=>root.render(<Battle hostCoin={0} guestCoin={1} room={room} seat={1} onChoose={onChoose}/>))
   update()
   expect(buttons()).toHaveLength(7)
   expect(document.querySelector('.live-tip')).toBeTruthy()
@@ -145,7 +145,7 @@ test('the second player sees confirmed choices, live samples and a reveal during
 test('a refused choice allows retry and the final clip uses the winner even for the losing player',async()=>{
   const room = fixture()
   const onChoose = vi.fn(async()=>{}).mockRejectedValueOnce(new Error('unavailable'))
-  const update = ()=>act(()=>root.render(<Battle room={room} seat={1} onChoose={onChoose}/>))
+  const update = ()=>act(()=>root.render(<Battle hostCoin={0} guestCoin={1} room={room} seat={1} onChoose={onChoose}/>))
   update()
   await act(async()=>buttons()[3].click())
   expect(document.querySelector('[role=alert]')).toBeTruthy()
@@ -163,16 +163,16 @@ test('a refused choice allows retry and the final clip uses the winner even for 
 
 test('later live duels keep the pick window interactive without tips',()=>{
   localStorage.setItem('wickwar.guide.live','1')
-  act(()=>root.render(<Battle room={fixture()} seat={0} onChoose={async()=>{}}/>))
+  act(()=>root.render(<Battle hostCoin={0} guestCoin={1} room={fixture()} seat={0} onChoose={async()=>{}}/>))
   expect(document.querySelector('.live-tip')).toBeNull()
   expect(buttons().filter(button=>!button.disabled)).toHaveLength(7)
 })
 
 test('a PENGU host is the local fighter with the same idle view as a PENGU guest',async()=>{
   const room=fixture()
-  act(()=>root.render(<Battle room={room} seat={1}/>))
+  act(()=>root.render(<Battle hostCoin={0} guestCoin={1} room={room} seat={1}/>))
   const move=document.querySelector('.scene')!.getAttribute('data-move')
-  act(()=>root.render(<Battle room={room} seat={0} hostCoin={1}/>))
+  act(()=>root.render(<Battle hostCoin={1} guestCoin={0} room={room} seat={0}/>))
   expect(document.querySelector('.board')!.textContent).toContain('You · PENGU')
   expect(document.querySelector('.scene')!.getAttribute('data-move')).toBe(move)
 })

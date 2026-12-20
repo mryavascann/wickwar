@@ -30,10 +30,10 @@ function mockRpc(accounts:(AccountInfo<Buffer>|null)[],balance=1e9){
   return {rpc:mocks as unknown as Connection,mocks}
 }
 
-test('reads the two wallet ATAs in coin order and ignores an account with the wrong mint',async()=>{
-  const {rpc,mocks}=mockRpc([token(pengu,900n),token(pengu,1200n)])
-  await expect(readWalletCoins(rpc,wallet)).resolves.toEqual([0n,1200n])
-  expect(mocks.getMultipleAccountsInfo).toHaveBeenCalledWith([ata(wallet,bonk),ata(wallet,pengu)])
+test('reads the four wallet ATAs in coin order and ignores an account with the wrong mint',async()=>{
+  const {rpc,mocks}=mockRpc([token(pengu,900n),token(pengu,1200n),token(MINTS[2],300n),null])
+  await expect(readWalletCoins(rpc,wallet)).resolves.toEqual([0n,1200n,300n,0n])
+  expect(mocks.getMultipleAccountsInfo).toHaveBeenCalledWith(MINTS.slice(0,4).map(m=>ata(wallet,m)))
 })
 
 test('the PENGU host receipt uses the transaction stake, session transfer and actual faucet',async()=>{
@@ -56,7 +56,7 @@ test('the PENGU host receipt uses the transaction stake, session transfer and ac
 
 test('a BONK guest without a faucet must cover the stake from the BONK ATA',async()=>{
   const room=roomAddress(session,wallet)
-  const items=join(wallet,session,room,reserve,bonk).filter((_,i)=>i!==3)
+  const items=join(wallet,session,room,reserve,bonk,pengu).filter((_,i)=>i!==3)
   const {rpc}=mockRpc([token(bonk,stakes[1]),null])
   const plan=await estimateEntry(rpc,wallet,1,stakes[1],reserve,items,bonk)
   expect(receiptLines(plan.receipt)).toEqual([
