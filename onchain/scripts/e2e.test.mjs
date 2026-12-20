@@ -144,6 +144,7 @@ test("privacy requires a valid A read and rejects leaks or inconclusive network 
 
 test("period uses the room timestamp and byte-sorted mints, while pools follow the two seats", async () => {
   const plan = await main(["--kuru", "--claim"]);
+  assert.deepEqual(plan.flow.slice(6,9), ["TEE get_ready B", "TEE get_ready A", "TEE start_match"]);
   assert.equal(plan.flow.at(-1), "claim");
   assert.ok(!(await main(["--kuru"])).flow.includes("claim"));
   assert.deepEqual(plan.instructions.settle.slice(10), [

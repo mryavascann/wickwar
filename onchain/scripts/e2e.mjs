@@ -449,10 +449,13 @@ async function match(report, program, ix, keys, l1, tee, finish) {
   };
   report.stage = "TEE delegation";
   await waitFor(async () => (await read())?.phase === 12, 45_000, "delegation");
-  // B presses Ready with its session key; A's start_match fills the second bit and starts.
+  // Confirm both independent Ready transactions before creating the crank.
   report.stage = "get_ready";
   await send(report, "TEE", tee[1], "get_ready B", b,
     [await ix("get_ready", [], { signer: acc.sessionB })], sessionB);
+  await send(report, "TEE", tee[0], "get_ready A", a,
+    [await ix("get_ready", [], { signer: acc.sessionA })], sessionA);
+  await waitFor(async () => (await read())?.ready === 3, 15_000, "both ready");
   report.stage = "start_match";
   await send(report, "TEE", tee[0], "start_match", a, [await ix("start_match", [], { payer: acc.a })]);
 
@@ -735,7 +738,7 @@ export async function main(args) {
     instructions, accounts: addresses(keys, pair), stake: pair ? pair.map(i => Math.max(MINIMUMS[i], 10 ** COINS[i].decimals)) : STAKE,
     lamportsPerPlayer: FUND, claim: Boolean(values.claim),
     flow: ["fund", "dBONK (5)", "dPENGU (6)", "create_room", "join_room", "delegate_match",
-      "TEE get_ready B", "TEE start_match", "TEE privacy probe", "TEE choose x2 per round", "Hydra tick", "undelegate", "settle"],
+      "TEE get_ready B", "TEE get_ready A", "TEE start_match", "TEE privacy probe", "TEE choose x2 per round", "Hydra tick", "undelegate", "settle"],
     recovery: ["cancel_room", "expire or TEE finish", "settle"],
   };
   if (pair) plan.flow.splice(1, 2, ...pair.map(i => "faucet " + COINS[i].name + " (" + COINS[i].decimals + ")"));

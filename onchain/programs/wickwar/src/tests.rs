@@ -147,6 +147,9 @@ fn the_match_starts_once_both_players_are_ready() {
     assert_eq!(room.ready, 2);
     assert!(room.mark_ready(room.session_a));
     assert_eq!(room.ready, 3);
+    assert!(room.can_start(room.session_a, 1));
+    assert!(room.mark_ready(room.session_a));
+    assert!(room.mark_ready(room.session_b));
     let mut host_first = Room { ready: 0, ..room };
     assert!(!host_first.mark_ready(host_first.a));
     assert!(host_first.mark_ready(host_first.b));

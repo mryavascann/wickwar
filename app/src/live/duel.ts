@@ -39,7 +39,7 @@ export class Duel {
   get active(){
     return this.seat!==undefined && (this.seat===0?this.room?.sessionA:this.room?.sessionB)?.equals(this.session.publicKey)
   }
-  get recovery(){return !this.active && this.seat!==undefined && this.pending!=='start' ? this.pending:undefined}
+  get recovery(){return !this.active && this.seat!==undefined ? this.pending:undefined}
   get now(){return Math.floor((Date.now()+this.clockOffset)/1000)}
   get isReady(){
     return this.readySent || !!(this.room && this.seat!==undefined && (this.room.ready & (1<<this.seat)))
@@ -145,11 +145,8 @@ export class Duel {
           await this.read()
           if(!this.canReady() || !this.delegated) return
           const wallet=!this.active
-          if(this.room!.ready & (1<<(1-this.seat!))) await this.execute('start',wallet)
-          else {
-            const signer=wallet?this.wallet.publicKey:this.session.publicKey
-            await this.submit('Ready',ix.getReady(signer,this.address!),true,wallet)
-          }
+          const signer=wallet?this.wallet.publicKey:this.session.publicKey
+          await this.submit('Ready',ix.getReady(signer,this.address!),true,wallet)
           this.readySent=true
           return
         }catch(error){
@@ -252,7 +249,7 @@ export class Duel {
     const key=this.address!, r=this.room!
     switch(step){
       case 'delegate': return this.submit('Delegate',ix.delegate(payer,key),false,wallet)
-      case 'start': return this.submit('Ready',ix.start(payer,key),true,wallet)
+      case 'start': return this.submit('Start',ix.start(payer,key),true,wallet)
       case 'finish': return this.submit('Finish',ix.finish(payer,key,!r.crank.equals(PublicKey.default)),true,wallet)
       case 'expire': return this.submit('Expire',ix.expire(key),false,wallet)
       case 'settle': {

@@ -105,6 +105,11 @@ test('a reloaded tab needs an explicit ready click and can retry a refused signa
   await expect(reload.ready()).rejects.toThrow('Refused')
   expect(reload.isReady).toBe(false)
   await reload.ready()
+  expect(net.send).toHaveBeenLastCalledWith(tee,wallet,ix.getReady(wallet.publicKey,addr),true,expect.any(Function))
+  bytes[ROOM_SIZE-1]=3
+  await reload.tick()
+  expect(reload.recovery).toBe('start')
+  await reload.recover()
   expect(net.send).toHaveBeenLastCalledWith(tee,wallet,ix.start(wallet.publicKey,addr),true,expect.any(Function))
   expect(reload.isReady).toBe(true)
 })
@@ -122,7 +127,7 @@ test('ready rechecks the deadline and leaves the refund path intact',async()=>{
   expect(net.send).toHaveBeenCalledWith(tee,session,ix.finish(session.publicKey,addr,false),true,expect.any(Function))
 })
 
-test('ready reads the rival bit again before signing',async()=>{
+test('the second ready persists even if starting fails',async()=>{
   vi.clearAllMocks()
   const {duel,bytes,delegate,tee,session,addr}=setup()
   bytes[224]=12
@@ -130,6 +135,12 @@ test('ready reads the rival bit again before signing',async()=>{
   await duel.tick()
   bytes[ROOM_SIZE-1]=2
   await duel.ready()
+  expect(net.send).toHaveBeenCalledOnce()
+  expect(net.send).toHaveBeenCalledWith(tee,session,ix.getReady(session.publicKey,addr),true,expect.any(Function))
+  bytes[ROOM_SIZE-1]=3
+  vi.mocked(net.send).mockRejectedValueOnce(Error('Crank unavailable'))
+  await expect(duel.tick()).rejects.toThrow('Crank unavailable')
+  expect(duel.isReady).toBe(true)
   expect(net.send).toHaveBeenCalledWith(tee,session,ix.start(session.publicKey,addr),true,expect.any(Function))
 })
 
