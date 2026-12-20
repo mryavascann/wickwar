@@ -16,7 +16,7 @@ const VAULT = new PublicKey('MagicVau1t999999999999999999999999999999999')
 const FEE_VAULT = new PublicKey('EUJssY6kG5fb35s9Lc6jyh6joRPo2e2MhJqoKCqcTt5b')
 const HYDRA = new PublicKey('eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf')
 const ACL = new PublicKey('ACLseoPoyC3cBqoUtkbjZ4aDrkurZW86v19pXz2XQnp1')
-const ASSOCIATED = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
+export const ASSOCIATED = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
 export const TOKEN = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
 const SYSTEM = SystemProgram.programId
 
@@ -72,7 +72,17 @@ function instruction(name: keyof typeof discriminators, keys: AccountMeta[], ...
 const read = (pubkey: PublicKey) => ({pubkey, isSigner:false, isWritable:false})
 const write = (pubkey: PublicKey) => ({pubkey, isSigner:false, isWritable:true})
 const signer = (pubkey: PublicKey, isWritable = true) => ({pubkey, isSigner:true, isWritable})
-const budget = () => ComputeBudgetProgram.setComputeUnitLimit({units:800_000})
+export const ENTRY_UNITS=800_000
+const PRIORITY_MICROLAMPORTS=20_000
+export const priorityFee=(units:number)=>net.mainnet?Math.ceil(units*PRIORITY_MICROLAMPORTS/1e6):0
+export const isPrice=(ix:TransactionInstruction)=>ix.programId.equals(ComputeBudgetProgram.programId) && ix.data[0]===3
+export function withPriority(items:TransactionInstruction[]){
+  if(!net.mainnet || items.some(isPrice)) return items
+  return [ComputeBudgetProgram.setComputeUnitPrice({microLamports:PRIORITY_MICROLAMPORTS}),...items]
+}
+export const budget=(units=ENTRY_UNITS)=>[
+  ComputeBudgetProgram.setComputeUnitLimit({units}),...withPriority([])
+]
 function u64(value: bigint) {
   if (value < 0n || value > 0xffff_ffff_ffff_ffffn) throw new Error('Invalid u64')
   const bytes = new Uint8Array(8)
@@ -82,12 +92,12 @@ function u64(value: bigint) {
 
 export function setupMints(wallet: PublicKey) {
   if(net.mainnet) throw Error('Test mints disabled')
-  return [budget(),instruction('init_test_mints',[signer(wallet),...MINTS.slice(0,2).map(write),read(TOKEN),read(SYSTEM)])]
+  return [...budget(),instruction('init_test_mints',[signer(wallet),...MINTS.slice(0,2).map(write),read(TOKEN),read(SYSTEM)])]
 }
 
 export function setupMint(wallet:PublicKey,index:number){
   if(net.mainnet || !coins[index]) throw Error('Test mint disabled')
-  return [budget(),instruction('init_test_mint',[signer(wallet),write(MINTS[index]),read(TOKEN),read(SYSTEM)],Uint8Array.of(index))]
+  return [...budget(),instruction('init_test_mint',[signer(wallet),write(MINTS[index]),read(TOKEN),read(SYSTEM)],Uint8Array.of(index))]
 }
 
 // SPL Associated Token Account CreateIdempotent, including the receiving token.
@@ -107,7 +117,7 @@ export function hasEntryFaucet(items:TransactionInstruction[],wallet:PublicKey,m
 function prepare(wallet: PublicKey, session: PublicKey, side: number, lamports: number, other:PublicKey) {
   const mint = MINTS[side]
   return [
-    budget(), ...MINTS.filter(m=>m.equals(mint)||m.equals(other)).map(m => ensureAta(wallet,wallet,m)),
+    ...budget(), ...MINTS.filter(m=>m.equals(mint)||m.equals(other)).map(m => ensureAta(wallet,wallet,m)),
     ...(net.mainnet?[]:[instruction('faucet',[signer(wallet,false),write(mint),write(ata(wallet,mint)),read(TOKEN)],Uint8Array.of(side))]),
     SystemProgram.transfer({fromPubkey:wallet,toPubkey:session,lamports}),
   ]
@@ -149,7 +159,7 @@ function delegateInstruction(payer: PublicKey, room: PublicKey) {
 }
 
 export function delegate(payer: PublicKey, room: PublicKey) {
-  return [budget(),delegateInstruction(payer,room)]
+  return [...budget(),delegateInstruction(payer,room)]
 }
 
 export function getReady(player: PublicKey, room: PublicKey) {
@@ -213,7 +223,7 @@ export function periodAccounts(week:number,owner:PublicKey,mints:readonly [Publi
 
 export function claim(wallet:PublicKey,week:number,pair?:readonly [PublicKey,PublicKey]){
   const {ordered,league,record,pools}=periodAccounts(week,wallet,pair)
-  return [budget(),instruction('claim',[
+  return [...budget(),instruction('claim',[
     signer(wallet),...ordered.map(read),write(league),write(record),...pools.map(write),
     ...ordered.map(mint=>write(ata(wallet,mint))),read(TOKEN),read(ASSOCIATED),read(SYSTEM),
   ],u64(BigInt(week)))]
@@ -229,7 +239,7 @@ export function settle(payer: PublicKey, room: PublicKey, a: PublicKey, b: Publi
   const day = Math.floor(createdAt / PERIOD.day)
   const period = periodAccounts(Math.floor(createdAt / PERIOD.seconds),result===2?b:a,mints)
   const ordered = [a.toBuffer(),b.toBuffer()].sort(Buffer.compare)
-  return [budget(), ...setup,instruction('settle',[
+  return [...budget(), ...setup,instruction('settle',[
     signer(payer),write(room),write(vault(room,0)),write(vault(room,1)),...mints.map(read),
     ...recipients.map(({address}) => write(address)),
     ...mints.map(mint => write(period.pools[period.ordered.findIndex(m=>m.equals(mint))])),
@@ -293,7 +303,7 @@ export async function prepareSettlement(rpc:Connection,payer:PublicKey,room:Publ
   // Validate both packets before paying rent. Serialization includes signature slots.
   for(const batch of batches){
     new Transaction({feePayer:payer,recentBlockhash:PublicKey.default.toBase58()})
-      .add(...batch.items).serialize({requireAllSignatures:false,verifySignatures:false})
+      .add(...withPriority(batch.items)).serialize({requireAllSignatures:false,verifySignatures:false})
   }
   return batches
 }

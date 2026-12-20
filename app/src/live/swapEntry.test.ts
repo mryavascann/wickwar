@@ -1,0 +1,112 @@
+import bs58 from 'bs58'
+import {PublicKey,TransactionInstruction,VersionedTransaction,type Connection} from '@solana/web3.js'
+import {expect,test,vi,afterAll,beforeEach} from 'vitest'
+vi.stubGlobal('location',{search:'?live&net=mainnet'})
+afterAll(()=>vi.unstubAllGlobals())
+vi.mock('./network',()=>({quote:vi.fn(),send:vi.fn(),login:vi.fn(),wait:vi.fn(),sweep:vi.fn()}))
+vi.mock('./jupiter',()=>({getSwap:vi.fn()}))
+const {getSwap}=await import('./jupiter')
+const {estimateEntry,receiptLines,formatSol}=await import('./entry')
+const {create,TOKEN,MINTS}=await import('./transactions')
+const wallet=new PublicKey(Buffer.alloc(32,1)),session=new PublicKey(Buffer.alloc(32,2))
+const items=create(wallet,session,[100000n,3000000n],8000000)
+const swap={units:212345,lamports:1234567,out:90000n,items:[],tables:[],created:Date.now()}
+const data=Buffer.alloc(165)
+MINTS[0].toBuffer().copy(data)
+wallet.toBuffer().copy(data,32)
+data[108]=1
+const rpc={
+  getMultipleAccountsInfo:async()=>[{data,owner:TOKEN},null],
+  getLatestBlockhash:async()=>({blockhash:String(session),lastValidBlockHeight:100}),
+  getBalance:vi.fn(async()=>1e9),
+  getFeeForMessage:async()=>({value:5000}),
+  getMinimumBalanceForRentExemption:async()=>2000000,
+} as unknown as Connection
+const preview=(previous?:Awaited<ReturnType<typeof estimateEntry>>)=>estimateEntry(rpc,wallet,0,100000n,8000000,items,MINTS[0],previous)
+beforeEach(()=>{
+  data.writeBigUInt64LE(20000n,64)
+  vi.mocked(getSwap).mockReset().mockResolvedValue({...swap,created:Date.now()})
+})
+test('ticket buys the shortfall, charges exact SOL and reuses a fresh quote',async()=>{
+  const ticket=await preview()
+  expect(getSwap).toHaveBeenCalledWith(rpc,wallet,MINTS[0],80000n)
+  expect(receiptLines(ticket.receipt)).toContain('Buy ≈0.9 BONK with ≈0.001234567 SOL via Jupiter')
+  expect(receiptLines(ticket.receipt)).toContain('Maximum swap spend: 0.001234567 SOL')
+  await preview(ticket)
+  expect(getSwap).toHaveBeenCalledTimes(1)
+  data.writeBigUInt64LE(100000n,64)
+  const covered=await preview()
+  expect(covered.swap).toBeUndefined()
+  expect(getSwap).toHaveBeenCalledTimes(1)
+  expect(ticket.requiredLamports-covered.requiredLamports).toBe(swap.lamports+4247)
+  expect(covered.receipt.networkFee).toBe(21000)
+  expect(ticket.receipt.networkFee).toBe(25247)
+  const budget=ticket.transactions![0].message.compiledInstructions
+  expect(Buffer.from(budget[0].data).readUInt32LE(1)).toBe(1012345)
+  expect(Buffer.from(budget[1].data).readBigUInt64LE(1)).toBe(20000n)
+})
+test('caps combined compute and charges priority once on top of the base fee',async()=>{
+  vi.mocked(getSwap).mockResolvedValueOnce({...swap,units:700000})
+  const ticket=await preview()
+  const budget=ticket.transactions![0].message.compiledInstructions
+  expect(Buffer.from(budget[0].data).readUInt32LE(1)).toBe(1400000)
+  expect(ticket.receipt.networkFee).toBe(33000)
+})
+test('refreshes expired quotes and blocks insufficient SOL',async()=>{
+  vi.mocked(getSwap).mockResolvedValueOnce({...swap,created:Date.now()-31000})
+  const old=await preview()
+  vi.mocked(rpc.getBalance).mockResolvedValueOnce(old.requiredLamports-1)
+  const ticket=await preview(old)
+  expect(getSwap).toHaveBeenCalledTimes(2)
+  expect(ticket.warning).toBe('Not enough SOL: need ≈'+formatSol(ticket.requiredLamports)+' SOL')
+})
+test('does not ask the wallet to approve a higher price after expiration',async()=>{
+  const {Duel}=await import('./duel')
+  const {quote}=await import('./network')
+  const stakes=[1000000000n,200000000n,3000000n,400000000n,500000n,5000000n]
+  vi.mocked(quote).mockResolvedValue(stakes)
+  const signBatch=vi.fn()
+  const duel=new Duel({name:'Test',publicKey:wallet,sign:vi.fn(),signBatch},{publicKey:session} as never,rpc,rpc)
+  duel.stakes=stakes
+  vi.mocked(getSwap).mockResolvedValueOnce({...swap,created:Date.now()-31000})
+    .mockResolvedValueOnce({...swap,lamports:swap.lamports+1,created:Date.now()})
+  const ticket=await duel.preview(MINTS[0],stakes[0])
+  await expect(duel.withTicket(ticket,()=>duel.enter(MINTS[0],stakes[0]))).rejects.toThrow('Review the new swap price')
+  expect(signBatch).not.toHaveBeenCalled()
+  expect(duel.playing).toBe(false)
+})
+
+test('after a confirmed purchase and failed entry a fresh ticket uses the new balance',async()=>{
+  const {Duel}=await import('./duel')
+  const {quote}=await import('./network')
+  const stakes=[1000000000n,200000000n,3000000n,400000000n,500000n,5000000n]
+  vi.mocked(quote).mockResolvedValue(stakes)
+  const signBatch=vi.fn(async(txs:VersionedTransaction[])=>txs)
+  const connection={
+    ...rpc,
+    sendRawTransaction:async()=>bs58.encode(new Uint8Array(64)),
+    confirmTransaction:vi.fn().mockImplementationOnce(async()=>{
+      data.writeBigUInt64LE(stakes[0],64)
+      return {value:{err:null}}
+    }).mockResolvedValueOnce({value:{err:'room closed'}}),
+  } as unknown as Connection
+  const duel=new Duel({name:'Test',publicKey:wallet,sign:vi.fn(),signBatch},{publicKey:session} as never,connection,rpc)
+  duel.stakes=stakes
+  vi.mocked(getSwap).mockResolvedValueOnce({...swap,created:Date.now(),out:stakes[0],
+    items:[new TransactionInstruction({programId:TOKEN,keys:[],data:Buffer.alloc(800)})]})
+  const ticket=await duel.preview(MINTS[0],stakes[0])
+  expect(ticket.transactions).toHaveLength(2)
+  expect(ticket.receipt.networkFee).toBe(30247)
+  for(const tx of ticket.transactions!) expect(Buffer.from(tx.message.compiledInstructions[1].data).readBigUInt64LE(1)).toBe(20000n)
+  await expect(duel.withTicket(ticket,()=>duel.enter(MINTS[0],stakes[0]))).rejects.toThrow('Swap confirmed')
+  expect(duel.playing).toBe(false)
+  expect(signBatch).toHaveBeenCalledWith(expect.any(Array),swap.tables)
+  expect((await duel.preview(MINTS[0],stakes[0])).swap).toBeUndefined()
+  expect(getSwap).toHaveBeenCalledOnce()
+})
+
+test('no route and rejected instructions offer external purchase',async()=>{
+  vi.mocked(getSwap).mockResolvedValueOnce(null).mockRejectedValueOnce(Error('Unsafe instruction'))
+  expect((await preview()).external).toBe(true)
+  expect(await preview()).toMatchObject({external:true,warning:'Unsafe instruction'})
+})

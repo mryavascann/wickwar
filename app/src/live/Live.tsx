@@ -6,7 +6,7 @@ import {Battle} from './Battle'
 import {Duel,sessionReserve} from './duel'
 import {Pool} from './Pool'
 import {net,explorer} from './config'
-import {EntryError,formatSol,readWalletCoins,receiptLines} from './entry'
+import {EntryError,formatSol,purchaseLines,readWalletCoins,receiptLines} from './entry'
 import {verifiedRpc,validateMints,login,connectWallet,quote,reason} from './network'
 import {WalletButton} from './WalletButton'
 import {findRivals,openRooms,MAX_AGE_SECONDS,type Rival} from './matchmaking'
@@ -90,7 +90,7 @@ function useRivalHosts(duel?:Duel){
 }
 
 function Entry({duel,coin,stake,target,host,busy,onConfirm}:{
-  duel:Duel,coin:number,host?:PublicKey,stake:bigint,target?:PublicKey,busy:boolean,onConfirm:()=>void
+  duel:Duel,coin:number,host?:PublicKey,stake:bigint,target?:PublicKey,busy:boolean,onConfirm:()=>Promise<void>
 }){
   const [ticket,setTicket]=useState<Awaited<ReturnType<Duel['preview']>>|null>()
   const [retry,refresh]=useReducer(x=>x+1,0)
@@ -114,6 +114,9 @@ function Entry({duel,coin,stake,target,host,busy,onConfirm}:{
           <dt>Win</dt>
           <dd>Your stake back + <strong>97%</strong> of your rival's</dd>
         </div>
+        {purchaseLines(ticket.receipt).map((line,i)=><div key={line}>
+          <dt>{i?'Limit':'Swap'}</dt><dd>{line}</dd>
+        </div>)}
         <div>
           <dt>SOL</dt>
           <dd><strong className="entry-ticket-total">{formatSol(ticket.requiredLamports)} SOL</strong>
@@ -125,6 +128,10 @@ function Entry({duel,coin,stake,target,host,busy,onConfirm}:{
       {!net.mainnet && ticket.receipt.testTokens>0n && <small className="entry-ticket-test">
         +{format(ticket.receipt.testTokens,ticket.receipt.coin).replace(' ',' free test ')}
       </small>}
+      {ticket.transactions?.length===2 && <p>One request signs two transactions. If entry fails, you keep the coins.</p>}
+      {ticket.warning && <p role="alert">{ticket.warning}</p>}
+      {ticket.external && <a href={'https://jup.ag/swap/SOL-'+MINTS[coin]} target="_blank" rel="noreferrer">Get {fighters[coin]} on Jupiter ↗</a>}
+      {(ticket.external || ticket.warning) && <button className="secondary" disabled={busy} onClick={()=>{setTicket(undefined);refresh()}}>Refresh ticket</button>}
       <details>
         <summary>Details</summary>
         <ul>{receiptLines(ticket.receipt).map(line=><li key={line}>{line}</li>)}</ul>
@@ -132,7 +139,12 @@ function Entry({duel,coin,stake,target,host,busy,onConfirm}:{
     </section> : ticket===null ? <button className="secondary" onClick={()=>{setTicket(undefined);refresh()}}>Ticket unavailable · Retry</button>
       : <p role="status">Printing your ticket…</p>}
     <div className="entry-actions">
-      <button className="primary" disabled={busy || !ticket} onClick={onConfirm}>{target?'Join':'Quick match'}</button>
+      <button className="primary" disabled={busy || !ticket || !!ticket.warning} onClick={async()=>{
+        if(!ticket) return
+        if(!ticket.swap) return onConfirm()
+        await duel.withTicket(ticket,onConfirm)
+        if(!duel.playing){setTicket(undefined);refresh()}
+      }}>{target?'Join':'Quick match'}</button>
     </div>
     {!target && <small>Joins a waiting rival, or opens your room so the next player finds you.</small>}
   </>
@@ -296,8 +308,6 @@ function Match(){
         {canEnter && stake!==undefined && <>
           {!target && hosts && <p>{summary || 'No one is waiting. Quick match opens your room.'}</p>}
           {target && <p>Rival {short(rival?.rival??room!.a)} · {format(rival?.stake??room!.stake[0],opponent!)}</p>}
-          {net.mainnet && coins && coins[coin]<stake &&
-            <a href={'https://jup.ag/swap/SOL-'+MINTS[coin]} target="_blank" rel="noreferrer">Get {fighters[coin]} on Jupiter ↗</a>}
           <Entry key={[coin,stake,target].join('-')} duel={duel} coin={coin} stake={stake} target={target} host={rival?.rivalMint} busy={!!busy}
             onConfirm={()=>!target
               ? run('Looking for a rival…',()=>quickMatch(duel,stake),'Entry failed.')

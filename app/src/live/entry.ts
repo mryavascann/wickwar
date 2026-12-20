@@ -1,6 +1,9 @@
+import {net} from './config'
+import {getSwap,type Swap} from './jupiter'
+import {packSwap,swapUnits} from './swapBatch'
 import {playable} from '../coins'
 import {Transaction,type AccountInfo,type Connection,type PublicKey,type TransactionInstruction} from '@solana/web3.js'
-import {MINTS,TOKEN,ata,coinIndex,emptyPda,hasEntryFaucet} from './transactions'
+import {ASSOCIATED,ENTRY_UNITS,priorityFee,isPrice,MINTS,TOKEN,ata,coinIndex,emptyPda,hasEntryFaucet} from './transactions'
 import {FAUCET,format} from './policy'
 import {ROOM_SIZE} from './room'
 
@@ -30,7 +33,7 @@ export async function readWalletCoins(rpc:Connection,wallet:PublicKey){
 
 // Only the two ATAs prepared by this transaction count towards wallet rent.
 async function entryAccounts(rpc:Connection,wallet:PublicKey,items:TransactionInstruction[]){
-  const keys=items.slice(1,3).map(item=>item.keys[1].pubkey)
+  const keys=items.filter(ix=>ix.programId.equals(ASSOCIATED)).map(item=>item.keys[1].pubkey)
   return {keys,accounts:await rpc.getMultipleAccountsInfo(keys)}
 }
 
@@ -42,15 +45,23 @@ export type EntryReceipt = {
   walletRent:number
   magicBlockFee:number
   networkFee:number
+  purchase?:Pick<Swap,'out'|'lamports'>
 }
 
 export const formatSol=(lamports:number)=>(lamports/1e9).toFixed(9).replace(/\.?0+$/,'')
+
+export function purchaseLines({purchase,coin}:EntryReceipt){
+  if(!purchase) return []
+  const sol=formatSol(purchase.lamports)
+  return ['Buy ≈'+format(purchase.out,coin)+' with ≈'+sol+' SOL via Jupiter','Maximum swap spend: '+sol+' SOL']
+}
 
 export function receiptLines(receipt:EntryReceipt){
   const {coin,stake,testTokens,matchLock,walletRent,magicBlockFee,networkFee}=receipt
   const delta=testTokens>stake?' Your wallet may show +'+format(testTokens-stake,coin)+' as unknown.':''
   return [
     'Stake '+format(stake,coin)+' (about $1)',
+    ...purchaseLines(receipt),
     ...(testTokens ? ['Receive '+format(testTokens,coin)+' in test tokens.'+delta] : []),
     'Lock '+formatSol(matchLock)+' SOL for session funds and rent. Unused SOL returns after settlement.',
     ...(walletRent ? ['Lock '+formatSol(walletRent)+' SOL in your wallet token accounts'] : []),
@@ -62,12 +73,13 @@ async function entryPlan(rpc:Connection,wallet:PublicKey,seat:0|1,stake:bigint,
   reserve:number,items:TransactionInstruction[],accounts:TokenAccount[],coin:number,testTokens:bigint){
 
   const block=await rpc.getLatestBlockhash()
-  const message=new Transaction({feePayer:wallet,...block}).add(...items).compileMessage()
+  // Price each packet separately below. Request only the signature fee here.
+  const message=new Transaction({feePayer:wallet,...block}).add(...items.filter(ix=>!isPrice(ix))).compileMessage()
   // Vault, choice and any missing receiving ATA. Host creates the room and
   // funds the 12-account Hydra tick. Guest delegates three accounts and
   // funds two permissions. Delegation buffers close within this transaction.
   const sizes=[165,44,...(seat===0?[ROOM_SIZE]:[96,96,96,104,104,133])]
-  const [{value:networkFee},rents]=await Promise.all([
+  const [{value:baseFee},rents]=await Promise.all([
     rpc.getFeeForMessage(message),
     Promise.all([...new Set(sizes)].map(async size=>{
       const rent=await rpc.getMinimumBalanceForRentExemption(size)
@@ -75,7 +87,8 @@ async function entryPlan(rpc:Connection,wallet:PublicKey,seat:0|1,stake:bigint,
       return {size,rent}
     }))
   ])
-  if(networkFee===null) throw Error('Fee unavailable')
+  if(baseFee===null) throw Error('Fee unavailable')
+  const networkFee=baseFee+priorityFee(ENTRY_UNITS)
   const accountRent=rents.reduce((total,{size,rent})=>total+rent*sizes.filter(n=>n===size).length,0)
   const walletRent=accounts.filter(emptyPda).length*rents[0].rent
   const buffer=seat===0?1_000_000+ephemeralRent(659):2*ephemeralRent(134)
@@ -86,12 +99,52 @@ async function entryPlan(rpc:Connection,wallet:PublicKey,seat:0|1,stake:bigint,
   return {block,receipt,requiredLamports:matchLock+walletRent+magicBlockFee+networkFee}
 }
 
+export type Ticket=Awaited<ReturnType<typeof entryPlan>> & {
+  swap?:Swap
+  missing?:bigint
+  transactions?:ReturnType<typeof packSwap>
+  external?:boolean
+  warning?:string
+}
+
 export async function estimateEntry(rpc:Connection,wallet:PublicKey,seat:0|1,stake:bigint,
-  reserve:number,items:TransactionInstruction[],mint=MINTS[seat]){
+  reserve:number,items:TransactionInstruction[],mint=MINTS[seat],previous?:Ticket):Promise<Ticket>{
   const coin=coinIndex(mint)
   const testTokens=hasEntryFaucet(items,wallet,mint)?FAUCET[coin]:0n
-  const {accounts}=await entryAccounts(rpc,wallet,items)
-  return entryPlan(rpc,wallet,seat,stake,reserve,items,accounts,coin,testTokens)
+  const {keys,accounts}=await entryAccounts(rpc,wallet,items)
+  const plan=()=>entryPlan(rpc,wallet,seat,stake,reserve,items,accounts,coin,testTokens)
+  if(!net.mainnet) return plan()
+  const source=accounts[keys.findIndex(key=>key.equals(ata(wallet,mint)))]
+  const held=tokenBalance(source,wallet,mint)
+  if(held===undefined && !emptyPda(source)) throw new EntryError('Invalid wallet token account.')
+  const missing=stake-(held??0n)
+  let swap:Swap|undefined
+  let warning:string|undefined
+  if(missing>0n){
+    const cached=previous?.receipt.coin===coin && previous.missing===missing ? previous.swap:undefined
+    try{
+      swap=cached && Date.now()-cached.created<=30000 ? cached :
+        await getSwap(rpc,wallet,mint,missing)??undefined
+    }catch(e){warning=e instanceof Error?e.message:'Swap rejected.'}
+  }
+  const [ticket,balance]=await Promise.all([plan(),rpc.getBalance(wallet)])
+  const insufficient=()=>'Not enough SOL: need ≈'+formatSol(ticket.requiredLamports)+' SOL'
+  if(missing>0n && !swap) return {...ticket,external:true,warning:warning??(balance<ticket.requiredLamports?insufficient():undefined)}
+  let transactions
+  if(swap){
+    try{transactions=packSwap(wallet,ticket.block.blockhash,swap,items)}
+    catch{return {...ticket,external:true,warning:'Swap exceeds transaction limits.'}}
+    const combined=transactions.length===1
+    const entryPriority=priorityFee(ENTRY_UNITS)
+    const baseFee=ticket.receipt.networkFee-entryPriority
+    const swapPriority=priorityFee(swapUnits(swap,combined))
+    const extra=combined?swapPriority-entryPriority:baseFee+swapPriority
+    ticket.receipt.networkFee+=extra
+    ticket.receipt.purchase={out:swap.out,lamports:swap.lamports}
+    ticket.requiredLamports+=extra+swap.lamports
+  }
+  if(balance<ticket.requiredLamports) warning=insufficient()
+  return {...ticket,missing,swap,transactions,warning}
 }
 
 export async function checkEntry(rpc:Connection,wallet:PublicKey,seat:0|1,stake:bigint,

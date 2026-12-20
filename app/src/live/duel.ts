@@ -1,7 +1,8 @@
 import {coins,playable} from '../coins'
 import {guestAmount} from './matchmaking'
 import {net,explorer} from './config'
-import {checkEntry,estimateEntry} from './entry'
+import {sendSwap} from './swapBatch'
+import {checkEntry,estimateEntry,EntryError,type Ticket} from './entry'
 import {Keypair,PublicKey,SYSVAR_CLOCK_PUBKEY,type Connection,type TransactionInstruction} from '@solana/web3.js'
 import {decodeRoom,type Room} from './room'
 import * as ix from './transactions'
@@ -49,10 +50,13 @@ export class Duel {
   private record(label:string,tee:boolean,sig:string){
     this.links.push({label,url:explorer('tx',sig,tee)})
   }
+  private approved?:Ticket
+  async withTicket(ticket:Ticket,enter:()=>Promise<void>){
+    this.approved=ticket
+    try{await enter()}finally{this.approved=undefined}
+  }
+
   private async submit(label:string,items:TransactionInstruction[],tee=false,wallet=false,entry?:{side:0|1,stake:bigint,mint:PublicKey},signers:Keypair[]=[]){
-    const block=net.mainnet && entry
-      ? await checkEntry(this.l1,this.wallet.publicKey,entry.side,entry.stake,this.reserve,items,entry.mint)
-      : undefined
     const rpc=tee?this.tee:this.l1, payer=wallet?this.wallet:this.session
     const submitted=(sig:string)=>{
       this.record(label,tee,sig)
@@ -61,6 +65,32 @@ export class Duel {
         this.address??=ix.roomAddress(this.wallet.publicKey,this.session.publicKey)
       }
     }
+    if(net.mainnet && entry && this.approved?.swap){
+      const previous=this.approved
+      if(previous.receipt.coin!==ix.coinIndex(entry.mint) || previous.receipt.stake!==entry.stake)
+        throw new EntryError('Review the new ticket.')
+      const plan=await estimateEntry(rpc,this.wallet.publicKey,entry.side,entry.stake,this.reserve,items,entry.mint,previous)
+      if(plan.warning || plan.external) throw new EntryError(plan.warning??'Swap unavailable. Review your ticket.')
+      if(plan.swap && plan.transactions){
+        if(plan.swap.lamports>this.approved.swap.lamports || plan.requiredLamports>previous.requiredLamports ||
+          plan.transactions.length!==(previous.transactions?.length??0) || Date.now()-plan.swap.created>30000) throw new EntryError('Review the new swap price.')
+        let bought=false
+        try{
+          return await sendSwap(rpc,this.wallet,plan.block,plan.transactions,sig=>{
+            this.record('Swap',false,sig)
+            bought=true
+          },submitted,plan.swap.tables)
+        }catch(e){
+          if(bought) throw new EntryError('Swap confirmed. Entry not confirmed. Check your wallet before retrying.')
+          throw e
+        }
+      }
+      // A deposit since preview can make the purchase unnecessary.
+      return send(rpc,payer,items,tee,submitted,Promise.resolve(plan.block))
+    }
+    const block=net.mainnet && entry
+      ? await checkEntry(this.l1,this.wallet.publicKey,entry.side,entry.stake,this.reserve,items,entry.mint)
+      : undefined
     if(signers.length) return send(rpc,payer,items,tee,submitted,undefined,signers)
     return send(rpc,payer,items,tee,submitted,...(block?[Promise.resolve(block)]:[]))
   }

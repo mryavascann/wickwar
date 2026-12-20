@@ -6,6 +6,8 @@ import {afterEach,expect,test,vi} from 'vitest'
 import type {Duel as Match} from './duel'
 import {ROOM_SIZE,type Room} from './room'
 
+vi.mock('./swapBatch',async importOriginal=>({...await importOriginal<typeof import('./swapBatch')>(),packSwap:()=>[{}]}))
+vi.mock('./jupiter',()=>({getSwap:vi.fn(async()=>null)}))
 vi.mock('./network',()=>({
   verifiedRpc:vi.fn(async()=>{throw Error('Unexpected network')}),
   connectWallet:vi.fn(async()=>({name:'Phantom',publicKey:PublicKey.default})),
@@ -14,10 +16,10 @@ vi.mock('./network',()=>({
 }))
 vi.mock('./matchmaking',()=>({findRivals:vi.fn(),openRooms:vi.fn(async()=>[]),MAX_AGE_SECONDS:900}))
 vi.mock('./Battle',()=>({Battle:()=>null}))
-vi.mock('./transactions',async()=>{
+vi.mock('./transactions',async importOriginal=>{
   const {net}=await import('./config')
   const MINTS=net.mints?.map(m=>new PublicKey(m))??[PublicKey.default,new PublicKey('So11111111111111111111111111111111111111112')]
-  return {MINTS,PERIOD:net.period,ata:(_:PublicKey,mint:PublicKey)=>mint,emptyPda:(a:unknown)=>!a,
+  return {...await importOriginal<typeof import('./transactions')>(),MINTS,PERIOD:net.period,ata:(_:PublicKey,mint:PublicKey)=>mint,emptyPda:(a:unknown)=>!a,
     coinIndex:(mint:PublicKey)=>MINTS.indexOf(mint),hasEntryFaucet:vi.fn(()=>false),
     join:()=>[{keys:[],programId:MINTS[1],data:Buffer.alloc(0)}],
     create:()=>[{keys:[],programId:MINTS[0],data:Buffer.alloc(0)}]}
@@ -51,7 +53,8 @@ test.each(['&mute=1',''])('three duels return to the same connected lobby from a
       getMultipleAccountsInfo:vi.fn().mockResolvedValueOnce([{},{}]).mockResolvedValue([null,null]),
       getMinimumBalanceForRentExemption:async()=>700000,
       getLatestBlockhash:async()=>({blockhash:PublicKey.default.toBase58(),lastValidBlockHeight:100}),
-      getFeeForMessage:async()=>({value:5000})
+      getBalance:async()=>1e9,
+      getFeeForMessage: async()=>({value:5000})
     } as never)
     let phase=10
     vi.spyOn(Duel.prototype,'tick').mockImplementation(async function(this:Match){
@@ -91,6 +94,41 @@ test.each(['&mute=1',''])('three duels return to the same connected lobby from a
     vi.restoreAllMocks()
     vi.resetAllMocks()
     vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+test('swap ticket displays maximum and blocks entry until SOL is available',async()=>{
+  vi.resetModules()
+  history.replaceState(null,'','?live&net=mainnet&mute')
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+  const root=createRoot(document.body)
+  try{
+    const {default:Live}=await import('./Live')
+    const {verifiedRpc}=await import('./network')
+    const {getSwap}=await import('./jupiter')
+    const balance=vi.fn().mockResolvedValueOnce(0).mockResolvedValue(1e9)
+    vi.mocked(verifiedRpc).mockResolvedValueOnce({
+      getMultipleAccountsInfo:vi.fn().mockResolvedValueOnce([{},{}]).mockResolvedValue([null,null]),
+      getMinimumBalanceForRentExemption:async()=>700000,
+      getBalance:balance,
+      getLatestBlockhash:async()=>({blockhash:PublicKey.default.toBase58(),lastValidBlockHeight:100}),
+      getFeeForMessage:async()=>({value:5000})
+    } as never)
+    vi.mocked(getSwap).mockResolvedValue({lamports:10000000,out:104000n,items:[],tables:[],created:Date.now()})
+    await act(async()=>root.render(<Live/>))
+    await act(async()=>buttonNamed('Connect Phantom').click())
+    const ticket=document.querySelector('.entry-ticket')!
+    expect(ticket.querySelector('dl')?.textContent).toContain('Buy ≈1.04 BONK with ≈0.01 SOL via Jupiter')
+    expect(ticket.querySelector('dl')?.textContent).toContain('Maximum swap spend: 0.01 SOL')
+    expect(ticket.querySelector('[role="alert"]')?.textContent).toBe('Not enough SOL: need ≈'+ticket.querySelector('.entry-ticket-total')?.textContent)
+    expect(buttonNamed('Quick match').disabled).toBe(true)
+    await act(async()=>buttonNamed('Refresh ticket').click())
+    expect(buttonNamed('Quick match').disabled).toBe(false)
+    expect(document.querySelector('.entry-ticket a')).toBeNull()
+  }finally{
+    act(()=>root.unmount())
+    vi.resetAllMocks()
     vi.unstubAllGlobals()
   }
 })
@@ -144,7 +182,8 @@ test.each([false,true])('room polling and listing lifetime (invited: %s)',async 
       getMultipleAccountsInfo:vi.fn().mockResolvedValueOnce([{},{}]).mockResolvedValue([null,null]),
       getMinimumBalanceForRentExemption:async()=>700000,
       getLatestBlockhash:async()=>({blockhash:PublicKey.default.toBase58(),lastValidBlockHeight:100}),
-      getFeeForMessage:async()=>({value:5000})
+      getBalance:async()=>1e9,
+      getFeeForMessage: async()=>({value:5000})
     } as never)
     vi.mocked(openRooms).mockResolvedValueOnce([{guestMint:MINTS[1],address:MINTS[0],rival:MINTS[1],
       rivalMint:MINTS[0],stake:100000n,guestStake:2000000n,createdAt:room.createdAt}])
@@ -241,7 +280,8 @@ test('entry distinguishes session funds from the non-refundable MagicBlock fee',
       getMultipleAccountsInfo:vi.fn().mockResolvedValueOnce([{},{}]).mockResolvedValue([null,null]),
       getMinimumBalanceForRentExemption:async(size:number)=>size===ROOM_SIZE?700001:700000,
       getLatestBlockhash:async()=>({blockhash:PublicKey.default.toBase58(),lastValidBlockHeight:100}),
-      getFeeForMessage:async()=>({value:5000})
+      getBalance:async()=>1e9,
+      getFeeForMessage: async()=>({value:5000})
     } as never)
     await act(async()=>root.render(<Live/>))
     await act(async()=>buttonNamed('Connect Phantom').click())
@@ -262,12 +302,12 @@ test('entry distinguishes session funds from the non-refundable MagicBlock fee',
       'Stake 1 BONK (about $1)',
       'Lock 0.011123009 SOL for session funds and rent. Unused SOL returns after settlement.',
       'Lock 0.0014 SOL in your wallet token accounts',
-      'Spend 0.0045 SOL on MagicBlock + about 0.000005 SOL in network fees',
+      'Spend 0.0045 SOL on MagicBlock + about 0.000021 SOL in network fees',
     ])
     const lamports=(sol:string)=>Math.round(Number(sol)*1e9)
     const detailsTotal=[...lines.join(' ').matchAll(/([\d.]+) SOL/g)].reduce((sum,[,sol])=>sum+lamports(sol),0)
     const total=ticket.querySelector('.entry-ticket-total')!.textContent!
-    expect(total).toBe('0.017028009 SOL')
+    expect(total).toBe('0.017044009 SOL')
     expect(lamports(total.split(' ')[0])).toBe(detailsTotal)
     expect(document.body.textContent).toContain('No PENGU yet')
     await act(async()=>document.querySelectorAll<HTMLButtonElement>('.roster button')[1].click())
