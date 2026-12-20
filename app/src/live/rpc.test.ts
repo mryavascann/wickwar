@@ -61,3 +61,8 @@ test('requires same-origin JSON POST',async()=>{
   expect((await post(call,{'content-type':'text/plain'})).status).toBe(400)
   expect(upstream).not.toHaveBeenCalled()
 })
+
+test('allows checking a wallet-refreshed blockhash',async()=>{
+  await post({...call,method:'isBlockhashValid',params:[program,{commitment:'confirmed'}]})
+  expect(upstream).toHaveBeenCalledOnce()
+})

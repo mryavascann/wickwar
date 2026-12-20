@@ -3,7 +3,7 @@ import { getWallets } from '@wallet-standard/app'
 import { type AddressLookupTableAccount, ComputeBudgetProgram, Connection, Keypair, PublicKey, SystemProgram, Transaction, type TransactionInstruction, TransactionMessage, SYSVAR_CLOCK_PUBKEY, VersionedTransaction } from '@solana/web3.js'
 import bs58 from 'bs58'
 import nacl from 'tweetnacl'
-import { withPriority, FEEDS, VALIDATOR, TOKEN } from './transactions'
+import { ata, withPriority, FEEDS, VALIDATOR, TOKEN } from './transactions'
 import {playable} from '../coins'
 import { stakeFor } from './policy'
 
@@ -60,11 +60,11 @@ export async function quote(tee:Connection){
 }
 
 
-type Account={publicKey:Uint8Array}
+type Account={publicKey:Uint8Array,features?:readonly string[]}
 type Features={
   'standard:connect':{version:string,connect(options?:{silent:boolean}):Promise<{accounts:readonly Account[]}>}
   'solana:signTransaction':{
-    supportedTransactionVersions?:readonly ('legacy'|0)[]
+    supportedTransactionVersions?:readonly ('legacy'|0|1)[]
     signTransaction(...inputs:{account:Account,chain:string,transaction:Uint8Array}[]):Promise<readonly {signedTransaction:Uint8Array}[]>
   }
 }
@@ -98,11 +98,26 @@ export async function connectWallet(name:string,list:readonly StandardWallet[]=r
   const {accounts}=silent?await feature.connect({silent:true}):await feature.connect()
   const account=accounts[0]??(silent?undefined:found.accounts?.[0])
   if(!account) throw Error(name+' shared no account')
+  const signer=features['solana:signTransaction']
+  const publicKey=new PublicKey(account.publicKey)
+  const v1=net.mainnet && account.features?.includes('solana:signTransaction') && signer.supportedTransactionVersions?.includes(1)
   return {
     name,
-    publicKey:new PublicKey(account.publicKey),
+    publicKey,
+    signV1:v1?async(bytes:Uint8Array)=>{
+      const {inspectV1}=await import('./v1')
+      const original=inspectV1(bytes)
+      const results=await signer.signTransaction({account,chain:net.chain,transaction:bytes.slice()})
+      if(results.length!==1) throw Error('Expected one wallet transaction')
+      const raw=Uint8Array.from(results[0].signedTransaction)
+      const signed=inspectV1(raw)
+      const change=messageChange(original,signed,true)
+      if(change || !signed.payerKey.equals(publicKey)) throw Error('Transaction changed: '+(change??'payer'))
+      if(!signed.signature || !nacl.sign.detached.verify(signed.message,Uint8Array.from(signed.signature),publicKey.toBytes()))
+        throw Error('Invalid wallet signature')
+      return {raw,sig:bs58.encode(Uint8Array.from(signed.signature)),hash:signed.recentBlockhash}
+    }:undefined,
     async signBatch(txs:VersionedTransaction[],tables:AddressLookupTableAccount[]=[]){
-      const signer=features['solana:signTransaction']
       if(signer.supportedTransactionVersions && !signer.supportedTransactionVersions.includes(0))
         throw Error(name+' does not support v0 transactions')
       const results=await signer.signTransaction(...txs.map(tx=>({account,chain:net.chain,transaction:tx.serialize()})))
@@ -147,17 +162,19 @@ export const phantom=(list?:readonly StandardWallet[])=>connectWallet('Phantom',
 // Wallets may replace our compute budget with their own unit limit and priority
 // fee, add Lighthouse guard checks (Phantom), and open the signer's own token accounts.
 // Accept only those changes: every other instruction of ours must remain, in
-// order and unchanged, with the same fee payer and blockhash.
+// order and unchanged. Only v1 allows a refreshed blockhash.
 const BUDGET=ComputeBudgetProgram.programId
 const GUARD=new PublicKey('L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95')
 const ASSOCIATED=new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
-function walletAddition(ix:TransactionInstruction,payer:PublicKey){
+function walletAddition(ix:TransactionInstruction,payer:PublicKey,v1:boolean){
   const signers=ix.keys.filter(k=>k.isSigner)
   if(ix.programId.equals(BUDGET) || ix.programId.equals(GUARD)) return signers.length===0
   // CreateIdempotent or Create: the wallet pays for and owns the new account.
   return ix.programId.equals(ASSOCIATED) && ix.data.length<=1 && (ix.data[0]??0)<=1
     && ix.keys.length===6 && ix.keys[0].isSigner && signers.every(k=>k.pubkey.equals(payer))
     && ix.keys[0].pubkey.equals(payer) && ix.keys[2].pubkey.equals(payer)
+    && (!v1 || (ix.keys[4].pubkey.equals(SystemProgram.programId) && ix.keys[5].pubkey.equals(TOKEN)
+      && ix.keys[1].pubkey.equals(ata(payer,ix.keys[3].pubkey))))
 }
 export function walletChange(sent:Transaction,signed:Transaction){
   // Decode both sides so every use of a signing account has the signer flag.
@@ -165,22 +182,22 @@ export function walletChange(sent:Transaction,signed:Transaction){
   return messageChange({...decoded,payerKey:decoded.feePayer!},{...signed,payerKey:signed.feePayer!})
 }
 type WalletMessage={payerKey:PublicKey,recentBlockhash?:string,instructions:TransactionInstruction[]}
-function messageChange(sent:WalletMessage,signed:WalletMessage){
+function messageChange(sent:WalletMessage,signed:WalletMessage,v1=false){
   if(!signed.payerKey?.equals(sent.payerKey)) return 'fee payer'
-  if(signed.recentBlockhash!==sent.recentBlockhash) return 'blockhash'
+  if(!v1 && signed.recentBlockhash!==sent.recentBlockhash) return 'blockhash'
   const same=(a:TransactionInstruction,b:TransactionInstruction)=>a.programId.equals(b.programId)
     && a.data.equals(b.data) && a.keys.length===b.keys.length
-    && a.keys.every((k,i)=>k.pubkey.equals(b.keys[i].pubkey) && k.isSigner===b.keys[i].isSigner)
+    && a.keys.every((k,i)=>k.pubkey.equals(b.keys[i].pubkey) && k.isSigner===b.keys[i].isSigner && (!v1 || k.isWritable===b.keys[i].isWritable))
   const ours=sent.instructions.filter(ix=>!ix.programId.equals(BUDGET))
   let next=0
   for(const ix of signed.instructions){
     if(next<ours.length && same(ix,ours[next])) next++
-    else if(!walletAddition(ix,sent.payerKey)) return 'added '+ix.programId.toBase58()
+    else if(!walletAddition(ix,sent.payerKey,v1)) return 'added '+ix.programId.toBase58()
   }
   return next===ours.length?undefined:'removed or edited instruction '+next
 }
 type ConnectedWallet=Awaited<ReturnType<typeof connectWallet>>
-export type Wallet=Omit<ConnectedWallet,'signBatch'> & Partial<Pick<ConnectedWallet,'signBatch'>>
+export type Wallet=Omit<ConnectedWallet,'signBatch'|'signV1'> & Partial<Pick<ConnectedWallet,'signBatch'|'signV1'>>
 export const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))
 
 // A short, readable cause for a failed transaction: the program's own error
@@ -199,6 +216,28 @@ export function reason(e:unknown){
 
 export async function send(rpc:Connection,payer:Wallet|Keypair,ix:TransactionInstruction[],tee=false,
   submitted?:(sig:string)=>void, block=rpc.getLatestBlockhash(), signers:Keypair[]=[]){
+  // MagicBlock's TEE is not known to accept v1, so wallet recovery calls there stay legacy.
+  if(net.mainnet && !tee && !(payer instanceof Keypair) && payer.signV1){
+    if(signers.length) throw Error('Unexpected extra v1 signer')
+    const lifetime=await block
+    const {prepareV1}=await import('./v1')
+    const {bytes}=await prepareV1(rpc,payer.publicKey,ix,lifetime)
+    const {raw,sig,hash}=await payer.signV1(bytes)
+    if(await rpc.sendRawTransaction(raw,{skipPreflight:false,preflightCommitment:'confirmed'})!==sig)
+      throw Error('Signature mismatch')
+    submitted?.(sig)
+    for(;;){
+      const {value:[status]}=await rpc.getSignatureStatuses([sig])
+      if(status?.err) throw Error('Transaction failed: '+JSON.stringify(status.err))
+      if(status?.confirmationStatus==='confirmed'||status?.confirmationStatus==='finalized') return sig
+      // A refreshed blockhash has its own lifetime, unrelated to the initial height.
+      const expired=hash===lifetime.blockhash
+        ? await rpc.getBlockHeight('confirmed')>lifetime.lastValidBlockHeight
+        : !(await rpc.isBlockhashValid(hash,{commitment:'confirmed'})).value
+      if(expired) throw Error('Confirmation timeout')
+      await wait(1000)
+    }
+  }
   const tx=new Transaction({feePayer:payer.publicKey,...await block}).add(...withPriority(ix))
   if(payer instanceof Keypair) tx.sign(payer)
   const signed=payer instanceof Keypair?tx:await payer.sign(tx)

@@ -117,7 +117,7 @@ export function hasEntryFaucet(items:TransactionInstruction[],wallet:PublicKey,m
 function prepare(wallet: PublicKey, session: PublicKey, side: number, lamports: number, other:PublicKey) {
   const mint = MINTS[side]
   return [
-    ...budget(), ...MINTS.filter(m=>m.equals(mint)||m.equals(other)).map(m => ensureAta(wallet,wallet,m)),
+    ...budget(), ...MINTS.filter(m=>m.equals(mint)||(!net.mainnet && m.equals(other))).map(m => ensureAta(wallet,wallet,m)),
     ...(net.mainnet?[]:[instruction('faucet',[signer(wallet,false),write(mint),write(ata(wallet,mint)),read(TOKEN)],Uint8Array.of(side))]),
     SystemProgram.transfer({fromPubkey:wallet,toPubkey:session,lamports}),
   ]
@@ -259,11 +259,12 @@ function usableRecipient(info:AccountInfo<Buffer>,owner:PublicKey,mint:PublicKey
 }
 
 export async function prepareSettlement(rpc:Connection,payer:PublicKey,room:PublicKey,a:PublicKey,b:PublicKey,
-  createdAt:number,result:number,hostMint:PublicKey,guestMint:PublicKey){
+  createdAt:number,result:number,hostMint:PublicKey,guestMint:PublicKey,singleSigner=false){
   const targets=payoutTargets(a,b,hostMint,guestMint)
   const infos=await rpc.getMultipleAccountsInfo(targets.map(t=>t.address))
   const loser=result===1?b:result===2?a:undefined
   const missing:{owner:PublicKey,item:TransactionInstruction}[]=[]
+  const seeded:TransactionInstruction[]=[]
   const replacements:{owner:PublicKey,signer:Keypair,items:TransactionInstruction[]}[]=[]
   let rent:number|undefined
   for(const [i,target] of targets.entries()){
@@ -272,6 +273,16 @@ export async function prepareSettlement(rpc:Connection,payer:PublicKey,room:Publ
       missing.push({owner,item:ensureAta(payer,owner,mint)})
     } else if(!usableRecipient(info,owner,mint)){
       rent??=await rpc.getMinimumBalanceForRentExemption(TOKEN_SPACE)
+      // Wallet recovery creates replacement accounts atomically without extra signatures.
+      if(singleSigner){
+        const seed=Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('hex')
+        target.address=await PublicKey.createWithSeed(payer,seed,TOKEN)
+        seeded.push(SystemProgram.createAccountWithSeed({fromPubkey:payer,basePubkey:payer,seed,
+          newAccountPubkey:target.address,lamports:rent,space:TOKEN_SPACE,programId:TOKEN}),
+          new TransactionInstruction({programId:TOKEN,keys:[write(target.address),read(mint)],
+            data:Buffer.concat([Buffer.of(18),owner.toBuffer()])}))
+        continue
+      }
       const fresh=Keypair.generate()
       target.address=fresh.publicKey
       replacements.push({owner,signer:fresh,items:[
@@ -281,6 +292,8 @@ export async function prepareSettlement(rpc:Connection,payer:PublicKey,room:Publ
       ]})
     }
   }
+  if(singleSigner) return [{items:settle(payer,room,a,b,createdAt,result,hostMint,guestMint,targets,
+    [...missing.map(m=>m.item),...seeded]),signers:[] as Keypair[]}]
   // Two replacements fit only without ATA instructions. Keep all loser setup atomic.
   const setup:TransactionInstruction[]=[]
   const prepare={items:[] as TransactionInstruction[],signers:[] as Keypair[]}

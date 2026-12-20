@@ -3,7 +3,7 @@ const program='B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ'
 const methods=new Set([
   'getLatestBlockhash','getBalance','getMultipleAccounts','getAccountInfo','getProgramAccounts',
   'sendTransaction','simulateTransaction','getMinimumBalanceForRentExemption','getFeeForMessage',
-  'getSignatureStatuses','getGenesisHash','getBlockHeight','getTokenAccountsByOwner','getSlot','getEpochInfo',
+  'getSignatureStatuses','getGenesisHash','getBlockHeight','isBlockhashValid','getTokenAccountsByOwner','getSlot','getEpochInfo',
 ])
 const noStore={'Cache-Control':'no-store'}
 

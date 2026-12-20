@@ -69,11 +69,13 @@ export class Duel {
       const previous=this.approved
       if(previous.receipt.coin!==ix.coinIndex(entry.mint) || previous.receipt.stake!==entry.stake)
         throw new EntryError('Review the new ticket.')
-      const plan=await estimateEntry(rpc,this.wallet.publicKey,entry.side,entry.stake,this.reserve,items,entry.mint,previous)
+      const plan=await estimateEntry(rpc,this.wallet.publicKey,entry.side,entry.stake,this.reserve,items,entry.mint,previous,!!this.wallet.signV1)
       if(plan.warning || plan.external) throw new EntryError(plan.warning??'Swap unavailable. Review your ticket.')
-      if(plan.swap && plan.transactions){
+      if(plan.swap){
         if(plan.swap.lamports>this.approved.swap.lamports || plan.requiredLamports>previous.requiredLamports ||
-          plan.transactions.length!==(previous.transactions?.length??0) || Date.now()-plan.swap.created>30000) throw new EntryError('Review the new swap price.')
+          (plan.transactions?.length??0)!==(previous.transactions?.length??0) || Date.now()-plan.swap.created>30000) throw new EntryError('Review the new swap price.')
+        if(this.wallet.signV1) return send(rpc,payer,[...plan.swap.items,...items],false,submitted,Promise.resolve(plan.block))
+        if(!plan.transactions) throw new EntryError('Missing swap transactions.')
         let bought=false
         try{
           return await sendSwap(rpc,this.wallet,plan.block,plan.transactions,sig=>{
@@ -110,7 +112,7 @@ export class Duel {
 
   async preview(mint:PublicKey,stake:bigint,address?:PublicKey,host?:PublicKey){
     return estimateEntry(this.l1,this.wallet.publicKey,address?1:0,stake,this.reserve,
-      this.entryItems(mint,address,host),mint)
+      this.entryItems(mint,address,host),mint,undefined,!!this.wallet.signV1)
   }
 
   async joinRival(address:PublicKey,mint:PublicKey,stake:bigint){
@@ -283,7 +285,7 @@ export class Duel {
       case 'finish': return this.submit('Finish',ix.finish(payer,key,!r.crank.equals(PublicKey.default)),true,wallet)
       case 'expire': return this.submit('Expire',ix.expire(key),false,wallet)
       case 'settle': {
-        const batches=await ix.prepareSettlement(this.l1,payer,key,r.a,r.b,r.createdAt,r.game.result,r.mintA,r.mintB)
+        const batches=await ix.prepareSettlement(this.l1,payer,key,r.a,r.b,r.createdAt,r.game.result,r.mintA,r.mintB,wallet && !!this.wallet.signV1)
         for(const [i,{items,signers}] of batches.entries()){
           await this.submit(i===batches.length-1?'Settle':'Prepare recipients',items,false,wallet,undefined,signers)
         }

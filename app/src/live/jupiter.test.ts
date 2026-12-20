@@ -45,7 +45,7 @@ function fixture(routeBps=200){
       otherAmountThreshold:String(Math.floor(amount*0.98))})
   })
   vi.stubGlobal('fetch',fetch)
-  return {fetch,quote,response,sent,lookup,table,run:(missing=12_000_001n)=>getSwap(rpc,wallet,mint,missing)}
+  return {fetch,quote,response,sent,lookup,table,run:(missing=12_000_001n,v1=false)=>getSwap(rpc,wallet,mint,missing,v1)}
 }
 afterEach(()=>vi.unstubAllGlobals())
 
@@ -122,4 +122,11 @@ it('binds the route to the wallet token account',async()=>{
   const f=fixture()
   f.response.swapInstruction.accounts[3].pubkey=String(wsol)
   await expect(f.run()).rejects.toThrow()
+})
+
+it('uses Jupiter static account addresses without fetching tables for v1',async()=>{
+  const f=fixture()
+  const swap=await f.run(undefined,true)
+  expect(swap?.tables).toEqual([])
+  expect(f.lookup).not.toHaveBeenCalled()
 })

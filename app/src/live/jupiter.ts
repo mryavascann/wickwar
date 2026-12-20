@@ -80,7 +80,7 @@ function unpack(response:Instructions,wallet:PublicKey,mint:PublicKey,amount:big
 }
 
 const ceil=(n:bigint,d:bigint)=>(n+d-1n)/d
-export async function getSwap(rpc:Connection,wallet:PublicKey,mint:PublicKey,missing:bigint):Promise<Swap|null>{
+export async function getSwap(rpc:Connection,wallet:PublicKey,mint:PublicKey,missing:bigint,v1=false):Promise<Swap|null>{
   if(missing<=0n) return null
   const target=ceil(missing*102n,100n)
   let amount=10_000_000n
@@ -107,7 +107,7 @@ export async function getSwap(rpc:Connection,wallet:PublicKey,mint:PublicKey,mis
       useSharedAccounts:false,wrapAndUnwrapSol:true,dynamicComputeUnitLimit:true,computeUnitPriceMicroLamports:0})
     if(!response?.swapInstruction) return null
     const items=unpack(response,wallet,mint,amount,out)
-    const tables=await Promise.all(response.addressLookupTableAddresses.map(async address=>{
+    const tables=v1?[]:await Promise.all(response.addressLookupTableAddresses.map(async address=>{
       const {value}=await rpc.getAddressLookupTable(new PublicKey(address))
       if(!value) throw Error('Missing Jupiter lookup table')
       return value

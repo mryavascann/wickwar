@@ -65,7 +65,7 @@ test('entry checks the staking ATA and total SOL including rent and fee',async()
   const data=Buffer.alloc(165)
   data.set(MINTS[0].toBytes());data.set(wallet.toBytes(),32);data[108]=1
   const rpc={
-    getMultipleAccountsInfo:async()=>[{data,owner:TOKEN},null],
+    getMultipleAccountsInfo:async()=>[{data,owner:TOKEN}],
     getBalance:vi.fn(async()=>8000000),
     getLatestBlockhash:async()=>({blockhash:String(session),lastValidBlockHeight:100}),
     getFeeForMessage:async()=>({value:5000}),
@@ -75,18 +75,18 @@ test('entry checks the staking ATA and total SOL including rent and fee',async()
   await expect(check()).rejects.toThrow('1 BONK')
   await expect(checkEntry(rpc,wallet,1,2000000n,8000000,items)).rejects.toThrow('2 PENGU')
   data.writeBigUInt64LE(100000n,64)
-  const hostTotal=17_044_008+4_500_000
+  const hostTotal=15_044_008+4_500_000
   vi.mocked(rpc.getBalance).mockResolvedValue(hostTotal-1)
-  await expect(check()).rejects.toThrow("need 0.021544008 SOL")
+  await expect(check()).rejects.toThrow("need 0.019544008 SOL")
   vi.mocked(rpc.getBalance).mockResolvedValue(hostTotal)
   await expect(check()).resolves.toBeDefined()
   data.set(MINTS[1].toBytes())
   data.writeBigUInt64LE(2000000n,64)
-  rpc.getMultipleAccountsInfo=vi.fn(async()=>[null,{data,owner:TOKEN}]) as unknown as Connection['getMultipleAccountsInfo']
+  rpc.getMultipleAccountsInfo=vi.fn(async()=>[{data,owner:TOKEN}]) as unknown as Connection['getMultipleAccountsInfo']
   const guest=()=>checkEntry(rpc,wallet,1,2000000n,8000000,join(wallet,session,Keypair.generate().publicKey,8000000,MINTS[1],MINTS[0]))
-  const guestTotal=26_021_000+9_012_416-4_500_000
+  const guestTotal=24_021_000+9_012_416-4_500_000
   vi.mocked(rpc.getBalance).mockResolvedValue(guestTotal-1)
-  await expect(guest()).rejects.toThrow('need 0.030533416 SOL')
+  await expect(guest()).rejects.toThrow('need 0.028533416 SOL')
   vi.mocked(rpc.getBalance).mockResolvedValue(guestTotal)
   await expect(guest()).resolves.toBeDefined()
 })

@@ -31,7 +31,7 @@ export async function readWalletCoins(rpc:Connection,wallet:PublicKey){
   return balances
 }
 
-// Only the two ATAs prepared by this transaction count towards wallet rent.
+// Only the ATAs prepared by this transaction count towards wallet rent.
 async function entryAccounts(rpc:Connection,wallet:PublicKey,items:TransactionInstruction[]){
   const keys=items.filter(ix=>ix.programId.equals(ASSOCIATED)).map(item=>item.keys[1].pubkey)
   return {keys,accounts:await rpc.getMultipleAccountsInfo(keys)}
@@ -108,7 +108,7 @@ export type Ticket=Awaited<ReturnType<typeof entryPlan>> & {
 }
 
 export async function estimateEntry(rpc:Connection,wallet:PublicKey,seat:0|1,stake:bigint,
-  reserve:number,items:TransactionInstruction[],mint=MINTS[seat],previous?:Ticket):Promise<Ticket>{
+  reserve:number,items:TransactionInstruction[],mint=MINTS[seat],previous?:Ticket,v1=false):Promise<Ticket>{
   const coin=coinIndex(mint)
   const testTokens=hasEntryFaucet(items,wallet,mint)?FAUCET[coin]:0n
   const {keys,accounts}=await entryAccounts(rpc,wallet,items)
@@ -124,17 +124,23 @@ export async function estimateEntry(rpc:Connection,wallet:PublicKey,seat:0|1,sta
     const cached=previous?.receipt.coin===coin && previous.missing===missing ? previous.swap:undefined
     try{
       swap=cached && Date.now()-cached.created<=30000 ? cached :
-        await getSwap(rpc,wallet,mint,missing)??undefined
+        await getSwap(rpc,wallet,mint,missing,v1)??undefined
     }catch(e){warning=e instanceof Error?e.message:'Swap rejected.'}
   }
   const [ticket,balance]=await Promise.all([plan(),rpc.getBalance(wallet)])
   const insufficient=()=>'Not enough SOL: need ≈'+formatSol(ticket.requiredLamports)+' SOL'
   if(missing>0n && !swap) return {...ticket,external:true,warning:warning??(balance<ticket.requiredLamports?insufficient():undefined)}
-  let transactions
+  let transactions:Ticket['transactions']
   if(swap){
-    try{transactions=packSwap(wallet,ticket.block.blockhash,swap,items)}
-    catch{return {...ticket,external:true,warning:'Swap exceeds transaction limits.'}}
-    const combined=transactions.length===1
+    if(v1){
+      const {packV1}=await import('./v1')
+      try{packV1(wallet,ticket.block,[...swap.items,...items])}
+      catch(error){return {...ticket,warning:error instanceof Error?error.message:'Cannot prepare v1 transaction.'}}
+    }else{
+      try{transactions=packSwap(wallet,ticket.block.blockhash,swap,items)}
+      catch{return {...ticket,external:true,warning:'Swap exceeds transaction limits.'}}
+    }
+    const combined=v1 || transactions?.length===1
     const entryPriority=priorityFee(ENTRY_UNITS)
     const baseFee=ticket.receipt.networkFee-entryPriority
     const swapPriority=priorityFee(swapUnits(swap,combined))

@@ -16,7 +16,7 @@ MINTS[0].toBuffer().copy(data)
 wallet.toBuffer().copy(data,32)
 data[108]=1
 const rpc={
-  getMultipleAccountsInfo:async()=>[{data,owner:TOKEN},null],
+  getMultipleAccountsInfo:async()=>[{data,owner:TOKEN}],
   getLatestBlockhash:async()=>({blockhash:String(session),lastValidBlockHeight:100}),
   getBalance:vi.fn(async()=>1e9),
   getFeeForMessage:async()=>({value:5000}),
@@ -29,7 +29,7 @@ beforeEach(()=>{
 })
 test('ticket buys the shortfall, charges exact SOL and reuses a fresh quote',async()=>{
   const ticket=await preview()
-  expect(getSwap).toHaveBeenCalledWith(rpc,wallet,MINTS[0],80000n)
+  expect(getSwap).toHaveBeenCalledWith(rpc,wallet,MINTS[0],80000n,false)
   expect(receiptLines(ticket.receipt)).toContain('Buy ≈0.9 BONK with ≈0.001234567 SOL via Jupiter')
   expect(receiptLines(ticket.receipt)).toContain('Maximum swap spend: 0.001234567 SOL')
   await preview(ticket)
@@ -109,4 +109,32 @@ test('no route and rejected instructions offer external purchase',async()=>{
   vi.mocked(getSwap).mockResolvedValueOnce(null).mockRejectedValueOnce(Error('Unsafe instruction'))
   expect((await preview()).external).toBe(true)
   expect(await preview()).toMatchObject({external:true,warning:'Unsafe instruction'})
+})
+
+test('passes a large v1 swap and the whole entry to send once',async()=>{
+  const {Duel}=await import('./duel')
+  const {quote,send}=await import('./network')
+  const stakes=[1000000000n,200000000n,3000000n,400000000n,500000n,5000000n]
+  vi.mocked(quote).mockResolvedValue(stakes)
+  vi.mocked(send).mockClear()
+  const owner={name:'Test',publicKey:wallet,sign:vi.fn(),signBatch:vi.fn(),signV1:vi.fn()}
+  const duel=new Duel(owner,{publicKey:session} as never,rpc,rpc)
+  duel.stakes=stakes
+  const buy=new TransactionInstruction({programId:TOKEN,keys:[],data:Buffer.alloc(1300)})
+  vi.mocked(getSwap).mockResolvedValueOnce({...swap,created:Date.now(),items:[buy]})
+  const ticket=await duel.preview(MINTS[0],stakes[0])
+  expect(ticket.transactions).toBeUndefined()
+  await duel.withTicket(ticket,()=>duel.enter(MINTS[0],stakes[0]))
+  expect(send).toHaveBeenCalledOnce()
+  expect(vi.mocked(send).mock.calls[0][2]).toEqual([buy,...create(wallet,session,stakes,duel.reserve)])
+  expect(owner.signBatch).not.toHaveBeenCalled()
+})
+
+test('reports oversized v1 swaps in the ticket without a split or external fallback',async()=>{
+  vi.mocked(getSwap).mockResolvedValueOnce({...swap,created:Date.now(),
+    items:[new TransactionInstruction({programId:TOKEN,keys:[],data:Buffer.alloc(4096)})]})
+  const ticket=await estimateEntry(rpc,wallet,0,100000n,8000000,items,MINTS[0],undefined,true)
+  expect(ticket.warning).toMatch(/4096/)
+  expect(ticket.transactions).toBeUndefined()
+  expect(ticket.external).toBeUndefined()
 })
