@@ -1,7 +1,7 @@
 import {expect,test,vi,afterAll} from 'vitest'
 import {Keypair,Transaction,type Connection} from '@solana/web3.js'
 
-vi.stubGlobal('location',{search:'?live&net=mainnet'})
+vi.stubGlobal('location',{search:'?live&net=mainnet',origin:'https://wickwar.xyz'})
 afterAll(()=>vi.unstubAllGlobals())
 const {net,selectNetwork,explorer}=await import('./config')
 const {MINTS,create,join,setupMints,PERIOD,TOKEN}=await import('./transactions')
@@ -11,12 +11,27 @@ const {checkEntry}=await import('./entry')
 const wallet=Keypair.generate().publicKey, session=Keypair.generate().publicKey
 const items=create(wallet,session,[500000000n,3000000n,3000000n,4000000000n],8000000)
 
+test('loads the mainnet override from Vite and supports tests without location',async()=>{
+  vi.resetModules()
+  vi.stubEnv('VITE_MAINNET_RPC','https://rpc.example')
+  try{
+    const config=await import('./config')
+    expect(config.net.rpc).toBe('https://rpc.example')
+    vi.stubGlobal('location',undefined)
+    expect(config.selectNetwork('?net=mainnet').rpc).toBe('http://localhost/api/rpc')
+  }finally{
+    vi.unstubAllEnvs()
+    vi.stubGlobal('location',{search:'?live&net=mainnet',origin:'https://wickwar.xyz'})
+    vi.resetModules()
+  }
+})
+
 test('only explicit mainnet selects real tokens and weekly settlement',()=>{
   expect(selectNetwork('?live').chain).toBe('solana:devnet')
   expect(selectNetwork('?live&net=other').mainnet).toBe(false)
   expect(selectNetwork('?live&pool&net=mainnet').mainnet).toBe(true)
   expect(selectNetwork('?live&net=mainnet','https://rpc.example').rpc).toBe('https://rpc.example')
-  expect(selectNetwork('?live&net=mainnet').rpc).toBe('https://api.mainnet-beta.solana.com')
+  expect(selectNetwork('?live&net=mainnet','  ').rpc).toBe('https://wickwar.xyz/api/rpc')
   expect(net.tee).toBe('https://mainnet-tee.magicblock.app')
   expect(net.live).toBe('?live&net=mainnet')
   expect(explorer('tx','abc')).toBe('https://explorer.solana.com/tx/abc')

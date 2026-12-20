@@ -2,7 +2,7 @@ import {ComputeBudgetProgram,PACKET_DATA_SIZE,TransactionMessage,VersionedTransa
   type AddressLookupTableAccount,type BlockhashWithExpiryBlockHeight,type Connection,type PublicKey,type TransactionInstruction} from '@solana/web3.js'
 import bs58 from 'bs58'
 import type {Swap} from './jupiter'
-import type {Wallet} from './network'
+import {wait,type Wallet} from './network'
 import {budget,ENTRY_UNITS,withPriority} from './transactions'
 
 export function swapUnits(swap:Swap,combined:boolean){
@@ -40,8 +40,13 @@ export async function sendSwap(rpc:Connection,wallet:Wallet,block:BlockhashWithE
     const signature=bs58.encode(tx.signatures[0])
     if(await rpc.sendRawTransaction(tx.serialize(),{preflightCommitment:'confirmed'})!==signature)
       throw Error('Signature mismatch')
-    const result=await rpc.confirmTransaction({...block,signature},'confirmed')
-    if(result.value.err) throw Error('Transaction failed: '+JSON.stringify(result.value.err))
+    for(;;){
+      const {value:[status]}=await rpc.getSignatureStatuses([signature])
+      if(status?.err) throw Error('Transaction failed: '+JSON.stringify(status.err))
+      if(status?.confirmationStatus==='confirmed'||status?.confirmationStatus==='finalized') break
+      if(await rpc.getBlockHeight('confirmed')>block.lastValidBlockHeight) throw Error('Confirmation timeout')
+      await wait(1000)
+    }
     if(i===signed.length-1) onEntry(signature)
     else onSwap(signature)
   }

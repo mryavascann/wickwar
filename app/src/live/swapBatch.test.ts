@@ -39,7 +39,10 @@ test('splits by bytes or loaded account count and rejects oversized routes',()=>
   expect(()=>pack(30,62)).toThrow()
 })
 
-afterEach(()=>vi.restoreAllMocks())
+afterEach(()=>{
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 async function fixture(mode='ok'){
   // Synthetic signatures only. No private keys or network.
   const verify=vi.spyOn(nacl.sign.detached,'verify').mockReturnValue(true)
@@ -61,10 +64,16 @@ async function fixture(mode='ok'){
       log.push('send '+sig[0])
       return bs58.encode(sig)
     },
-    async confirmTransaction({signature}:{signature:string}){
+    async getBlockHeight(){
+      log.push('height')
+      return block.lastValidBlockHeight+(mode==='expired'?1:0)
+    },
+    async getSignatureStatuses([signature]:string[]){
       const i=bs58.decode(signature)[0]
       log.push('confirm '+i)
-      return {value:{err:mode==='fail '+i?'failed':null}}
+      if(mode==='expired') return {value:[null]}
+      if(mode==='pending') return {value:[{confirmationStatus:log.includes('height')?'finalized':'processed',err:null}]}
+      return {value:[{confirmationStatus:'confirmed',err:mode==='fail '+i?'failed':null}]}
     }
   } as unknown as Connection
   return {log,request,submit:(size=750)=>sendSwap(rpc,wallet,block,pack(size),()=>log.push('swap'),()=>log.push('entry'))}
@@ -82,6 +91,21 @@ test('atomic path records only the entry',async()=>{
   expect(request).toHaveBeenCalledOnce()
   expect(log).toEqual(['send 1','confirm 1','entry'])
 })
+test('polls past processed at the last valid height until finalized',async()=>{
+  vi.useFakeTimers()
+  const {submit,log}=await fixture('pending')
+  const done=submit(10)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(log).toEqual(['send 1','confirm 1','height'])
+  await vi.runAllTimersAsync()
+  await done
+  expect(log).toEqual(['send 1','confirm 1','height','confirm 1','entry'])
+})
+test('stops before entry when the swap blockhash expires',async()=>{
+  const {submit,log}=await fixture('expired')
+  await expect(submit()).rejects.toThrow('Confirmation timeout')
+  expect(log).toEqual(['send 1','confirm 1','height'])
+})
 test.each(['changed','partial','invalid'])('no sends for %s wallet results',async mode=>{
   const {submit,log}=await fixture(mode)
   await expect(submit()).rejects.toThrow()
@@ -89,6 +113,6 @@ test.each(['changed','partial','invalid'])('no sends for %s wallet results',asyn
 })
 test.each([1,2])('stops on failed packet %i',async i=>{
   const {submit,log}=await fixture('fail '+i)
-  await expect(submit()).rejects.toThrow()
+  await expect(submit()).rejects.toThrow('Transaction failed')
   expect(log).toEqual(i===1?['send 1','confirm 1']:['send 1','confirm 1','swap','send 2','confirm 2'])
 })

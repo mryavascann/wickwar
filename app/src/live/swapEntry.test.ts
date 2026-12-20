@@ -85,10 +85,10 @@ test('after a confirmed purchase and failed entry a fresh ticket uses the new ba
   const connection={
     ...rpc,
     sendRawTransaction:async()=>bs58.encode(new Uint8Array(64)),
-    confirmTransaction:vi.fn().mockImplementationOnce(async()=>{
+    getSignatureStatuses:vi.fn().mockImplementationOnce(async()=>{
       data.writeBigUInt64LE(stakes[0],64)
-      return {value:{err:null}}
-    }).mockResolvedValueOnce({value:{err:'room closed'}}),
+      return {value:[{confirmationStatus:'confirmed',err:null}]}
+    }).mockResolvedValueOnce({value:[{confirmationStatus:'confirmed',err:'room closed'}]}),
   } as unknown as Connection
   const duel=new Duel({name:'Test',publicKey:wallet,sign:vi.fn(),signBatch},{publicKey:session} as never,connection,rpc)
   duel.stakes=stakes

@@ -12,7 +12,7 @@ export function selectNetwork(search:string,override?:string){
     mainnet,name,chain:'solana:'+name,period:poolRules(mainnet),
     live:mainnet?'?live&net=mainnet':'?live',
     header:mainnet?'Solana mainnet · Real '+new Intl.ListFormat('en').format(playable.map(c=>c.name)):'Solana devnet · Test tokens only · No real coins',
-    rpc:mainnet?(override?.trim() || 'https://api.mainnet-beta.solana.com'):'https://api.devnet.solana.com',
+    rpc:mainnet?(override?.trim() || new URL('/api/rpc',globalThis.location?.origin || 'http://localhost').href):'https://api.devnet.solana.com',
     tee:'https://'+name+'-tee.magicblock.app',
     genesis:mainnet?'5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d':'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',
     mints:mainnet?coins.map(c=>c.mint):undefined,
