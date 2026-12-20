@@ -35,14 +35,15 @@ export function Pool(){
     return ()=>{stopped=true;clearTimeout(timer)}
   },[rpc,wallet,busy])
 
-  async function run(week?:number,name='Phantom'){
+  async function run(week?:number,name='Phantom',silent=false){
     setError('')
     setBusy(true)
     try{
-      if(week===undefined) setWallet(await connectWallet(name))
+      if(week===undefined) setWallet(await connectWallet(name,undefined,silent))
       else if(rpc && wallet) setSignature(await send(rpc,wallet,claim(wallet.publicKey,week)))
       setPool(undefined)
     }catch{
+      if(silent) return
       setError(week===undefined?'Check your '+name+' connection.':'Claim failed or unconfirmed. Check your wallet and '+net.name+' balance.')
     }finally{setBusy(false)}
   }
@@ -67,7 +68,7 @@ export function Pool(){
         </>:<p role="status">Syncing with {net.name}…</p>}
         <p>Each duel adds 3% of the losing stake. Wins for the leading coin split both tokens. Both coins count in a tie. Only one win per wallet pair counts {net.mainnet?'each UTC day':'per 15-minute period'}.</p>
         {!wallet && net.mainnet && <p>Real tokens. About $1 per side.</p>}
-        {!wallet?<WalletButton disabled={busy || !rpc} onPick={name=>run(undefined,name)}/>:
+        {!wallet?<WalletButton autoConnect disabled={busy || !rpc} onPick={(name,silent)=>run(undefined,name,silent)}/>:
           pool && <><h2>Last four periods</h2>
             <small>Claims open {PERIOD.delay} seconds after each period. Estimates lock on the first claim.</small>
             {pool.claims.length===0 && <p>No claims available.</p>}

@@ -52,7 +52,7 @@ export async function quote(tee:Connection):Promise<Stakes>{
 
 type Account={publicKey:Uint8Array}
 type Features={
-  'standard:connect':{connect():Promise<{accounts:readonly Account[]}>}
+  'standard:connect':{version:string,connect(options?:{silent:boolean}):Promise<{accounts:readonly Account[]}>}
   'solana:signTransaction':{signTransaction(input:{account:Account,chain:string,transaction:Uint8Array}):Promise<readonly {signedTransaction:Uint8Array}[]>}
 }
 type StandardWallet={name:string,icon?:string,accounts?:readonly Account[],features:Record<string,unknown>}
@@ -75,12 +75,15 @@ export function watchWallets(update:()=>void){
   const off=[api.on('register',update),api.on('unregister',update)]
   return ()=>off.forEach(stop=>stop())
 }
-export async function connectWallet(name:string,list:readonly StandardWallet[]=registered()){
+export async function connectWallet(name:string,list:readonly StandardWallet[]=registered(),silent=false){
   const found=list.find(w=>w.name===name && usable(w))
   if(!found) throw Error(name+' unavailable')
   const features=found.features as unknown as Features
-  const {accounts}=await features['standard:connect'].connect()
-  const account=accounts[0]??found.accounts?.[0]
+  const feature=features['standard:connect']
+  // Never retry a silent request with an interactive connection.
+  if(silent && feature.version!=='1.0.0') throw Error('Unknown connect version')
+  const {accounts}=silent?await feature.connect({silent:true}):await feature.connect()
+  const account=accounts[0]??(silent?undefined:found.accounts?.[0])
   if(!account) throw Error(name+' shared no account')
   return {
     name,

@@ -1,26 +1,39 @@
-import {useEffect,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import {walletChoices,watchWallets,type WalletChoice} from './network'
 
 const INSTALL=[['Phantom','https://phantom.com/download'],['Solflare','https://solflare.com/download'],
   ['Backpack','https://backpack.app/downloads']] as const
 const LAST='wickwar-wallet'
 
+function rememberedWallet(){
+  try { return localStorage.getItem(LAST) } catch { return null }
+}
+
 function ordered(){
-  const list=walletChoices()
-  let last:string|null=null
-  try { last=localStorage.getItem(LAST) } catch { /* Storage may be blocked. */ }
-  return list.sort((a,b)=>Number(b.name===last)-Number(a.name===last))
+  const last=rememberedWallet()
+  return walletChoices().sort((a,b)=>Number(b.name===last)-Number(a.name===last))
 }
 
 // One button per Solana wallet in this browser. A single wallet connects in one click.
-export function WalletButton({disabled,onPick}:{disabled:boolean,onPick:(name:string)=>void}){
+export function WalletButton({disabled,onPick,autoConnect=false}:{
+  disabled:boolean,onPick:(name:string,silent?:boolean)=>void,autoConnect?:boolean
+}){
   const [choices,setChoices]=useState<WalletChoice[]>(ordered)
+  const attempted=useRef(false)
   useEffect(()=>{
     const update=()=>setChoices(ordered())
     update()
     return watchWallets(update)
   },[])
+  useEffect(()=>{
+    if(!autoConnect || disabled || attempted.current) return
+    const last=rememberedWallet()
+    if(!last || !choices.some(wallet=>wallet.name===last)) return
+    attempted.current=true
+    onPick(last,true)
+  },[autoConnect,choices,disabled,onPick])
   function pick(name:string){
+    attempted.current=true
     try { localStorage.setItem(LAST,name) } catch { /* Keep going without the memory. */ }
     onPick(name)
   }

@@ -18,7 +18,7 @@ import './live.css'
 import './ticket.css'
 
 const params=new URLSearchParams(location.search)
-const invite=params.get('room')
+const lobby=net.live+(params.has('mute')?'&mute='+encodeURIComponent(params.get('mute')!):'')
 const setup=!net.mainnet && params.has('setup')
 
 const stages:Record<number,string>={10:'Waiting for a rival',11:'Waiting for delegation'}
@@ -136,6 +136,7 @@ function Entry({duel,coin,stake,target,busy,onConfirm}:{
 }
 
 function Match(){
+  const [invite,setInvite]=useState(()=>new URLSearchParams(location.search).get('room'))
   const [duel,setDuel]=useState<Duel>()
   const [picked,pick]=useState<0|1>(0)
   const [coins,setCoins]=useState<readonly bigint[]>()
@@ -151,7 +152,7 @@ function Match(){
   const playing=duel?.playing && !duel.complete
   const looking=room?.phase===10 && duel?.seat===0 && room.b.equals(PublicKey.default)
   const address=duel?.address?.toBase58()
-  const link=location.origin+location.pathname+net.live+'&room='+address
+  const link=location.origin+location.pathname+lobby+'&room='+address
   const wallet=duel?.wallet.publicKey.toBase58()
   const battle=room && room.phase<10 && (!room.settled || room.phase===3) && duel.seat!==undefined && !room.b.equals(PublicKey.default)
 
@@ -184,31 +185,44 @@ function Match(){
     return ()=>{stopped=true;clearTimeout(timer)}
   },[duel,address,busy])
 
-  async function run(label:string,fn:()=>Promise<void>,failure:string){
+  async function run(label:string,fn:()=>Promise<void>,failure:string,silent=false){
     setBusy(label)
     setError('')
     try{await fn()}catch(e){
+      if(silent) return
       console.error(label,e)
       setError(e instanceof EntryError?e.message:failure+' Reason: '+reason(e))
     }
     finally{setBusy('');refresh()}
   }
 
-  async function connect(name:string){
+  async function connect(name:string,silent=false){
     const l1=await verifiedRpc()
     const mints=await l1.getMultipleAccountsInfo([...MINTS])
     if(net.mainnet) validateMints(mints)
-    const owner=await connectWallet(name)
-    const session=Keypair.generate()
-    const tee=await login(session)
+    const owner=await connectWallet(name,undefined,silent)
     const rent=await l1.getMinimumBalanceForRentExemption(165)
     if(net.mainnet && !rent) throw Error('Rent unavailable')
-    const reserve=sessionReserve(rent)
-    const d=new Duel(owner,session,l1,tee,invite===null?undefined:new PublicKey(invite),reserve)
+    const d=await startSession(owner,l1,sessionReserve(rent),invite)
     setMissing(mints.some(m=>!m))
+    await openDuel(d)
+  }
+
+  async function startSession(owner:Duel['wallet'],l1:Duel['l1'],reserve:number,roomId:string|null){
+    const session=Keypair.generate()
+    const tee=await login(session)
+    const d=new Duel(owner,session,l1,tee,roomId===null?undefined:new PublicKey(roomId),reserve)
     if(!d.address && !setup) d.stakes=await quote(tee)
+    return d
+  }
+
+  async function openDuel(d:Duel){
+    resetSearch()
+    setSync('')
+    setCopied(false)
     setDuel(d)
-    try{setCoins(await readWalletCoins(l1,owner.publicKey))}
+    setCoins(undefined)
+    try{setCoins(await readWalletCoins(d.l1,d.wallet.publicKey))}
     catch{setNotice('Wallet balances unavailable.')}
   }
 
@@ -233,6 +247,13 @@ function Match(){
   const canEnter=duel && !missing && !setup && !duel.playing && (!address || room?.phase===10)
   const hostCoin=room?coinIndex(room.mintA):picked
   const coin=room?coinIndex(duel.seat===0?room.mintA:room.mintB):picked
+  const newDuel=duel?.complete && <button className="primary" disabled={!!busy} onClick={()=>run('Opening lobby…',async()=>{
+    const next=await startSession(duel.wallet,duel.l1,duel.reserve,null)
+    history.replaceState(null,'',lobby)
+    setInvite(null)
+    pick(coin)
+    await openDuel(next)
+  },'Could not open the lobby. Try again.')}>New duel</button>
   const target=duel?.address??rival?.address
   const stake=rival?.guestStake??duel?.stakes?.[coin]
   const counts=useRivalCounts(canEnter && !address?duel:undefined)
@@ -257,7 +278,7 @@ function Match(){
         {!duel && <>
           <p>{invite!==null?'Connect to see your invited side.':'Choose a fighter, then use Quick match.'} Pick a line the live price will touch in 20 seconds. Each line burns after one use.</p>
           {net.mainnet && <p>Real tokens. About $1 per side.</p>}
-          <WalletButton disabled={!!busy} onPick={name=>run('Connecting…',()=>connect(name),'Check '+name+', the invitation and your '+net.name+' connection. Try again.')}/>
+          <WalletButton autoConnect disabled={!!busy} onPick={(name,silent)=>run('Connecting…',()=>connect(name,silent),'Check '+name+', the invitation and your '+net.name+' connection. Try again.',silent)}/>
         </>}
         {duel?.stakes && (!rival || playing) && <div className="stakes">{duel.stakes.map((n,i)=>
           <div key={i}><small>{fighters[i]} · {i===hostCoin?'Host':'Guest'}</small><b>{format(n,i)}</b></div>)}</div>}
@@ -284,7 +305,7 @@ function Match(){
         {room?.phase===11 && !room.settled && <h2>{stages[11]}</h2>}
         {room?.phase===12 && !room.settled && duel?.seat!==undefined &&
           <ReadyRoom duel={duel} busy={!!busy} onReady={()=>run('Confirming readiness…',()=>duel.ready(),'Could not confirm readiness.')}/>}
-        {room?.settled && room.phase!==3 && <><h2>Room closed</h2>{duel?.complete && <a href={net.live}>New duel</a>}</>}
+        {room?.settled && room.phase!==3 && <><h2>Room closed</h2>{newDuel}</>}
         {looking && !room.settled && <>
           <label>Invite your rival<input readOnly value={link} onFocus={e=>e.target.select()}/></label>
           <button className="primary" onClick={()=>navigator.clipboard.writeText(link).then(()=>setCopied(true),()=>setError('Select and copy the link above.'))}>{copied?'Copied':'Copy invite'}</button>
@@ -298,7 +319,7 @@ function Match(){
       {battle && <Battle hostCoin={hostCoin} room={room} seat={duel.seat!} onChoose={duel.active?(line,round)=>duel.choose(line,round):undefined}/>}
       {room?.phase===3 && <section className="results"><h2>{winnings(room.stake,room.game.result,hostCoin)}</h2>
         <p>{room.settled?'Settled on '+net.name:'Waiting for settlement…'}</p>
-        {duel?.complete && <a href={net.live}>New duel</a>}</section>}
+        {newDuel}</section>}
       {playing && <p className="hint">{duel.active || !room?'Keep this tab open until the session SOL returns.':'Original session unavailable. Return to the original tab to play.'}</p>}
       {duel?.recovery && !duel.complete && <button disabled={!!busy} onClick={()=>run('Recovering…',()=>duel.recover(),'Recovery failed. Check room status.')}>Recover with {duel.wallet.name} · {duel.recovery}</button>}
       <div role="status">{busy || sync}</div>

@@ -30,6 +30,7 @@ afterEach(() => {
   if (location.search) history.replaceState(null, '', '/')
   act(() => root.unmount())
   localStorage.clear()
+  sessionStorage.clear()
   clips.length = 0
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -54,6 +55,33 @@ test.each(['click', 'pointerdown', 'Enter', 'Escape', 'k'])('live start screen u
   act(() => vi.advanceTimersByTime(300))
   expect(dialog.isConnected).toBe(false)
   expect(clips).toHaveLength(1)
+})
+
+test('start is dismissed for this tab across remounts', () => {
+  show('menu')
+  act(() => document.querySelector('dialog')!.click())
+  act(() => root.render(null))
+  show('menu')
+  expect(document.querySelector('dialog')).toBeNull()
+  act(() => document.body.click())
+  expect(clips).toHaveLength(2)
+  act(() => root.render(null))
+  sessionStorage.clear()
+  show('menu')
+  expect(document.querySelector('dialog')).toBeTruthy()
+})
+
+test.each(['?mute', '?live&mute=1', 'saved'])('mute prevents all playback: %s', mode => {
+  if (mode === 'saved') localStorage.setItem('wickwar.music', 'off')
+  else history.replaceState(null, '', mode)
+  for (const track of ['menu', 'battle', 'win', 'lose'] as const) {
+    show(track)
+    act(() => document.body.click())
+    if (mode !== 'saved') toggle()
+    expect(document.querySelector('.music')?.textContent).toContain('Off')
+  }
+  expect(clips).toHaveLength(0)
+  if (mode !== 'saved') expect(localStorage.getItem('wickwar.music')).toBeNull()
 })
 
 test('a saved mute skips the start screen even after re-enabling music', () => {

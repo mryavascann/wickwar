@@ -3,6 +3,7 @@ import { Start } from './Start'
 
 type Track = 'menu' | 'battle' | 'win' | 'lose'
 const preference = 'wickwar.music'
+const startedKey = 'wickwar.started'
 const volume = 0.35
 const fadeMs = 600
 
@@ -54,12 +55,17 @@ function createPlayer() {
 
 export function Music({ track }: { track: Track }) {
   const [player] = useState(createPlayer)
+  const [muted] = useState(() => new URLSearchParams(location.search).has('mute'))
   const [enabled, setEnabled] = useState(() => {
+    if (muted) return false
     try { return localStorage.getItem(preference) !== 'off' }
     catch { return true }
   })
   const unlocked = useRef(false)
-  const [opening, setOpening] = useState(enabled)
+  const [opening, setOpening] = useState(() => {
+    try { return enabled && !sessionStorage.getItem(startedKey) }
+    catch { return enabled }
+  })
   const button = useRef<HTMLButtonElement>(null)
   useEffect(() => player.stop, [player])
   useEffect(() => {
@@ -69,6 +75,7 @@ export function Music({ track }: { track: Track }) {
       if (event.target instanceof Node && button.current?.contains(event.target)) return
       unlocked.current = true
       player.start(track)
+      try { sessionStorage.setItem(startedKey, '1') } catch { /* Storage may be blocked. */ }
       setOpening(false)
     }
     // Touch browsers may only grant playback on pointerup or click.
@@ -90,7 +97,7 @@ export function Music({ track }: { track: Track }) {
 
   return <>
     {enabled && <Start opening={opening}/>}
-    <button ref={button} type="button" className="music" onClick={toggle}
+    <button ref={button} type="button" className="music" disabled={muted} onClick={toggle}
       aria-label="Music" aria-pressed={enabled}>{enabled ? '♫ On' : '♫ Off'}</button>
   </>
 }

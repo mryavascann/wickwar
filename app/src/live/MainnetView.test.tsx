@@ -2,7 +2,7 @@
 import {PublicKey} from '@solana/web3.js'
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
-import {expect,test,vi} from 'vitest'
+import {afterEach,expect,test,vi} from 'vitest'
 import type {Duel as Match} from './duel'
 import type {Room} from './room'
 
@@ -23,6 +23,99 @@ vi.mock('./transactions',async()=>{
     create:()=>[{keys:[],programId:MINTS[0],data:Buffer.alloc(0)}]}
 })
 const buttonNamed=(name:string)=>[...document.querySelectorAll('button')].find(b=>b.textContent===name)!
+afterEach(()=>localStorage.clear())
+
+test.each(['&mute=1',''])('three duels return to the same connected lobby from an invitation %s',async mute=>{
+  vi.resetModules()
+  const lobby='?live&net=mainnet'+mute
+  history.replaceState(null,'',lobby+'&room='+PublicKey.default)
+  const played:string[]=[]
+  vi.stubGlobal('Audio',class {
+    constructor(public src:string){}
+    canPlayType(){return 'probably'}
+    async play(){played.push(this.src)}
+    pause(){}
+  })
+  localStorage.setItem('wickwar-wallet','Phantom')
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+  vi.useFakeTimers()
+  const root=createRoot(document.body)
+  try{
+    const {default:Live}=await import('./Live')
+    const {verifiedRpc,connectWallet,login}=await import('./network')
+    const {Duel}=await import('./duel')
+    const {MINTS}=await import('./transactions')
+    const {findRivals}=await import('./matchmaking')
+    vi.mocked(findRivals).mockResolvedValue([])
+    vi.mocked(verifiedRpc).mockResolvedValueOnce({
+      getMultipleAccountsInfo:vi.fn().mockResolvedValueOnce([{},{}]).mockResolvedValue([null,null]),
+      getMinimumBalanceForRentExemption:async()=>700000,
+      getLatestBlockhash:async()=>({blockhash:PublicKey.default.toBase58(),lastValidBlockHeight:100}),
+      getFeeForMessage:async()=>({value:5000})
+    } as never)
+    let phase=10
+    vi.spyOn(Duel.prototype,'tick').mockImplementation(async function(this:Match){
+      const host=this.seat===0
+      this.stakes=[100000n,2000000n]
+      this.room={a:MINTS[1],b:MINTS[1],mintA:MINTS[host?1:0],mintB:MINTS[host?0:1],
+        phase,stake:host?[2000000n,100000n]:this.stakes,game:{result:1},settled:phase===3 || phase===12} as Room
+      this.complete=this.room.settled
+    })
+    vi.spyOn(Duel.prototype,'enter').mockImplementation(async function(this:Match){
+      this.seat=this.address?1:0
+      this.address??=MINTS[1]
+      phase=1
+    })
+    await act(async()=>root.render(<Live/>))
+    if(!mute) await act(async()=>document.querySelector('dialog')!.click())
+    for(let i=0;i<3;i++){
+      await act(async()=>buttonNamed(i?'Quick match':'Join').click())
+      expect(location.search).toContain('room=')
+      expect(document.querySelector('.playing')).toBeTruthy()
+      phase=i===1?12:3
+      await act(async()=>vi.advanceTimersByTimeAsync(500))
+      await act(async()=>buttonNamed('New duel').click())
+      expect(location.search).toBe(lobby)
+      if(mute) expect(played).toHaveLength(0)
+      else expect(played.filter(src=>src==='/audio/menu.mp3')).toHaveLength(i+2)
+      expect(document.querySelector('.roster button')).toBeTruthy()
+      expect(document.querySelector('.slot')?.textContent).toContain('P1 PENGU')
+      expect(buttonNamed('Quick match').disabled).toBe(false)
+      expect(document.querySelector('dialog,.results,.receipts a')).toBeNull()
+      expect(connectWallet).toHaveBeenCalledTimes(1)
+    }
+    expect(new Set(vi.mocked(login).mock.calls.map(([key])=>key.publicKey.toBase58())).size).toBe(4)
+  }finally{
+    act(()=>root.unmount())
+    sessionStorage.clear()
+    vi.restoreAllMocks()
+    vi.resetAllMocks()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+test('silent rejection leaves the connect button available without an alert',async()=>{
+  vi.resetModules()
+  history.replaceState(null,'','?live&net=mainnet')
+  localStorage.setItem('wickwar-wallet','Phantom')
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+  const root=createRoot(document.body)
+  try{
+    const {default:Live}=await import('./Live')
+    const {verifiedRpc,connectWallet}=await import('./network')
+    vi.mocked(verifiedRpc).mockResolvedValueOnce({getMultipleAccountsInfo:async()=>[{},{}]} as never)
+    vi.mocked(connectWallet).mockRejectedValueOnce(Error('Permission expired'))
+    await act(async()=>root.render(<Live/>))
+    expect(connectWallet).toHaveBeenCalledExactlyOnceWith('Phantom',undefined,true)
+    expect(buttonNamed('Connect Phantom').disabled).toBe(false)
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+  }finally{
+    act(()=>root.unmount())
+    vi.resetAllMocks()
+    vi.unstubAllGlobals()
+  }
+})
 
 test.each([false,true])('room polling and listing lifetime (invited: %s)',async invited=>{
   vi.resetModules()

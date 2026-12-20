@@ -57,6 +57,30 @@ function standardWallet(name:string,change:Change,owner=Keypair.generate()){
     'solana:signTransaction':{version:'1.0.0',signTransaction},
   }}}
 }
+it.each(['Phantom','Solflare','Backpack'])('%s never falls back to interactive connect',async name=>{
+  const {wallet}=standardWallet(name,honest[name])
+  const popup=vi.fn()
+  const connect=vi.fn(async(options?:{silent?:boolean})=>{
+    if(!options?.silent) popup()
+    throw Error('Silent connection unavailable')
+  })
+  wallet.features['standard:connect'].connect=connect
+  await expect(connectWallet(name,[wallet],true)).rejects.toThrow()
+  expect(connect).toHaveBeenCalledExactlyOnceWith({silent:true})
+  const legacy={...wallet,features:{...wallet.features,'standard:connect':{connect:popup}}}
+  await expect(connectWallet(name,[legacy],true)).rejects.toThrow()
+  expect(popup).not.toHaveBeenCalled()
+})
+
+it('restores only a silently granted account',async()=>{
+  const {wallet,owner}=standardWallet('Phantom',phantomLike)
+  const connect=vi.spyOn(wallet.features['standard:connect'],'connect')
+  expect((await connectWallet(wallet.name,[wallet],true)).publicKey).toEqual(owner.publicKey)
+  expect(connect).toHaveBeenCalledWith({silent:true})
+  connect.mockResolvedValueOnce({accounts:[]})
+  await expect(connectWallet(wallet.name,[wallet],true)).rejects.toThrow()
+})
+
 function mockRpc(){
   return {
     getLatestBlockhash:async()=>({blockhash:String(SystemProgram.programId),lastValidBlockHeight:100}),

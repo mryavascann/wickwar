@@ -4,10 +4,10 @@ import {createRoot} from 'react-dom/client'
 import {expect,test,vi} from 'vitest'
 import {Pool} from './Pool'
 import {MINTS,PROGRAM,claim} from './transactions'
-import {send} from './network'
+import {connectWallet,send} from './network'
 
 vi.mock('./network',()=>({
-  verifiedRpc:async()=>({}),connectWallet:async()=>({name:'Phantom',publicKey:PROGRAM}),
+  verifiedRpc:async()=>({}),connectWallet:vi.fn(async()=>({name:'Phantom',publicKey:PROGRAM})),
   walletChoices:()=>[{name:'Phantom',icon:''}],watchWallets:()=>()=>{},send:vi.fn(async()=>'signature')
 }))
 vi.mock('./transactions',()=>({
@@ -20,6 +20,22 @@ vi.mock('./poolData',()=>({
   readPool:async()=>({week:10,ordered:MINTS,wins:[7n,6n],mine:[3n,1n],amounts:[500000n,4000000n],
     claims:[{week:9,pay:[0n,0n]}]})
 }))
+
+test('the pool restores the wallet without claiming anything',async()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+  localStorage.setItem('wickwar-wallet','Phantom')
+  const root=createRoot(document.body)
+  try{
+    await act(async()=>root.render(<Pool/>))
+    expect(connectWallet).toHaveBeenCalledExactlyOnceWith('Phantom',undefined,true)
+    expect(document.body.textContent).toContain('3 yours')
+    expect(send).not.toHaveBeenCalled()
+  }finally{
+    act(()=>root.unmount())
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  }
+})
 
 test('the pool shows public amounts, then wallet wins and a single rent-only claim',async()=>{
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
