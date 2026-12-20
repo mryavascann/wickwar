@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { Fighter, type Side } from './components/Fighter'
 import { Chart, keys, label } from './components/Chart'
 import { battle } from './components/battle'
+import { RoundBanner } from './components/RoundBanner'
 import { Scene } from './scene/Scene'
 import { clips } from './scene/timeline'
 import { advance, choose, duration, remaining, retry, roundIndex, start, suggested, type Match } from './engine/match'
@@ -122,6 +123,7 @@ function App(){
           </div>
           <div className={shown?'arena reveal':'arena'}>
             {clip && <Scene {...clip} debug={debug} onReady={onReady}/>}
+            {phase==='reveal' && loaded && last && <RoundBanner round={last} self={side} rival={opponent}/>}
             <Chart game={game} selected={selected} onPick={manual} paused={teaching}/>
           </div>
           <div className="controls"><label><input type="checkbox" role="switch" disabled={teaching} checked={auto} onChange={e=>{

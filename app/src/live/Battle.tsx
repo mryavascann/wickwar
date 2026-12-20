@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Fighter } from '../components/Fighter'
 import { battle } from '../components/battle'
+import { RoundBanner } from '../components/RoundBanner'
 import { keys, label } from '../components/Chart'
 import thresholds from '../data/lines.json'
 import type { Round } from '../engine/rules'
@@ -138,6 +139,8 @@ export function Battle(props:Props) {
   const reveal = history[played]
   const coin = seat===0 ? props.hostCoin??0 : 1-(props.hostCoin??0)
   const clip = battle(sides[coin],reveal)
+  const [readyRound,setReadyRound] = useState<number|null>(null)
+  const startReveal = useCallback(()=>setReadyRound(played),[played])
   const finish = useCallback(()=>setPlayed(n=>n+1),[])
   return <section className="live-battle">
     <div className="board">
@@ -147,7 +150,10 @@ export function Battle(props:Props) {
       <div><Fighter side={sides[1-coin]}/><b>Rival · {sides[1-coin]}</b></div>
     </div>
     <div className={reveal?'live-stage reveal':'live-stage'}>
-      <div className="arena"><Scene {...clip} preload={!done} onEnd={reveal?finish:undefined}/></div>
+      <div className="arena">
+        <Scene {...clip} preload={!done} onReady={reveal?startReveal:undefined} onEnd={reveal?finish:undefined}/>
+        {reveal && readyRound===played && <RoundBanner round={reveal} self={sides[coin]} rival={sides[1-coin]}/>}
+      </div>
       {noShow && <div className="status round-countdown"><strong>{readyOutcome(game.result,seat)}</strong></div>}
       {!done && <LiveRound key={game.round} room={room} history={history} onChoose={onChoose}/>}
     </div>

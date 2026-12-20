@@ -29,18 +29,24 @@ test('a delayed reveal survives the candle transition and polling until its last
     stage.load.mockReturnValueOnce(new Promise<void>(resolve=>{ready=resolve}))
     room.game.round=1
     room.game.lines[0]=[2,-1]
+    room.game.hits[0]=[false,true]
     room.game.winners[0]=2
     await render()
+    const result=()=>document.querySelector('[role="status"][aria-label="Round result"]')
+    expect(result()).toBeNull()
     expect(document.querySelectorAll('button')).toHaveLength(7)
     await act(async()=>{ready()})
     await tick(900)
     room.phase=2
     await render()
     await tick(4000)
+    expect(result()?.textContent).toContain('PENGU TAKES THE ROUND')
+    expect(result()?.textContent).toContain('−1 hit · BONK missed')
     expect(stage.draw).toHaveBeenLastCalledWith(expect.objectContaining({move:'pengu-counter--1'}),186,false,false)
     expect(document.querySelector('.reveal .live-chart')).toBeTruthy()
     await render()
     await tick(5100)
+    expect(result()).toBeNull()
     expect(stage.draw).toHaveBeenLastCalledWith(expect.objectContaining({move:'pengu-counter--1'}),251,false,false)
     await tick(5200)
     expect(stage.draw).toHaveBeenLastCalledWith(expect.anything(),0,false,true)
