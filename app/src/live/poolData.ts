@@ -1,7 +1,65 @@
-import {playable} from '../coins'
+import {coins,playable} from '../coins'
 import {SYSVAR_CLOCK_PUBKEY,type AccountInfo,type Connection,type PublicKey} from '@solana/web3.js'
-import {MINTS,PERIOD,PROGRAM,TOKEN,periodAccounts,emptyPda} from './transactions'
+import {MINTS,PERIOD,PROGRAM,TOKEN,periodAccounts,emptyPda,coinIndex} from './transactions'
+import {net} from './config'
 import type {Stakes} from './policy'
+
+const smallAmount=new Intl.NumberFormat('en-US',{maximumSignificantDigits:4})
+export function formatPoolAmount(value:bigint,index:number){
+  const {decimals,name}=coins[index]
+  const unit=10n**BigInt(decimals)
+  const token=(net.mainnet?' ':' d')+name
+  if(value<unit) return smallAmount.format(Number(value)/Number(unit))+token
+  // Round before grouping so even large raw balances keep their last two digits.
+  const hundredths=(value*100n+unit/2n)/unit
+  const fraction=String(hundredths%100n).padStart(2,'0').replace(/0+$/,'')
+  return (hundredths/100n).toLocaleString('en-US')+(fraction?'.'+fraction:'')+token
+}
+
+// Display only. Jupiter quotes USD per whole token, independent of duel stakes.
+export async function readPoolPrices(signal:AbortSignal):Promise<number[]>{
+  const ids=playable.map(c=>c.mint).join(',')
+  const response=await fetch('https://lite-api.jup.ag/price/v3?ids='+ids,{signal})
+  if(!response.ok) throw Error('Pool prices unavailable')
+  const data=await response.json()
+  return coins.map(c=>data[c.mint]?.usdPrice??0)
+}
+
+export function duration(seconds:number,long=false){
+  let left=Math.max(0,Math.ceil(seconds))
+  const parts:string[]=[]
+  for(const [size,unit] of [[86400,'day'],[3600,'hour'],[60,'minute'],[1,'second']] as const){
+    const n=Math.floor(left/size)
+    left%=size
+    if(n || (!long && parts.length) || (size===1 && !parts.length))
+      parts.push(long?n+' '+unit+(n===1?'':'s'):n+unit[0])
+  }
+  return parts.join(' ')
+}
+
+type Pot={ordered:readonly PublicKey[],amounts:Stakes,wins:Stakes,settled?:boolean}
+export function summarizePools<T extends Pot>(rows:readonly T[],prices?:readonly number[]){
+  const totals=coins.map(()=>0n)
+  const hasPotOrWins=(pool:Pot)=>pool.wins.some(Boolean) || pool.amounts.some(Boolean)
+  const active=rows.filter(hasPotOrWins)
+  const settledEmpty=rows.some(pool=>pool.settled && !hasPotOrWins(pool))
+  for(const pool of active){
+    pool.ordered.forEach((mint,i)=>{totals[coinIndex(mint)]+=pool.amounts[i]})
+  }
+  const priced=prices && totals.some(Boolean) &&
+    totals.every((amount,i)=>!amount || (Number.isFinite(prices[i]) && prices[i]>0))
+  const matchups=active.map(pool=>{
+    const usd=priced?pool.ordered.reduce((sum,mint,i)=>{
+      if(!pool.amounts[i]) return sum
+      const index=coinIndex(mint)
+      return sum+Number(pool.amounts[i])/10**coins[index].decimals*prices[index]
+    },0):undefined
+    return {pool,usd,wins:pool.wins[0]+pool.wins[1]}
+  })
+  matchups.sort((a,b)=>(b.usd??0)-(a.usd??0) || Number(b.wins-a.wins))
+  const usd=priced?matchups.reduce((sum,m)=>sum+m.usd!,0):undefined
+  return {totals,usd,matchups,empty:rows.length-active.length,settledEmpty}
+}
 
 export function share(wins:Stakes,mine:Stakes,pot:Stakes):Stakes|undefined{
   const leader=wins[0]>wins[1]?wins[0]:wins[1]
@@ -27,7 +85,7 @@ function decode([league,player,lo,hi]:Info[]){
   const wins:Stakes=[l?.readBigUInt64LE(8)??0n,l?.readBigUInt64LE(16)??0n]
   const mine:Stakes=[BigInt(p?.readUInt32LE(8)??0),BigInt(p?.readUInt32LE(12)??0)]
   const pot:Stakes=l?.[40]?[l.readBigUInt64LE(24),l.readBigUInt64LE(32)]:amounts
-  return {wins,mine,amounts,pay:p && share(wins,mine,pot)}
+  return {wins,mine,amounts,settled:!!l,pay:p && share(wins,mine,pot)}
 }
 
 export async function readPools(rpc:Connection,owner:PublicKey,indices=playable.map(c=>c.index)){
@@ -58,9 +116,12 @@ export async function readPool(rpc:Connection,owner:PublicKey){
 
 function snapshot(week:number,time:number,infos:Info[]){
   const claims:{week:number,pay:Stakes}[]=[]
+  let pending:typeof claims[number]|undefined
   for(let i=1;i<=4;i++){
     const {pay}=decode(infos.slice(4*i,4*i+4))
-    if(pay && time>=(week-i+1)*PERIOD.seconds+PERIOD.delay) claims.push({week:week-i,pay})
+    if(!pay) continue
+    if(time>=(week-i+1)*PERIOD.seconds+PERIOD.delay) claims.push({week:week-i,pay})
+    else pending={week:week-i,pay}
   }
-  return {week,claims,...decode(infos)}
+  return {week,time,claims,pending,...decode(infos)}
 }

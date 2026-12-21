@@ -3,7 +3,41 @@ import {PublicKey,SYSVAR_CLOCK_PUBKEY,SystemProgram,type Connection} from '@sola
 import {expect,test,vi} from 'vitest'
 vi.hoisted(()=>{vi.stubGlobal('location',{search:'?live&net=devnet'})})
 import {MINTS,PROGRAM,periodAccounts,TOKEN,poolRules} from './transactions'
-import {readPools,readPool,share} from './poolData'
+import {readPools,readPool,share,duration,summarizePools,formatPoolAmount} from './poolData'
+
+test('countdowns and claim delays use human units on both networks',()=>{
+  const main=poolRules(true),dev=poolRules(false)
+  expect(duration(main.seconds)).toBe('7d 0h 0m 0s')
+  expect(duration(dev.seconds)).toBe('15m 0s')
+  expect(duration(2*86400+4*3600+65)).toBe('2d 4h 1m 5s')
+  expect(duration(-1)).toBe('0s')
+  expect(duration(main.delay,true)).toBe('1 hour')
+  expect(duration(dev.delay,true)).toBe('1 minute')
+})
+
+test('pool amounts group thousands and round to at most two decimal places',()=>{
+  expect(formatPoolAmount(1_289_574_904n,3)).toBe('1.29 dPOPCAT')
+  expect(formatPoolAmount(3_046_015_929n,0)).toBe('30,460.16 dBONK')
+  expect(formatPoolAmount(100_000n,0)).toBe('1 dBONK')
+  expect(formatPoolAmount(99_999_500n,0)).toBe('1,000 dBONK')
+  expect(formatPoolAmount(18_446_744_073_709_551_615n,0)).toBe('184,467,440,737,095.52 dBONK')
+})
+
+test('small pool amounts keep four significant digits without exponents',()=>{
+  expect(formatPoolAmount(0n,0)).toBe('0 dBONK')
+  expect(formatPoolAmount(1n,3)).toBe('0.000000001 dPOPCAT')
+  expect(formatPoolAmount(12_345n,3)).toBe('0.00001235 dPOPCAT')
+  expect(formatPoolAmount(987_654n,1)).toBe('0.9877 dPENGU')
+})
+
+test('USD per token follows mint order and requires valid prices for all funded tokens',()=>{
+  const rows=[{ordered:[MINTS[1],MINTS[0]],amounts:[4_000_000n,500_000_000n],wins:[0n,0n]}] as const
+  const priced=summarizePools(rows,[.0001,.125])
+  expect(priced.totals.slice(0,2)).toEqual([500_000_000n,4_000_000n])
+  expect(priced.usd).toBe(1)
+  for(const prices of [[.0001],[0,.125],[-1,.125],[Infinity,.125],[NaN,.125]])
+    expect(summarizePools(rows,prices).usd).toBeUndefined()
+})
 
 test('periods use the chain clock, not the browser clock',()=>{
   expect(poolRules(false)).toEqual({title:'Pool · 15-minute periods on devnet',seconds:900,delay:60,day:900})
@@ -50,9 +84,11 @@ test('only the last four periods with an open record after the delay can be clai
   expect(rows).toHaveLength(6)
   expect(rows.filter(row=>row.claims.length).map(row=>row.pair)).toEqual([[MINTS[0],MINTS[1]],[MINTS[2],MINTS[3]]])
   const snapshot=await readPool(rpc,owner)
-  expect(snapshot).toMatchObject({week:10,wins:[4n,3n],mine:[2n,0n],amounts:[40n,0n]})
+  expect(snapshot).toMatchObject({week:10,time:9059,settled:true,wins:[4n,3n],mine:[2n,0n],amounts:[40n,0n],
+    pending:{week:9,pay:[20n,0n]}})
   expect(snapshot.claims).toEqual([{week:7,pay:[20n,0n]},{week:6,pay:[50n,0n]}])
   clock.writeBigInt64LE(9060n,32)
+  expect((await readPool(rpc,owner)).pending).toBeUndefined()
   expect((await readPool(rpc,owner)).claims.map(c=>c.week)).toEqual([9,7,6])
   data.set(String(periodAccounts(9,owner).record),{data:Buffer.alloc(0),owner:SystemProgram.programId})
   expect((await readPool(rpc,owner)).claims.map(c=>c.week)).toEqual([7,6])
