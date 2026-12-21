@@ -11,6 +11,8 @@ import type {Stakes} from './policy'
 
 type Pools=Awaited<ReturnType<typeof readPools>>
 type Row=Pools[number]
+const day=(seconds:number)=>new Date(seconds*1000).toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'})
+const weekRange=(week:number)=>day(week*PERIOD.seconds)+' – '+day((week+1)*PERIOD.seconds)+' · UTC'
 const label=(pool:Row)=>pool.pair.map(m=>coins[coinIndex(m)].name).join(' vs ')
 const amounts=(pool:Row,values:Stakes)=>values.flatMap((n,i)=>
   n?[formatPoolAmount(n,coinIndex(pool.ordered[i]))]:[]).join(' + ') || 'Empty'
@@ -144,7 +146,7 @@ export function Pool(){
       <div className="pool-screen">
         <section className="pool-hero">
           {current && <div className="pool-line">
-            <span className="eyebrow">Period #{current.week}</span>
+            <span className="eyebrow">{net.mainnet?weekRange(current.week):'Period #'+current.week}</span>
             <b>{left>0?'Ends in '+duration(left):'Updating period…'}</b>
           </div>}
           <h1>{net.mainnet?"This week's pool":PERIOD.title}</h1>

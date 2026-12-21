@@ -48,7 +48,7 @@ export function Select({side,otherSide,rival,onPick,children,help,cards}:Props){
       <Turntable side={s} fallback={<Pose side={s}/>}/><b>{s}{cards?.labels && <small>{cards.labels[i]}</small>}</b>
     </button>)}
     <div className="locked-fighter">
-      <span aria-hidden="true">?</span><b>Season 2 fighter · community vote</b>
+      <span aria-hidden="true">?</span><b>Season 2 fighter · coming soon</b>
     </div>
     {!cards && <p>Free trial · Hit the farthest line in 20 seconds.</p>}
   </div>

@@ -26,7 +26,6 @@ export function Guide(props:Props){
 }
 
 function Dialogue({pair,side,step,next,skip}:Extract<Props,{side:Side}>){
-  const [fallback,setFallback]=useState(false)
   const lines=steps(pair)
   const line=lines[step]
   const [count,setCount]=useState(()=>window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?line.length:0)
@@ -36,7 +35,7 @@ function Dialogue({pair,side,step,next,skip}:Extract<Props,{side:Side}>){
     return ()=>clearInterval(id)
   },[count>=line.length])
   return <section className="guide" role="dialog" aria-label="How to play">
-    {fallback?<Pose side={side}/>:<img src={import.meta.env.BASE_URL+'art/portrait/'+side.toLowerCase()+'.webp'} onError={()=>setFallback(true)} alt=""/>}
+    <Pose side={side}/>
     <strong>{side}　{step+1} / {lines.length}</strong>
     <button onClick={skip}>Skip</button>
     <p aria-label={line}>{line.slice(0,count)}</p>

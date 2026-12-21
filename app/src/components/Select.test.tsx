@@ -13,7 +13,7 @@ test.each([2,3,4,5,6])('renders %i live cards',count=>{
     expect(buttons.map(b=>b.textContent)).toEqual(playable.map(c=>c.name+'Balance '+c.index))
     expect(document.querySelector('.roster')!.classList.contains('expanded')).toBe(count>2)
     const locked=document.querySelector('.roster .locked-fighter')
-    expect(locked?.textContent).toBe('?Season 2 fighter · community vote')
+    expect(locked?.textContent).toBe('?Season 2 fighter · coming soon')
     expect(locked?.previousElementSibling).toBe(buttons.at(-1))
     expect(locked?.querySelector('button, a, [tabindex]')).toBeNull()
     document.body.innerHTML=renderToStaticMarkup(<Select side={null} rival="waiting"/>)

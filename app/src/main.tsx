@@ -146,7 +146,7 @@ function App(){
           <div className="controls"><label><input type="checkbox" role="switch" disabled={teaching} checked={auto} onChange={e=>{
             setAuto(e.target.checked)
             if(game.phase==='pick') setGame({...game,line:null})
-          }}/> Pick for me</label><small>Click a line or press 1–7</small></div>
+          }}/> Pick for me</label><small>{window.matchMedia?.('(pointer: coarse)').matches?'Tap a line':'Click a line or press 1–7'}</small></div>
           {step!==null && <Guide pair={view.pair} side={side} step={step} skip={skip} next={()=>step===5?skip():setStep(step+1)}/>}
         </>}
       </>}
