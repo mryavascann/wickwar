@@ -2,13 +2,13 @@
 
 **WickWar turns memecoin rivalry into a 1v1 duel for real coins.**
 
+**[▶ Full demo, 2 min](https://youtu.be/gVLjk7hr1qM)** · **[Play free against a bot, no wallet](https://wickwar.xyz/)** · **[Live duel on mainnet](https://wickwar.xyz/?live)** · **[Judges: check it in two minutes](#judges-check-it-in-two-minutes)**
+
+https://github.com/user-attachments/assets/9235ec89-ce49-401f-8512-e6218f2d1aa5
+
 You and your rival each stake $1 or $5 of your own memecoin: BONK, PENGU, WIF, POPCAT, FARTCOIN or MEW. The fight runs on one live chart, the price of the two coins against each other. Before each 20-second candle opens, you both secretly pick one of seven lines above or below its opening price. If the candle's wick touches your line, your hit lands; if you both hit, the line farther from the opening price wins the round. Near lines hit more often, far lines win the clash, and each line works once per match. After three rounds the winner keeps their stake and takes 97% of the rival's; the other 3% goes to a weekly pool paid to the players of the coin with the most wins.
 
 Picks live in a MagicBlock Private Ephemeral Rollup inside a TEE (a sealed hardware enclave), so your rival can't read them. MagicBlock's Hydra crank, an on-chain timer, reads both prices from the MagicBlock oracle every 0.5 seconds, 40 times per candle, so even a short wick counts. A session key signs your picks, so there are no wallet pop-ups mid-fight.
-
-[![WickWar demo video, 2 minutes](docs/demo-thumbnail.jpg)](https://youtu.be/gVLjk7hr1qM)
-
-**[▶ Demo video, 2 min](https://youtu.be/gVLjk7hr1qM)** · **[Play free against a bot, no wallet](https://wickwar.xyz/)** · **[Live duel on mainnet](https://wickwar.xyz/?live)** · **[Judges: check it in two minutes](#judges-check-it-in-two-minutes)**
 
 Built for Solana Blitz v11 · Play the Market (MagicBlock). Live on Solana mainnet with real coins, and on devnet with test tokens.
 
