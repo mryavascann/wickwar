@@ -31,6 +31,7 @@ Picks live in a MagicBlock Private Ephemeral Rollup inside a TEE (a sealed hardw
 | Privacy proof | [Recorded devnet match](onchain/proof/devnet-match-2026-12-20.md): the rival's read of a pick returns `hidden` |
 | Price timer proof | [183 of 186 wick calls right at 0.5 s ticks](experiments/timer-proof/), in a separate 10-minute devnet experiment on BONK / PENGU |
 | MagicBlock fee | 0.0015 SOL per player per match; match account rent is returned |
+| Tests | 498 app tests (Vitest) and 62 Rust tests for the rules engine and the program pass on `main` ([how to run](#run-locally)) |
 | Team | Buğra Yavaşcan · GitHub [@mryavascann](https://github.com/mryavascann) · X [@wickwarxyz](https://x.com/wickwarxyz) |
 
 ## Judges: check it in two minutes
@@ -80,6 +81,27 @@ Each player pays 0.0015 SOL per live match in MagicBlock fees. Settlement return
 | MagicBlock oracle (Pyth Lazer feeds) | Reads both coins' prices inside the TEE and rejects prices older than 3 seconds or not fully verified | No trusted price inside the private rollup | [`oracle.rs`](onchain/programs/wickwar/src/oracle.rs) | [timer proof](experiments/timer-proof/) |
 | Session key (WickWar's own, one per room) | You sign once to enter; a per-room session key signs your picks inside the rollup, with no pop-ups or fees during the fight | A wallet pop-up for every pick inside an 8-second window | [`session.ts`](app/src/live/session.ts) | [devnet match](onchain/proof/devnet-match-2026-12-20.md) |
 | Solana base layer | Escrow, payouts and the weekly pool, in real SPL tokens | | [`funds.rs`](onchain/programs/wickwar/src/funds.rs) | [mainnet settlements](#on-chain-proof) |
+
+### One match, step by step
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant P as Both players
+    participant L1 as Solana mainnet
+    participant PER as MagicBlock Private ER (TEE)
+    participant H as Hydra crank + MagicBlock oracle
+    P->>L1: create_room / join_room: both stakes go into escrow
+    P->>L1: delegate_match: the room moves into the private rollup
+    P->>PER: get_ready, then start_match schedules the crank
+    loop Three rounds (plus overtime on a tie)
+        P->>PER: choose: each pick is a private account, signed by the session key
+        H->>PER: tick every 0.5 s with both coins' prices
+        PER->>PER: the wick touches a line and the hit lands
+    end
+    PER->>L1: the room commits and undelegates when the match ends
+    P->>L1: settle: the winner gets their stake and 97% of the rival's, 3% goes to the pairing's weekly pot
+```
 
 ## Weekly pool
 
