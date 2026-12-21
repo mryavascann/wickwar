@@ -1,4 +1,4 @@
-# WickWar devnet program
+# WickWar on-chain program
 
 The Rust engine and the Anchor program share the same state transitions. Use Node 24 and Rust stable for the offline checks. The Anchor workspace lives under `programs/` so the Windows engine tests can run independently of the Solana toolchain.
 
@@ -19,7 +19,7 @@ The permanent coin order is BONK, PENGU, WIF, POPCAT, FARTCOIN, MEW. Mainnet acc
 
 ## Client contract
 
-Each player pays about 0.0045 SOL per live match in MagicBlock fees. Match account rent is returned.
+Each player pays 0.0015 SOL per live match in MagicBlock fees. Match account rent is returned.
 
 - Room seeds are `["room", A, sessionA]`. Generate a fresh session per room. The two stake values are exact SPL base units in seat order. On devnet, call `init_test_mint(index)` for each missing test mint. It is safe to repeat. Use distinct legacy SPL mints without a freeze authority.
 - `create_room` fixes the guest mint. With `create_quick`, sign six amounts in permanent coin order. Zero disables a guest option. Both host and default guest must be funded in the offer. During phase 10 the first three rows of `game.open` store these amounts as unsigned little-endian bit patterns. Joining selects the approved guest amount and clears those rows.
