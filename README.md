@@ -142,6 +142,8 @@ MagicBlock devnet:
 
 ![PENGU lands a +2 hit on BONK while the candle chart plays in the corner](docs/fight.jpg)
 
+*Round 3: both picks hit, and PENGU's +2 is farther from the opening price than BONK's +1, so PENGU takes the round.*
+
 Every coin plays the same seven lines with the same rules, so no coin is stronger. Each line is drawn as a move that belongs to its coin: up lines are aerial or rising attacks because the price spikes up, down lines come from the ground because the price dips, and the farther the line, the bigger the move. See the [move list](art/MOVES.md).
 
 ## Repository map
@@ -164,7 +166,7 @@ npm test
 npm run dev
 ```
 
-The on-chain build and tests are described in [`onchain/README.md`](onchain/README.md).
+The free trial needs nothing else. The live duel on mainnet also needs `VITE_MAINNET_RPC=<your mainnet RPC URL>` in `app/.env.local`, because the hosted site reads mainnet through its own `/api/rpc` proxy. The on-chain build and tests are described in [`onchain/README.md`](onchain/README.md).
 
 ## Built with
 
