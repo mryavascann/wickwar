@@ -2,7 +2,7 @@
 
 **WickWar turns memecoin rivalry into a 1v1 duel for real coins.**
 
-You and your rival each stake $1 or $5 of your own memecoin: BONK, PENGU, WIF, POPCAT, FARTCOIN or MEW. The fight runs on one live chart, the price of the two coins against each other. Before each 20-second candle opens, you both secretly pick one of seven lines above or below its opening price. If the candle's wick touches your line, your hit lands; if you both hit, the line farther from the opening price wins the round. Near lines hit more often, far lines win the clash, and each line works once per match. After three rounds the winner keeps their stake and takes 97% of the rival's; the other 3% goes to a weekly pool paid to the players of the coin with the most wins.
+You and your rival each stake $1 or $5 in the memecoin you fight as: BONK, PENGU, WIF, POPCAT, FARTCOIN or MEW. The fight runs on one live chart, the price of the two coins against each other: up means your coin is pulling ahead, down means your rival's is. Before each 20-second candle opens, you both secretly pick one of seven lines above or below its opening price. If the candle's wick touches your line, your hit lands, so you win by calling the move, not by your coin going up; if you both hit, the line farther from the opening price wins the round. Near lines hit more often, far lines win the clash, and each line works once per match. After three rounds the winner keeps their stake and takes 97% of the rival's; the other 3% goes to a weekly pool paid to the players of the coin with the most wins.
 
 Picks live in a MagicBlock Private Ephemeral Rollup inside a TEE (a sealed hardware enclave), so your rival can't read them. MagicBlock's Hydra crank, an on-chain timer, reads both prices from the MagicBlock oracle every 0.5 seconds, 40 times per candle, so even a short wick counts. A session key signs your picks, so there are no wallet pop-ups mid-fight.
 
@@ -17,6 +17,10 @@ Picks live in a MagicBlock Private Ephemeral Rollup inside a TEE (a sealed hardw
 1. **Free trial, one minute, no wallet.** Open [wickwar.xyz](https://wickwar.xyz/) and pick Free trial. You fight a bot on prices recorded from MagicBlock's TEE oracle.
 2. **Live duel on mainnet.** Open [wickwar.xyz/?live](https://wickwar.xyz/?live), connect Phantom, pick your fighter and stake, and press Quick match: it joins a rival waiting with the same stake, or opens your room. If your wallet doesn't hold your coin yet, one wallet request swaps SOL for the stake through Jupiter and enters the match; the app shows the SOL needed before you sign. When your rival joins, both press Ready. Best on a desktop browser.
 3. **Devnet duel.** The same at [wickwar.xyz/?live&net=devnet](https://wickwar.xyz/?live&net=devnet) with Phantom's Testnet Mode and SOL from the [Solana faucet](https://faucet.solana.com). Test tokens arrive on entry. To fight yourself, use two browser profiles with two wallets.
+
+![The pick screen: seven lines from +3 to -3, the BONK / POPCAT chart, the live candle on the right and the bot's hidden pick](docs/pick-and-candle.jpg)
+
+*The pick screen. Up is BONK ahead, down is POPCAT ahead. You picked +3 (green); the bot's pick stays a ? until the candle closes. The live candle on the right grows as the price moves, and the hit chances are on the right edge.*
 
 [![WickWar demo video, 2 minutes](docs/demo-thumbnail.jpg)](https://youtu.be/gVLjk7hr1qM)
 
