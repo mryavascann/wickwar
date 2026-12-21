@@ -1,8 +1,6 @@
 import nacl from 'tweetnacl'
 import bs58 from 'bs58'
 import {test,expect,vi,afterEach} from 'vitest'
-// Keep the pre-freeze entry protocol under test. freeze.test.tsx exercises the shipped gate.
-vi.mock('./entryFreeze',()=>({ENTRY_FREEZE:'',assertEntriesOpen:()=>{}}))
 import {PublicKey,SystemProgram,TransactionInstruction,type Connection} from '@solana/web3.js'
 import {getTransactionDecoder,getCompiledTransactionMessageDecoder} from '@solana/kit'
 vi.stubGlobal('location',{search:'?live&net=mainnet'})

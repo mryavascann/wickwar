@@ -3,8 +3,6 @@ import {PublicKey} from '@solana/web3.js'
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {afterEach,expect,test,vi} from 'vitest'
-// Keep the pre-freeze entry protocol under test. freeze.test.tsx exercises the shipped gate.
-vi.mock('./entryFreeze',()=>({ENTRY_FREEZE:'',assertEntriesOpen:()=>{}}))
 import type {Duel as Match} from './duel'
 import {ROOM_SIZE,type Room} from './room'
 

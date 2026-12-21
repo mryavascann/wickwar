@@ -23,8 +23,6 @@ function post(data:unknown,headers:Record<string,string>={}){
 test.each([
   {data:send},{data:simulate},{data:send,version:'old'},{data:[call,send]},{data:[call,simulate]},
   {data:[{...call,method:'getBlock'},send]},
-  {data:send,version:'seed-1'},{data:[call,simulate],version:'seed-1'},
-  {data:send,version:'freeze-1'},{data:simulate,version:'Seed-freeze-1'},
 ])('blocks the entire stale transaction request before forwarding %#',async({data,version})=>{
   const response=await post(data,version?{'x-wickwar-client':version}:{})
   expect(response.status).toBe(409)

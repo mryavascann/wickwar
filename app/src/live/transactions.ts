@@ -1,6 +1,5 @@
 import {coins} from '../coins'
 import {net} from './config'
-import {assertEntriesOpen} from './entryFreeze'
 export {poolRules} from './config'
 import { Buffer } from 'buffer'
 import {
@@ -125,7 +124,6 @@ function prepare(wallet: PublicKey, session: PublicKey, side: number, lamports: 
 }
 
 export function create(wallet: PublicKey, session: PublicKey, stake: readonly bigint[], lamports: number, hostMint=MINTS[0], preferredGuest?:PublicKey) {
-  assertEntriesOpen()
   const host=coinIndex(hostMint)
   // A quick room needs one initial guest mint. Joining binds the actual pair.
   const guest=preferredGuest?coinIndex(preferredGuest):coins.findIndex(c=>c.playable && c.index!==host && stake[c.index]>0n)
@@ -142,7 +140,6 @@ export function create(wallet: PublicKey, session: PublicKey, stake: readonly bi
 }
 
 export function join(wallet: PublicKey, session: PublicKey, room: PublicKey, lamports: number, guestMint:PublicKey, hostMint:PublicKey) {
-  assertEntriesOpen()
   return [...prepare(wallet,session,coinIndex(guestMint),lamports,hostMint),instruction('join_room',[
     signer(wallet),write(room),read(guestMint),write(ata(wallet,guestMint)),
     write(vault(room,1)),read(TOKEN),read(SYSTEM),
