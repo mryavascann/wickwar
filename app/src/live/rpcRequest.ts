@@ -5,7 +5,6 @@ export const proxyUrl=()=>new URL('/api/rpc',globalThis.location?.origin || 'htt
 export const request:typeof fetch=async(url,init)=>{
   const options:RequestInit={...init,redirect:'error',signal:init?.signal??AbortSignal.timeout(9000)}
   if(url!==proxyUrl()) return fetch(url,options)
-
   const headers=new Headers(init?.headers)
   headers.set('x-wickwar-client',CLIENT_VERSION)
   const response=await fetch(url,{...options,headers})

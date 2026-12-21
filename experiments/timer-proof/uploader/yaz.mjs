@@ -288,7 +288,12 @@ function kuruPlaniYaz({ araKira, veriKira, programKira, sayi, ucret, gereken, ki
   return bakiye >= gereken ? 0 : 1;
 }
 
+function modKontrol({ yukselt, olustur }) {
+  if (yukselt && olustur) throw Error('--yukselt ve --olustur birlikte kullanılamaz.');
+}
+
 export async function calistir(rpc, opts) {
+  modKontrol(opts);
   const { so, yetkili, kuru, anahtar, dagit, yukselt, ag = 'devnet', sleep = bekle } = opts;
   const agAyar = agBul(ag);
   if (await tekrar(() => rpc.getGenesisHash(), sleep) !== agAyar.genesis)
@@ -321,12 +326,14 @@ export async function calistir(rpc, opts) {
       return kuruPlaniYaz({ araKira, veriKira, programKira, sayi: 0, ucret: 0, gereken: 0,
         kilitli: durum.lamports + durum.programLamports, bakiye: baslangic, dagit });
     }
+    const mevcut = opts.buffer ? await oku(opts.buffer) : null;
+    if (yukselt && !kuru && !mevcut)
+      throw Error('Ara hesap yok; yükseltme ara hesap açmaz, önce --olustur.');
     const onceki = yukselt && await programOku(oku, program, yetkili);
     // ExtendProgram refuses growth below 10240 bytes, so round small growth up.
     const eksik = onceki ? Math.max(0, so.length - onceki.kod.length) : 0;
     const ek = eksik ? Math.max(eksik, 10240) : 0;
-    const mevcut = opts.buffer ? await oku(opts.buffer) : null;
-    const ac = !mevcut && (opts.olustur || yukselt || (dagit && (kuru || opts.bufferAnahtar)));
+    const ac = !mevcut && (opts.olustur || (yukselt && kuru) || (dagit && (kuru || opts.bufferAnahtar)));
     const buffer = opts.buffer ?? (kuru && ac ? Keypair.generate().publicKey : null);
     const data = ac ? Buffer.alloc(so.length) : kontrol(mevcut);
     const liste = eksikler(so, data);
@@ -426,6 +433,7 @@ export async function main(args, {
   rpcKur = adres => new Connection(adres, { commitment: 'confirmed', disableRetryOnRateLimit: true }),
 } = {}) {
   const { v, agAyar } = komutAyarlari(args);
+  modKontrol(v);
   const acikAdresleKuru = Boolean(v.kuru && v.yetkili);
   const dagit = v.dagit || (acikAdresleKuru && !v.yukselt && !v.olustur && !v.buffer && !v['buffer-anahtar']);
   if (v.yukselt && (dagit || v['program-anahtar'] || !v.program || (!v.kuru && !v['buffer-anahtar'])))

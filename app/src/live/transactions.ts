@@ -1,6 +1,5 @@
 import {coins} from '../coins'
 import {net} from './config'
-import {assertEntriesOpen} from './entryFreeze'
 export {poolRules} from './config'
 import { Buffer } from 'buffer'
 import {
@@ -43,7 +42,7 @@ export function validPair(a:PublicKey,b:PublicKey){
   return !a.equals(b) && [a,b].every(key=>MINTS.some(m=>m.equals(key)))
 }
 export const roomAddress = (wallet: PublicKey, session: PublicKey) => pda(PROGRAM,'room',wallet,session)
-export const choiceAddress = (room: PublicKey, side: Seat) => pda(PROGRAM,'choice',room,Uint8Array.of(side))
+export const choiceAddress = (room: PublicKey, crank: PublicKey, side: Seat) => pda(PROGRAM,'choice',room,crank,Uint8Array.of(side))
 export const ata = (wallet: PublicKey, mint: PublicKey) => pda(ASSOCIATED,wallet,TOKEN,mint)
 const vault = (room: PublicKey, side: Seat) => pda(PROGRAM,'vault',room,Uint8Array.of(side))
 
@@ -125,7 +124,6 @@ function prepare(wallet: PublicKey, session: PublicKey, side: number, lamports: 
 }
 
 export function create(wallet: PublicKey, session: PublicKey, stake: readonly bigint[], lamports: number, hostMint=MINTS[0], preferredGuest?:PublicKey) {
-  assertEntriesOpen()
   const host=coinIndex(hostMint)
   // A quick room needs one initial guest mint. Joining binds the actual pair.
   const guest=preferredGuest?coinIndex(preferredGuest):coins.findIndex(c=>c.playable && c.index!==host && stake[c.index]>0n)
@@ -142,7 +140,6 @@ export function create(wallet: PublicKey, session: PublicKey, stake: readonly bi
 }
 
 export function join(wallet: PublicKey, session: PublicKey, room: PublicKey, lamports: number, guestMint:PublicKey, hostMint:PublicKey) {
-  assertEntriesOpen()
   return [...prepare(wallet,session,coinIndex(guestMint),lamports,hostMint),instruction('join_room',[
     signer(wallet),write(room),read(guestMint),write(ata(wallet,guestMint)),
     write(vault(room,1)),read(TOKEN),read(SYSTEM),
@@ -165,39 +162,41 @@ export function getReady(player: PublicKey, room: PublicKey) {
   return [instruction('get_ready',[signer(player,false),write(room)])]
 }
 
-function hydraAccounts(payer: PublicKey, room: PublicKey, live: boolean) {
-  const crank = pda(HYDRA,'crank',room,new Uint8Array(32))
+function hydraAccounts(payer: PublicKey, room: PublicKey, crank: PublicKey, live: boolean) {
   const meta = live ? write : read
   return [
-    signer(payer),write(room),meta(choiceAddress(room,0)),meta(choiceAddress(room,1)),
+    signer(payer),write(room),meta(choiceAddress(room,crank,0)),meta(choiceAddress(room,crank,1)),
     meta(crank),write(VAULT),read(MAGIC),read(HYDRA),
   ]
 }
 
-function permissionAccounts(room:PublicKey,live=true){
+function permissionAccounts(room:PublicKey,crank:PublicKey,live=true){
   const meta=live?write:read
   return [
-    meta(pda(ACL,'permission:',choiceAddress(room,0))),
-    meta(pda(ACL,'permission:',choiceAddress(room,1))),read(ACL),
+    meta(pda(ACL,'permission:',choiceAddress(room,crank,0))),
+    meta(pda(ACL,'permission:',choiceAddress(room,crank,1))),read(ACL),
   ]
 }
 
 // 10% above the reference e2e client's 800k start and 600k manual finish limits.
-export function start(payer: PublicKey, room: PublicKey) {
+export function start(payer: PublicKey, room: PublicKey, seed: Uint8Array) {
+  if (seed.length !== 32) throw new Error('Invalid start seed')
+  const crank = pda(HYDRA,'crank',room,seed)
   return [ComputeBudgetProgram.setComputeUnitLimit({units:880_000}),
-    instruction('start_match',[...hydraAccounts(payer,room,true),...permissionAccounts(room)])]
+    instruction('start_match',[...hydraAccounts(payer,room,crank,true),...permissionAccounts(room,crank)],seed)]
 }
 
-export function choose(session: PublicKey, room: PublicKey, side: Seat, line: number) {
+export function choose(session: PublicKey, room: PublicKey, crank: PublicKey, side: Seat, line: number) {
   if (!Number.isInteger(line) || Math.abs(line) > 3) throw new Error('Invalid line')
   return [instruction('choose',[
-    signer(session,false),read(room),write(choiceAddress(room,side)),
+    signer(session,false),read(room),write(choiceAddress(room,crank,side)),
   ],Uint8Array.of(line))]
 }
 
-export function finish(payer: PublicKey, room: PublicKey, crankLive: boolean) {
+export function finish(payer: PublicKey, room: PublicKey, crank: PublicKey) {
+  const live = !crank.equals(PublicKey.default)
   return [ComputeBudgetProgram.setComputeUnitLimit({units:660_000}),
-    instruction('finish',[...hydraAccounts(payer,room,crankLive),write(CONTEXT),write(FEE_VAULT),...permissionAccounts(room,crankLive)])]
+    instruction('finish',[...hydraAccounts(payer,room,crank,live),write(CONTEXT),write(FEE_VAULT),...permissionAccounts(room,crank,live)])]
 }
 
 export function expire(room: PublicKey) {

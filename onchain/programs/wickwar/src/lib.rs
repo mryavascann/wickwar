@@ -32,7 +32,6 @@ mod tests;
 
 declare_id!("B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ");
 const FEE_VAULT: Pubkey = pubkey!("EUJssY6kG5fb35s9Lc6jyh6joRPo2e2MhJqoKCqcTt5b");
-const SEED: [u8; 32] = [0; 32];
 // Half the undelegation fee for the room.
 const HOST_SHARE: u64 = 1_500_000;
 
@@ -93,22 +92,18 @@ pub mod wickwar {
         r.mark_ready(c.signer.key());
         Ok(())
     }
-    /// Sent by the second player to press Ready, or by either client once
-    /// both are ready.
-    pub fn start_match(ctx: Context<StartMatch>) -> Result<()> {
+    /// Sent by either client once both players are Ready.
+    pub fn start_match(ctx: Context<StartMatch>, seed: [u8; 32]) -> Result<()> {
         let c = ctx.accounts;
         let clock = Clock::get()?;
         let r = &mut c.room;
-        require!(
-            r.can_start(c.payer.key(), clock.unix_timestamp),
-            MeasurementError::BadPhase
-        );
-        require!(r.mark_ready(c.payer.key()), MeasurementError::BadPhase);
-        let (expected, _) = find_ephemeral_crank_pda(&r.key().to_bytes(), &SEED);
+        check_start(r, c.payer.key(), clock.unix_timestamp)?;
+        let (expected, _) = find_ephemeral_crank_pda(&r.key().to_bytes(), &seed);
         require_keys_eq!(c.crank.key(), Pubkey::new_from_array(expected.to_bytes()));
         per::init_choices(
             r,
             ctx.bumps.room,
+            c.crank.key(),
             &c.choice_a.to_account_info(),
             &c.choice_b.to_account_info(),
             &c.permission_a.to_account_info(),
@@ -125,7 +120,7 @@ pub mod wickwar {
             &c.vault.to_account_info(),
             &c.magic_program.to_account_info(),
             &CreateArgs {
-                seed: SEED,
+                seed,
                 authority: r.key().to_bytes(),
                 start_slot: clock.slot + engine::INTERVAL_SLOTS,
                 interval_slots: engine::INTERVAL_SLOTS,
@@ -269,6 +264,7 @@ fn finalize<'i>(
         per::close_choices(
             &room,
             seeds[0],
+            r.crank,
             [a.to_account_info(), b.to_account_info()],
             permissions,
             vault,
@@ -318,20 +314,25 @@ fn advance_tick(
     Ok(true)
 }
 
+fn check_start(r: &Room, payer: Pubkey, now: i64) -> Result<()> {
+    require!(r.can_start(payer, now), MeasurementError::BadPhase);
+    require!(r.ready == 3, MeasurementError::BadPhase);
+    Ok(())
+}
+
 fn scheduled_tick(
     room: Pubkey,
     crank: Pubkey,
     [feed_a, feed_b]: [Pubkey; 2],
 ) -> ([SchedMeta; 15], Vec<u8>) {
-    let choice =
-        |i: u8| Pubkey::find_program_address(&[b"choice", room.as_ref(), &[i]], &crate::ID).0;
+    let [choice_a, choice_b] = [0, 1].map(|i| per::choice_address(room, crank, i).0);
     let w = |k: Pubkey| SchedMeta::writable(k.to_bytes());
     let ro = |k: Pubkey| SchedMeta::readonly(k.to_bytes());
     (
         [
             w(room),
-            w(choice(0)),
-            w(choice(1)),
+            w(choice_a),
+            w(choice_b),
             ro(Instructions::id()),
             ro(feed_a),
             ro(feed_b),
@@ -342,8 +343,8 @@ fn scheduled_tick(
             ro(hydra_api::ephemeral::ID),
             w(MAGIC_CONTEXT_ID),
             w(FEE_VAULT),
-            w(per::permission_address(choice(0))),
-            w(per::permission_address(choice(1))),
+            w(per::permission_address(choice_a)),
+            w(per::permission_address(choice_b)),
             ro(per::ACL_ID),
         ],
         anchor_lang::InstructionData::data(&crate::instruction::Tick {}),
@@ -356,11 +357,11 @@ pub struct StartMatch<'info> {
     pub payer: Signer<'info>,
     #[account(mut,seeds=[b"room",room.a.as_ref(),room.session_a.as_ref()],bump)]
     pub room: Box<Account<'info, Room>>,
-    /// CHECK: Fixed PDA. Created at start and closed at finish, absent before start.
-    #[account(mut,seeds=[b"choice",room.key().as_ref(),&[0]],bump)]
+    /// CHECK: Match PDA checked in init_choices.
+    #[account(mut)]
     pub choice_a: UncheckedAccount<'info>,
-    /// CHECK: Fixed PDA for the other seat, with the same lifetime.
-    #[account(mut,seeds=[b"choice",room.key().as_ref(),&[1]],bump)]
+    /// CHECK: Match PDA checked in init_choices.
+    #[account(mut)]
     pub choice_b: UncheckedAccount<'info>,
     /// CHECK: PDA checked by the instruction handler.
     #[account(mut)]
@@ -394,7 +395,7 @@ pub struct GetReady<'info> {
 pub struct Choose<'info> {
     pub signer: Signer<'info>,
     pub room: Box<Account<'info, Room>>,
-    #[account(mut,seeds=[b"choice",room.key().as_ref(),&[choice.seat]],bump)]
+    #[account(mut,seeds=[b"choice",room.key().as_ref(),room.crank.as_ref(),&[choice.seat]],bump)]
     pub choice: Account<'info, Choice>,
 }
 #[derive(Accounts)]
@@ -402,10 +403,10 @@ pub struct Tick<'info> {
     #[account(mut,seeds=[b"room",room.a.as_ref(),room.session_a.as_ref()],bump)]
     pub room: Box<Account<'info, Room>>,
     /// CHECK: Fixed PDA. Created at start and closed at finish, absent before start.
-    #[account(mut,seeds=[b"choice",room.key().as_ref(),&[0]],bump)]
+    #[account(mut,seeds=[b"choice",room.key().as_ref(),room.crank.as_ref(),&[0]],bump)]
     pub choice_a: UncheckedAccount<'info>,
     /// CHECK: Fixed PDA for the other seat, with the same lifetime.
-    #[account(mut,seeds=[b"choice",room.key().as_ref(),&[1]],bump)]
+    #[account(mut,seeds=[b"choice",room.key().as_ref(),room.crank.as_ref(),&[1]],bump)]
     pub choice_b: UncheckedAccount<'info>,
     /// CHECK: Pinned program or account address.
     #[account(address=Instructions::id())]
@@ -449,10 +450,10 @@ pub struct Finish<'info> {
     #[account(mut,seeds=[b"room",room.a.as_ref(),room.session_a.as_ref()],bump)]
     pub room: Box<Account<'info, Room>>,
     /// CHECK: Fixed PDA. Created at start and closed at finish, absent before start.
-    #[account(seeds=[b"choice",room.key().as_ref(),&[0]],bump)]
+    #[account(seeds=[b"choice",room.key().as_ref(),room.crank.as_ref(),&[0]],bump)]
     pub choice_a: UncheckedAccount<'info>,
     /// CHECK: Fixed PDA for the other seat, with the same lifetime.
-    #[account(seeds=[b"choice",room.key().as_ref(),&[1]],bump)]
+    #[account(seeds=[b"choice",room.key().as_ref(),room.crank.as_ref(),&[1]],bump)]
     pub choice_b: UncheckedAccount<'info>,
     /// CHECK: Checked against the room by finalize. Writable only when the
     /// match started and the crank exists.

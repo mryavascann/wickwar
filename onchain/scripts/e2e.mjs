@@ -1,4 +1,5 @@
 ﻿import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
 import { parseArgs, isDeepStrictEqual } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import anchor from "@anchor-lang/core";
@@ -62,9 +63,10 @@ function request(url, opts) {
 function connection(url) {
   return new Connection(url, { commitment: "confirmed", fetch: request });
 }
-export async function teeLogin(player) {
+export async function teeLogin(player, endpoint = TEE, expectedIdentity = VALIDATOR) {
+  const base = endpoint.replace(/\/+$/, "");
   const pubkey = String(key(player));
-  const response = await request(`${TEE}/auth/challenge?pubkey=${pubkey}`);
+  const response = await request(`${base}/auth/challenge?pubkey=${pubkey}`);
   requireOk(response.ok, "Challenge request failed");
   const { challenge } = await response.json();
   requireOk(typeof challenge === "string" && challenge, "Challenge missing");
@@ -72,13 +74,13 @@ export async function teeLogin(player) {
   const post = (url, body) => request(url, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
-  const login = await post(TEE + "/auth/login", { pubkey, challenge, signature });
+  const login = await post(base + "/auth/login", { pubkey, challenge, signature });
   requireOk(login.ok, "TEE login failed");
   const { token } = await login.json();
   requireOk(typeof token === "string" && token, "No TEE token");
-  const url = TEE + "/?" + new URLSearchParams({ token });
+  const url = base + "/?" + new URLSearchParams({ token });
   const identity = await post(url, { jsonrpc: "2.0", id: 1, method: "getIdentity" });
-  requireOk(identity.ok && (await identity.json()).result?.identity === VALIDATOR, "Unexpected TEE validator");
+  requireOk(identity.ok && (await identity.json()).result?.identity === expectedIdentity, "Unexpected TEE validator");
   return connection(url);
 }
 
@@ -179,9 +181,10 @@ export const COINS = [
 const PERIOD = 900;
 export const claimTime = week => (week + 1) * PERIOD + 60;
 
-export function periodAccounts({ a, b, mintA, mintB }, createdAt, result) {
+const MAINNET_LEGACY_PAIR = ["DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", "2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv"];
+export function periodAccounts({ a, b, mintA, mintB }, createdAt, result, ag = "devnet") {
   // Devnet counts a wallet pair once per period, mainnet once per UTC day.
-  const day = Math.floor(Number(createdAt) / PERIOD);
+  const day = Math.floor(Number(createdAt) / (ag === "mainnet" ? 86400 : PERIOD));
   const program = new PublicKey(PROGRAM);
   const winner = result === 2 ? b : a;
   const [mintLo, mintHi] = [mintA, mintB].sort((x, y) => x.toBuffer().compare(y.toBuffer()));
@@ -191,9 +194,10 @@ export function periodAccounts({ a, b, mintA, mintB }, createdAt, result) {
     bytes.writeBigInt64LE(BigInt(n));
     return bytes;
   };
-  const week = le(Math.floor(Number(createdAt) / PERIOD));
+  const week = le(Math.floor(Number(createdAt) / (ag === "mainnet" ? 604800 : PERIOD)));
   // funds::pool_pair_seed retains the legacy seeds for disposable and BONK/PENGU markets.
-  const scoped = COINS.slice(2).some(c => c.mint.equals(mintA) || c.mint.equals(mintB));
+  const scoped = ag === "mainnet" ? ![mintA, mintB].every(m => MAINNET_LEGACY_PAIR.includes(String(m))) :
+    COINS.slice(2).some(c => c.mint.equals(mintA) || c.mint.equals(mintB));
   const seeds = scoped ? [mintLo, mintHi] : [];
   const pool = mint => pda(program, "pool", week, ...seeds, mint);
   const player = pda(program, "player", week, mintLo, mintHi, winner);
@@ -205,29 +209,47 @@ export function periodAccounts({ a, b, mintA, mintB }, createdAt, result) {
     pair: pda(program, "pair", ...wallets, le(day)),
   };
 }
+export function matchAccounts(room, crank, { legacy = false } = {}) {
+  const ownerProgram = new PublicKey(PROGRAM);
+  const seeds = legacy ? ["choice", room] : ["choice", room, crank];
+  const choiceA = pda(ownerProgram, ...seeds, [0]);
+  const choiceB = pda(ownerProgram, ...seeds, [1]);
+  return {
+    crank, choiceA, choiceB,
+    permissionA: sdk.permissionPdaFromAccount(choiceA), permissionB: sdk.permissionPdaFromAccount(choiceB),
+  };
+}
+
+function prepareStart(acc) {
+  const seed = randomBytes(32);
+  Object.assign(acc, matchAccounts(acc.room, pda(HYDRA, "crank", acc.room, seed)));
+  return [...seed];
+}
+
+export function startInstruction(ix, acc) {
+  return ix("start_match", [prepareStart(acc)], { payer: acc.a });
+}
+
 export function addresses(keys, pair = [0, 1]) {
   const ownerProgram = new PublicKey(PROGRAM);
   const [a, b, mintA, mintB, sessionA, sessionB, payer] = keys.map(key);
   const room = pda(ownerProgram, "room", a, sessionA);
-  const choiceA = pda(ownerProgram, "choice", room, [0]);
-  const choiceB = pda(ownerProgram, "choice", room, [1]);
   const aa = getAssociatedTokenAddressSync(mintA, a);
   const bb = getAssociatedTokenAddressSync(mintB, b);
   const accounts = {
-    a, b, payer, mintA, mintB, sessionA, sessionB, room, choiceA, choiceB, aa, bb,
+    a, b, payer, mintA, mintB, sessionA, sessionB, room, aa, bb,
     ab: getAssociatedTokenAddressSync(mintB, a), ba: getAssociatedTokenAddressSync(mintA, b),
     sourceA: aa, sourceB: bb,
     vaultA: pda(ownerProgram, "vault", room, [0]), vaultB: pda(ownerProgram, "vault", room, [1]),
     associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
     ...periodAccounts({ a, b, mintA, mintB }, Date.now() / 1000),
     ownerProgram, tokenProgram: TOKEN_PROGRAM_ID, systemProgram: SystemProgram.programId,
-    crank: pda(HYDRA, "crank", room, Buffer.alloc(32)), hydraProgram: HYDRA,
+    ...matchAccounts(room, PublicKey.default), hydraProgram: HYDRA,
     magicProgram: sdk.MAGIC_PROGRAM_ID, magicContext: sdk.MAGIC_CONTEXT_ID,
     vault: sdk.EPHEMERAL_VAULT_ID, instructionsSysvar: SYSVAR_INSTRUCTIONS_PUBKEY,
     validator: new PublicKey(VALIDATOR), delegationProgram: sdk.DELEGATION_PROGRAM_ID,
     magicFeeVault: sdk.magicFeeVaultPdaFromValidator(new PublicKey(VALIDATOR)),
     permissionProgram: sdk.PERMISSION_PROGRAM_ID,
-    permissionA: sdk.permissionPdaFromAccount(choiceA), permissionB: sdk.permissionPdaFromAccount(choiceB),
     feedA: COINS[Math.min(...pair)].feed,
     feedB: COINS[Math.max(...pair)].feed,
   };
@@ -266,12 +288,18 @@ export function builder(program, accounts) {
 
 export async function validatePlan(plan, idl) {
   requireOk(idl.address === PROGRAM, "IDL program mismatch");
+  // Support the previous local IDL until the next build.
+  if (idl.instructions.find(i => i.name === "start_match")?.args.length === 0) {
+    idl = structuredClone(idl);
+    idl.instructions.find(i => i.name === "start_match").args = [{ name: "seed", type: { array: ["u8", 32] } }];
+    plan.warning = "Local IDL predates start_match(seed). Using the 32-byte argument in memory.";
+  }
   const program = new anchor.Program(idl, { connection: connection(L1) });
   const acc = plan.accounts;
   const ix = builder(program, acc);
   const args = {
     create_room: [plan.stake.map(n => new anchor.BN(n)), acc.sessionA],
-    join_room: [acc.sessionB], choose: [-1], claim: [new anchor.BN(0)],
+    join_room: [acc.sessionB], start_match: [prepareStart(acc)], choose: [-1], claim: [new anchor.BN(0)],
   };
   plan.transactionBytes = {};
   for (const name of Object.keys(instructions)) {
@@ -582,8 +610,9 @@ async function match(report, program, ix, keys, l1, tee, privacyReaders, finish,
   await waitFor(async () => (await read())?.ready === 3, 15_000, "both ready");
   report.stage = "start_match";
   await send(report, "TEE", tee[0], "start_match", a, [
-    ComputeBudgetProgram.setComputeUnitLimit({ units: 800_000 }), await ix("start_match", [], { payer: acc.a }),
+    ComputeBudgetProgram.setComputeUnitLimit({ units: 800_000 }), await startInstruction(ix, acc),
   ]);
+  await checkChoicesAbsentOnL1(l1, acc);
 
   report.stage = "play";
   let next = 0;
@@ -695,6 +724,11 @@ export function finishPrivileges(instruction, acc, live) {
     instruction.keys.find(meta => meta.pubkey.equals(key)).isWritable = live;
 }
 
+async function checkChoicesAbsentOnL1(l1, acc) {
+  const accounts = await l1.getMultipleAccountsInfo([acc.choiceA, acc.choiceB, acc.permissionA, acc.permissionB]);
+  requireOk(accounts.every(info => info === null), "Choice or permission exists on L1");
+}
+
 async function run(keys, plan, program, l1) {
   const [a, b, mintA, mintB, sessionA, sessionB, payer] = keys;
   const acc = plan.accounts;
@@ -708,10 +742,6 @@ async function run(keys, plan, program, l1) {
   const budget = ComputeBudgetProgram.setComputeUnitLimit({ units: 800_000 });
   const room = async () => decode(program, "room", await l1.getAccountInfo(acc.room));
   const restored = async () => (await l1.getAccountInfo(acc.room))?.owner.equals(program.programId);
-  const checkChoicesAbsentOnL1 = async () => {
-    const accounts = await l1.getMultipleAccountsInfo([acc.choiceA, acc.choiceB, acc.permissionA, acc.permissionB]);
-    requireOk(accounts.every(info => info === null), "Choice or permission exists on L1");
-  };
   const settle = async () => {
     // Settlement closes the room. Preserve the final L1 game before submitting.
     const result = await room();
@@ -783,9 +813,10 @@ async function run(keys, plan, program, l1) {
   let opened = false;
   let tee;
   const finish = async () => {
-    const instruction = await ix("finish", [], { payer: acc.a });
     const state = decode(program, "room", await tee[0].getAccountInfo(acc.room));
-    finishPrivileges(instruction, acc, !state.crank.equals(PublicKey.default));
+    const accounts = matchAccounts(acc.room, state.crank);
+    const instruction = await ix("finish", [], { payer: acc.a, ...accounts });
+    finishPrivileges(instruction, accounts, !state.crank.equals(PublicKey.default));
     await send(report, "TEE", tee[0], "finish", a, [
       ComputeBudgetProgram.setComputeUnitLimit({ units: 600_000 }), instruction,
     ]);
@@ -837,7 +868,7 @@ async function run(keys, plan, program, l1) {
   try {
     requireOk((await l1.getAccountInfo(program.programId))?.executable, "No devnet executable");
     report.stage = "login";
-    const clients = await Promise.all([a, b, sessionA, sessionB].map(teeLogin));
+    const clients = await Promise.all([a, b, sessionA, sessionB].map(player => teeLogin(player)));
     tee = clients.slice(0, 2);
     const privacyReaders = [...clients.slice(2), connection(TEE)];
     report.stage = "fund";
@@ -852,7 +883,6 @@ async function run(keys, plan, program, l1) {
     report.stage = "delegate_match";
     const joined = await l1.getAccountInfo(acc.room);
     requireOk(joined, "Missing room before delegation");
-    await checkChoicesAbsentOnL1();
     checkRoomFunding(joined.lamports, await l1.getMinimumBalanceForRentExemption(joined.data.length));
     const signature = await send(report, "L1", l1, "delegate_match", payer, [budget, await ix("delegate_match")]);
     const transaction = await waitFor(() => l1.getTransaction(signature, { commitment: "confirmed" }),
@@ -861,7 +891,7 @@ async function run(keys, plan, program, l1) {
     await match(report, program, ix, keys, l1, tee, privacyReaders, finish, plan.probe && new PublicKey(plan.probe));
     report.stage = "undelegate";
     await waitFor(restored, 90_000, "return of room to L1", 1500);
-    await checkChoicesAbsentOnL1();
+    await checkChoicesAbsentOnL1(l1, acc);
     report.choicesAbsentOnL1 = true;
     report.stage = "settle";
     await settle();
@@ -941,6 +971,7 @@ export async function main(args) {
     return { ...plan, idlChecked: false, warning: "Pre-pool IDL. Rebuild before validating or running live." };
   }
   for (const item of runs) {
+    if (!idl) prepareStart(item.plan.accounts);
     item.program = idl && await validatePlan(item.plan, idl);
     item.plan.idlChecked = Boolean(item.program);
   }

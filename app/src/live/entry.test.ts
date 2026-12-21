@@ -1,8 +1,6 @@
 import {ROOM_SIZE} from './room'
 import {PublicKey,SystemInstruction,type AccountInfo,type Connection} from '@solana/web3.js'
 import {expect,test,vi} from 'vitest'
-// Keep the pre-freeze entry protocol under test. freeze.test.tsx exercises the shipped gate.
-vi.mock('./entryFreeze',()=>({ENTRY_FREEZE:'',assertEntriesOpen:()=>{}}))
 vi.hoisted(()=>{vi.stubGlobal('location',{search:'?live&net=devnet'})})
 import {checkEntry,estimateEntry,readWalletCoins,receiptLines} from './entry'
 import {MINTS,PROGRAM,TOKEN,ata,create,join,roomAddress} from './transactions'

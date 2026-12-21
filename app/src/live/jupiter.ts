@@ -2,7 +2,6 @@ import {Buffer} from 'buffer'
 import {ComputeBudgetProgram,PublicKey,SystemProgram,TransactionInstruction,
   type AddressLookupTableAccount,type Connection} from '@solana/web3.js'
 import {ata,TOKEN} from './transactions'
-import {assertEntriesOpen} from './entryFreeze'
 
 const SLIPPAGE_BPS=200
 const API='https://lite-api.jup.ag/swap/v1/'
@@ -82,7 +81,6 @@ function unpack(response:Instructions,wallet:PublicKey,mint:PublicKey,amount:big
 
 const ceil=(n:bigint,d:bigint)=>(n+d-1n)/d
 export async function getSwap(rpc:Connection,wallet:PublicKey,mint:PublicKey,missing:bigint,v1=false):Promise<Swap|null>{
-  assertEntriesOpen()
   if(missing<=0n) return null
   const target=ceil(missing*102n,100n)
   let amount=10_000_000n

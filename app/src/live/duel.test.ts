@@ -1,9 +1,7 @@
 import {ROOM_SIZE} from './room'
 import {afterEach,describe,expect,test,vi} from 'vitest'
-// Keep the pre-freeze entry protocol under test. freeze.test.tsx exercises the shipped gate.
-vi.mock('./entryFreeze',()=>({ENTRY_FREEZE:'',assertEntriesOpen:()=>{}}))
 vi.hoisted(()=>{vi.stubGlobal('location',{search:'?live&net=devnet'})})
-import {Keypair,type Connection,SYSVAR_CLOCK_PUBKEY,SystemProgram} from '@solana/web3.js'
+import {Keypair,PublicKey,type Connection,SYSVAR_CLOCK_PUBKEY,SystemProgram} from '@solana/web3.js'
 import {Duel,sessionReserve} from './duel'
 import * as ix from './transactions'
 import * as net from './network'
@@ -38,6 +36,13 @@ function setup(){
   return {duel,bytes,wallet,session,tee,l1,addr,clock,delegate:()=>delegated=true,restore:()=>delegated=false}
 }
 
+function expectStart(tee:Connection,payer:Parameters<typeof net.send>[1],addr:PublicKey){
+  const seed=vi.mocked(net.send).mock.lastCall![2].at(-1)!.data.subarray(8)
+  expect(seed).toHaveLength(32)
+  expect(net.send).toHaveBeenLastCalledWith(tee,payer,ix.start(payer.publicKey,addr,seed),true,expect.any(Function))
+  return seed
+}
+
 test('creator uses session for explicit readiness, private choice, settlement and sweep',async()=>{
   vi.clearAllMocks()
   const {duel,bytes,wallet,session,tee,l1,addr,delegate,restore}=setup()
@@ -54,6 +59,7 @@ test('creator uses session for explicit readiness, private choice, settlement an
   expect(net.send).toHaveBeenCalledOnce()
   expect(net.send).toHaveBeenCalledWith(tee,session,ix.getReady(session.publicKey,addr),true,expect.any(Function))
   bytes[224]=1
+  bytes.set(ix.PROGRAM.toBytes(),225)
   bytes.writeBigInt64LE(103n,269)
   bytes.writeBigInt64LE(100n,285)
   await duel.tick()
@@ -66,7 +72,7 @@ test('creator uses session for explicit readiness, private choice, settlement an
   expect(net.send).toHaveBeenCalledOnce()
   Object.assign(duel.room!.game,{lastTime:108,lastSlot:500})
   await duel.choose(1,0)
-  expect(net.send).toHaveBeenCalledWith(tee,session,ix.choose(session.publicKey,addr,0,1),true,expect.any(Function))
+  expect(net.send).toHaveBeenCalledWith(tee,session,ix.choose(session.publicKey,addr,ix.PROGRAM,0,1),true,expect.any(Function))
   bytes[224]=3
   await duel.tick() // TEE reports DONE before the accounts return.
   restore()
@@ -117,7 +123,7 @@ test('a reloaded tab needs an explicit ready click and can retry a refused signa
   await reload.tick()
   expect(reload.recovery).toBe('start')
   await reload.recover()
-  expect(net.send).toHaveBeenLastCalledWith(tee,wallet,ix.start(wallet.publicKey,addr),true,expect.any(Function))
+  expectStart(tee,wallet,addr)
   expect(reload.isReady).toBe(true)
 })
 
@@ -131,10 +137,10 @@ test('ready rechecks the deadline and leaves the refund path intact',async()=>{
   await duel.ready()
   expect(net.send).not.toHaveBeenCalled()
   await duel.tick()
-  expect(net.send).toHaveBeenCalledWith(tee,session,ix.finish(session.publicKey,addr,false),true,expect.any(Function))
+  expect(net.send).toHaveBeenCalledWith(tee,session,ix.finish(session.publicKey,addr,PublicKey.default),true,expect.any(Function))
 })
 
-test('the second ready persists even if starting fails',async()=>{
+test('the second ready persists after a failed start and the retry uses a fresh seed',async()=>{
   vi.clearAllMocks()
   const {duel,bytes,delegate,tee,session,addr}=setup()
   bytes[224]=12
@@ -148,7 +154,9 @@ test('the second ready persists even if starting fails',async()=>{
   vi.mocked(net.send).mockRejectedValueOnce(Error('Crank unavailable'))
   await expect(duel.tick()).rejects.toThrow('Crank unavailable')
   expect(duel.isReady).toBe(true)
-  expect(net.send).toHaveBeenCalledWith(tee,session,ix.start(session.publicKey,addr),true,expect.any(Function))
+  const seed=expectStart(tee,session,addr)
+  await duel.tick()
+  expect(expectStart(tee,session,addr)).not.toEqual(seed)
 })
 
 test('only two ready bits trigger automatic start, with a 1.5s guest fallback',async()=>{
@@ -173,10 +181,10 @@ test('only two ready bits trigger automatic start, with a 1.5s guest fallback',a
     time.mockReturnValue(101499)
     await guest.tick()
     expect(net.send).toHaveBeenCalledOnce()
-    expect(net.send).toHaveBeenCalledWith(tee,session,ix.start(session.publicKey,addr),true,expect.any(Function))
+    expectStart(tee,session,addr)
     time.mockReturnValue(101500)
     await guest.tick()
-    expect(net.send).toHaveBeenLastCalledWith(tee,key,ix.start(key.publicKey,addr),true,expect.any(Function))
+    expectStart(tee,key,addr)
   }finally{time.mockRestore()}
 })
 
@@ -259,7 +267,7 @@ test('a stalled candle is finished by the session without another wallet signatu
   bytes.set(ix.PROGRAM.toBytes(),225)
   delegate()
   await duel.tick()
-  expect(net.send).toHaveBeenCalledWith(tee,session,ix.finish(session.publicKey,addr,true),true,expect.any(Function))
+  expect(net.send).toHaveBeenCalledWith(tee,session,ix.finish(session.publicKey,addr,ix.PROGRAM),true,expect.any(Function))
 })
 
 test('reserve covers the first settlement, four missing ATAs and a rent-exempt session',()=>{
@@ -404,6 +412,7 @@ test('only an active session reads its own open pick on the TEE and can recover 
   await duel.tick()
   expect(read).toHaveBeenCalledWith([addr,SYSVAR_CLOCK_PUBKEY])
   bytes[224]=1
+  bytes.set(ix.PROGRAM.toBytes(),225)
   bytes.writeBigInt64LE(101n,269)
   bytes.writeBigInt64LE(101n,285)
   await duel.tick()
@@ -412,14 +421,15 @@ test('only an active session reads its own open pick on the TEE and can recover 
   await reload.tick()
   expect(read.mock.calls.every(([keys])=>keys.length===2)).toBe(true)
   const response=[{owner:ix.PROGRAM,data:bytes},{owner:ix.PROGRAM,data}]
+  const pick=PublicKey.findProgramAddressSync([Buffer.from('choice'),addr.toBuffer(),ix.PROGRAM.toBuffer(),Buffer.of(0)],ix.PROGRAM)[0]
   read.mockResolvedValueOnce([response[0],{data:setupClock},response[1]] as never)
   await duel.tick()
-  expect(read).toHaveBeenLastCalledWith([addr,SYSVAR_CLOCK_PUBKEY,ix.choiceAddress(addr,0)])
+  expect(read).toHaveBeenLastCalledWith([addr,SYSVAR_CLOCK_PUBKEY,pick])
   expect(duel.privatePick).toBe(-2)
   read.mockResolvedValue(response as never)
   vi.mocked(net.send).mockRejectedValueOnce(Error('Confirmation timeout'))
   await duel.choose(-2,0)
-  expect(read).toHaveBeenLastCalledWith([addr,ix.choiceAddress(addr,0)])
+  expect(read).toHaveBeenLastCalledWith([addr,pick])
   for(const offset of [0,8,40,41]){
     data[offset]^=1
     vi.mocked(net.send).mockRejectedValueOnce(Error('Confirmation timeout'))
@@ -492,12 +502,13 @@ describe('persistent duel sessions',()=>{
     expect(net.login).toHaveBeenLastCalledWith(session)
     delegate()
     bytes[224]=1
+    bytes.set(ix.PROGRAM.toBytes(),225)
     bytes.writeBigInt64LE(103n,269)
     bytes.writeBigInt64LE(103n,285)
     await d.tick()
     expect(d.active).toBe(true)
     await d.choose(1,0)
-    expect(net.send).toHaveBeenLastCalledWith(tee,session,ix.choose(session.publicKey,addr,0,1),true,expect.any(Function))
+    expect(net.send).toHaveBeenLastCalledWith(tee,session,ix.choose(session.publicKey,addr,ix.PROGRAM,0,1),true,expect.any(Function))
   })
   test('guest reloads only with the same wallet, room and network',async()=>{
     const values=setupStorage()

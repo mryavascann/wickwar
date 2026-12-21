@@ -133,6 +133,23 @@ fn only_bound_sessions_and_wallets_can_start_a_delegated_match() {
 }
 
 #[test]
+fn start_requires_both_ready_bits_before_either_player_can_start() {
+    let mut room = Room {
+        a: Pubkey::new_unique(),
+        b: Pubkey::new_unique(),
+        phase: DELEGATED,
+        ..Room::default()
+    };
+    for ready in [0, 1, 2, 3] {
+        for payer in [room.a, room.b] {
+            room.ready = ready;
+            assert_eq!(check_start(&room, payer, 1).is_ok(), ready == 3);
+            assert_eq!(room.ready, ready);
+        }
+    }
+}
+
+#[test]
 fn the_match_starts_once_both_players_are_ready() {
     let mut room = Room {
         a: Pubkey::new_unique(),
@@ -704,14 +721,52 @@ fn wrong_feed_cannot_advance_the_tick_and_fresh_prices_follow_coin_order() {
 }
 
 #[test]
+fn choices_depend_on_the_match_crank() {
+    let room = Pubkey::new_unique();
+    let crank = Pubkey::new_unique();
+    for seat in [0, 1] {
+        let pick = per::choice_address(room, crank, seat);
+        assert_ne!(pick.0, per::choice_address(room, Pubkey::default(), seat).0);
+        assert_eq!(
+            pick,
+            Pubkey::find_program_address(
+                &[b"choice", room.as_ref(), crank.as_ref(), &[seat]],
+                &crate::ID,
+            )
+        );
+    }
+}
+
+#[test]
+fn different_start_seeds_rotate_crank_and_both_choices() {
+    let room = Pubkey::new_unique();
+    let [first, second] = [[1; 32], [2; 32]].map(|seed| {
+        let (crank, _) = find_ephemeral_crank_pda(&room.to_bytes(), &seed);
+        Pubkey::new_from_array(crank.to_bytes())
+    });
+    assert_ne!(first, second);
+    for seat in [0, 1] {
+        assert_ne!(
+            per::choice_address(room, first, seat).0,
+            per::choice_address(room, second, seat).0
+        );
+    }
+}
+
+#[test]
 fn hydra_schedule_matches_anchor_metas() {
     use anchor_lang::ToAccountMetas;
     let room = Pubkey::new_unique();
     let crank = Pubkey::new_unique();
     let [feed_a, feed_b] = coins::feeds([2, 3]);
     let (m, _) = scheduled_tick(room, crank, [feed_a, feed_b]);
-    let choice =
-        |n: u8| Pubkey::find_program_address(&[b"choice", room.as_ref(), &[n]], &crate::ID).0;
+    let choice = |n: u8| {
+        Pubkey::find_program_address(
+            &[b"choice", room.as_ref(), crank.as_ref(), &[n]],
+            &crate::ID,
+        )
+        .0
+    };
     let expected = crate::accounts::Tick {
         room,
         choice_a: choice(0),

@@ -1,8 +1,6 @@
 import { createHash } from 'node:crypto'
 import { ComputeBudgetProgram, PublicKey, SystemInstruction, SystemProgram, Transaction, type TransactionInstruction } from '@solana/web3.js'
 import { expect, test, vi } from 'vitest'
-// Keep the pre-freeze entry protocol under test. freeze.test.tsx exercises the shipped gate.
-vi.mock('./entryFreeze',()=>({ENTRY_FREEZE:'',assertEntriesOpen:()=>{}}))
 vi.hoisted(()=>{vi.stubGlobal('location',{search:'?live&net=devnet'})})
 import {
   PROGRAM, DELEGATION, TOKEN, MINTS, roomAddress, choiceAddress, ata, setupMints, create, join, delegate,
@@ -71,42 +69,58 @@ test('get_ready only needs the signer and writable room', () => {
   expect(items[0].data).toEqual(Buffer.of(1,199,37,96,77,105,46,215))
 })
 
-test.each([false,true])('finish includes the fee vault and makes temporary accounts writable only after start (%s)', live => {
-  const items = finish(sb,room,live)
+const hydra = new PublicKey('eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf')
+const acl = new PublicKey('ACLseoPoyC3cBqoUtkbjZ4aDrkurZW86v19pXz2XQnp1')
+const seed = Buffer.alloc(32,7)
+const pickAccounts = (crank:PublicKey) => ([0,1] as const).map(side =>
+  PublicKey.findProgramAddressSync([Buffer.from('choice'),room.toBuffer(),crank.toBuffer(),Buffer.of(side)],PROGRAM)[0])
+const permissions = (picks:PublicKey[]) => picks.map(pick =>
+  PublicKey.findProgramAddressSync([Buffer.from('permission:'),pick.toBuffer()],acl)[0])
+const crankAddress = (seed:Uint8Array) => PublicKey.findProgramAddressSync([Buffer.from('crank'),room.toBuffer(),seed],hydra)[0]
+
+test.each([false,true])('finish uses the room crank and makes temporary accounts writable only after start (%s)', live => {
+  const crank = live ? crankAddress(seed) : PublicKey.default
+  const picks = pickAccounts(crank)
+  const items = finish(sb,room,crank)
   expect(items).toHaveLength(2)
   expect(items[0]).toEqual(ComputeBudgetProgram.setComputeUnitLimit({units:660_000}))
   const keys = check(items[1],'finish',live?'Swwwwwrrwwwwr':'Swrrrwrrwwrrr')
   expect(keys).toEqual([
-    String(sb),String(room),String(choiceAddress(room,0)),String(choiceAddress(room,1)),
-    'FEQ3Evm9cTgno9HL4b57WsM41Kk8am5VnzGYTsnqYyaU',
+    ...[sb,room,...picks,crank].map(String),
     'MagicVau1t999999999999999999999999999999999',
     'Magic11111111111111111111111111111111111111',
-    'eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf',
+    String(hydra),
     'MagicContext1111111111111111111111111111111',
     'EUJssY6kG5fb35s9Lc6jyh6joRPo2e2MhJqoKCqcTt5b',
-    ...start(sb,room).at(-1)!.keys.slice(-3).map(m=>String(m.pubkey)),
+    ...[...permissions(picks),acl].map(String),
   ])
 })
 
-test('TEE requests include both permission PDAs and only the chosen seat for a move', () => {
-  const items = start(sa,room)
+test('TEE requests include the seed, crank-derived permissions and only the chosen seat for a move', () => {
+  const crank = crankAddress(seed)
+  const picks = pickAccounts(crank)
+  const items = start(sa,room,seed)
   expect(items).toHaveLength(2)
   expect(items[0]).toEqual(ComputeBudgetProgram.setComputeUnitLimit({units:880_000}))
+  expect(items[1].data.subarray(8)).toEqual(seed)
   const keys = check(items[1],'start_match','Swwwwwrrwwr')
   expect(keys).toEqual([
-    ...[sa,room,choiceAddress(room,0),choiceAddress(room,1)].map(String),
-    'FEQ3Evm9cTgno9HL4b57WsM41Kk8am5VnzGYTsnqYyaU',
+    ...[sa,room,...picks,crank].map(String),
     'MagicVau1t999999999999999999999999999999999',
     'Magic11111111111111111111111111111111111111',
-    'eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf',
-    'GyzmSYPCsNW867KJz84295mhRqQFmLArESPPeZzxEZei',
-    '9sPReqK6PArP6ERetHcmDcLqJoK66eUokocn74kHYuQr',
-    'ACLseoPoyC3cBqoUtkbjZ4aDrkurZW86v19pXz2XQnp1',
+    ...[hydra,...permissions(picks),acl].map(String),
   ])
-  const [ix] = choose(sb,room,1,-3)
-  expect(check(ix,'choose','srw')).toEqual([String(sb),String(room),'C72LLhgCTQc8KSZwe1a92N7oLNkjbC2W8JFHBGkZ8JgD'])
+  expect([choiceAddress(room,crank,0),choiceAddress(room,crank,1)]).toEqual(picks)
+  const [ix] = choose(sb,room,crank,1,-3)
+  expect(check(ix,'choose','srw')).toEqual([sb,room,picks[1]].map(String))
   expect(ix.data.readInt8(8)).toBe(-3)
-  for (const line of [-4,4,1.1,256]) expect(() => choose(sa,room,0,line)).toThrow()
+  for (const line of [-4,4,1.1,256]) expect(() => choose(sa,room,crank,0,line)).toThrow()
+})
+
+test('changing the start seed changes the crank, both picks and their permissions', () => {
+  const first = start(sa,room,seed).at(-1)!
+  const second = start(sa,room,Buffer.alloc(32,8)).at(-1)!
+  for (const index of [2,3,4,8,9]) expect(second.keys[index].pubkey).not.toEqual(first.keys[index].pubkey)
 })
 
 test('recovery and settlement pin destinations and use the original chain day', () => {

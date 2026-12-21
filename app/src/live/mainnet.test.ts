@@ -1,6 +1,4 @@
 import {expect,test,vi,afterAll} from 'vitest'
-// Keep the pre-freeze entry protocol under test. freeze.test.tsx exercises the shipped gate.
-vi.mock('./entryFreeze',()=>({ENTRY_FREEZE:'',assertEntriesOpen:()=>{}}))
 import {Keypair,Transaction,type Connection} from '@solana/web3.js'
 import {CLIENT_VERSION} from './clientVersion'
 

@@ -127,6 +127,7 @@ pub const PRIVATE_RENT: u64 =
 pub fn init_choices<'info>(
     room: &Account<'info, Room>,
     room_bump: u8,
+    crank: Pubkey,
     choice_a: &AccountInfo<'info>,
     choice_b: &AccountInfo<'info>,
     permission_a: &AccountInfo<'info>,
@@ -151,14 +152,13 @@ pub fn init_choices<'info>(
         (0u8, choice_a, permission_a, room.a, room.session_a),
         (1u8, choice_b, permission_b, room.b, room.session_b),
     ] {
-        let (expected, bump) =
-            Pubkey::find_program_address(&[b"choice", key.as_ref(), &[seat]], &crate::ID);
+        let (expected, bump) = choice_address(key, crank, seat);
         require_keys_eq!(choice.key(), expected);
-        require_keys_eq!(
-            permission.key(),
-            EphemeralPermission::find_pda(choice.key).0
-        );
-        let seeds: &[&[&[u8]]] = &[room_seeds, &[b"choice", key.as_ref(), &[seat], &[bump]]];
+        require_keys_eq!(permission.key(), permission_address(expected));
+        let seeds: &[&[&[u8]]] = &[
+            room_seeds,
+            &[b"choice", key.as_ref(), crank.as_ref(), &[seat], &[bump]],
+        ];
         EphemeralAccount::new(&sponsor, choice, vault)
             .with_signer_seeds(seeds)
             .create(CHOICE_BYTES)?;
@@ -178,13 +178,22 @@ pub fn init_choices<'info>(
     Ok(())
 }
 
+pub fn choice_address(room: Pubkey, crank: Pubkey, seat: u8) -> (Pubkey, u8) {
+    Pubkey::find_program_address(
+        &[b"choice", room.as_ref(), crank.as_ref(), &[seat]],
+        &crate::ID,
+    )
+}
+
 pub fn permission_address(choice: Pubkey) -> Pubkey {
     EphemeralPermission::find_pda(&choice).0
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn close_choices<'i>(
     sponsor: &AccountInfo<'i>,
     room_seeds: &[&[u8]],
+    crank: Pubkey,
     choices: [AccountInfo<'i>; 2],
     permissions: [&AccountInfo<'i>; 2],
     vault: &AccountInfo<'i>,
@@ -194,9 +203,8 @@ pub fn close_choices<'i>(
     let room = sponsor.key();
     for (seat, (choice, permission)) in choices.into_iter().zip(permissions).enumerate() {
         require_keys_eq!(permission.key(), permission_address(choice.key()));
-        let seat = [seat as u8];
-        let (expected, bump) =
-            Pubkey::find_program_address(&[b"choice", room.as_ref(), &seat], &crate::ID);
+        let seat = seat as u8;
+        let (expected, bump) = choice_address(room, crank, seat);
         require_keys_eq!(choice.key(), expected);
         if !permission.data_is_empty() {
             CloseEphemeralPermissionCpi {
@@ -209,7 +217,10 @@ pub fn close_choices<'i>(
                 magic_program: magic.clone(),
                 permission_program: acl.clone(),
             }
-            .invoke_signed(&[room_seeds, &[b"choice", room.as_ref(), &seat, &[bump]]])?;
+            .invoke_signed(&[
+                room_seeds,
+                &[b"choice", room.as_ref(), crank.as_ref(), &[seat], &[bump]],
+            ])?;
         }
         if !choice.data_is_empty() {
             EphemeralAccount::new(sponsor, &choice, vault)

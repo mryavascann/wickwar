@@ -1,5 +1,6 @@
-// Keep these inline for Vercel. The RPC tests check agreement with the web client.
-const CLIENT_VERSION='freeze-1'
+// Kept inline so the Vercel function has no cross-folder import.
+// src/live/rpc.test.ts checks they match src/live/clientVersion.ts.
+const CLIENT_VERSION='seed-1'
 const RELOAD_MESSAGE='WickWar was updated. Reload the page to keep playing.'
 
 const limit=64*1024
@@ -64,9 +65,9 @@ export default {
       request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json') return error()
     let body:string
     try{
-      const raw=await readBody(request)
-      if(raw===null) return error(413,'Request too large')
-      const data=JSON.parse(raw)
+      const rawBody=await readBody(request)
+      if(rawBody===null) return error(413,'Request too large')
+      const data=JSON.parse(rawBody)
       const calls=Array.isArray(data)?data:[data]
       if(request.headers.get('x-wickwar-client')!==CLIENT_VERSION &&
         calls.some(call=>call?.method==='sendTransaction' || call?.method==='simulateTransaction'))

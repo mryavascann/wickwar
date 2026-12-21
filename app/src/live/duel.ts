@@ -2,7 +2,6 @@ import {coins,playable} from '../coins'
 import {guestAmount} from './matchmaking'
 import {net,explorer} from './config'
 import {isUpdateError} from './clientVersion'
-import {assertEntriesOpen} from './entryFreeze'
 import {loadSession,saveSession,removeSession} from './session'
 import {sendSwap} from './swapBatch'
 import {checkEntry,estimateEntry,EntryError,type Ticket} from './entry'
@@ -78,7 +77,6 @@ export class Duel {
   }
   private approved?:Ticket
   async withTicket(ticket:Ticket,enter:()=>Promise<void>){
-    assertEntriesOpen()
     this.approved=ticket
     try{await enter()}finally{this.approved=undefined}
   }
@@ -142,7 +140,6 @@ export class Duel {
   }
 
   async preview(mint:PublicKey,stake:bigint,address?:PublicKey,host?:PublicKey){
-    assertEntriesOpen()
     const ticket=await estimateEntry(this.l1,this.wallet.publicKey,address?1:0,stake,this.reserve,
       this.entryItems(mint,address,host),mint,undefined,!!this.wallet.signV1)
     ticket.receipt.tier=this.tier
@@ -150,7 +147,6 @@ export class Duel {
   }
 
   async joinRival(address:PublicKey,mint:PublicKey,stake:bigint){
-    assertEntriesOpen()
     if(this.address || this.playing) throw Error('Already in a room')
     const quote=this.stakes
     this.address=address
@@ -166,7 +162,6 @@ export class Duel {
   }
 
   async enter(picked?:PublicKey,expectedStake?:bigint){
-    assertEntriesOpen()
     if(this.playing) throw Error('Already submitted')
     const base=await quote(this.tee)
     const wallet=this.wallet.publicKey, key=this.session.publicKey
@@ -234,8 +229,8 @@ export class Duel {
 
   async choose(line:number,round:number){
     if(!this.canChoose(round)) throw Error('Selection closed')
-    const key=this.address!, seat=this.seat!
-    const items=ix.choose(this.session.publicKey,key,seat,line)
+    const key=this.address!, seat=this.seat!, crank=this.room!.crank
+    const items=ix.choose(this.session.publicKey,key,crank,seat,line)
     for(let attempt=1;;attempt++){
       try{
         await this.submit('Round '+(round+1),items,true)
@@ -243,22 +238,22 @@ export class Duel {
       }catch(error){
         // A dropped confirmation can leave a valid pick. Check the room and
         // our private Choice in the same authenticated TEE snapshot.
-        const accepted=await this.hasPick(key,seat,round,line).catch(()=>false)
+        const accepted=await this.hasPick(key,crank,seat,round,line).catch(()=>false)
         if(accepted) return
         // A rate limit or a dropped connection usually means the pick never
         // reached the TEE, so send it once more while the window is open.
         if(attempt===2 || !UNDELIVERED.test(String(error)) || !this.canChoose(round)) throw error
         await wait(300)
-        if(!this.canChoose(round)) throw error
+        if(!this.canChoose(round) || !this.room!.crank.equals(crank)) throw error
       }
     }
   }
 
-  private async hasPick(key:PublicKey,seat:0|1,round:number,line:number){
-    const [room,choice]=await this.tee.getMultipleAccountsInfo([key,ix.choiceAddress(key,seat)])
+  private async hasPick(key:PublicKey,crank:PublicKey,seat:0|1,round:number,line:number){
+    const [room,choice]=await this.tee.getMultipleAccountsInfo([key,ix.choiceAddress(key,crank,seat)])
     if(!room?.owner.equals(ix.PROGRAM)) return false
     const r=decodeRoom(room.data)
-    return r.phase===1 && r.game.round===round && !r.settled && this.pendingLine(choice,seat)===line
+    return r.phase===1 && r.crank.equals(crank) && r.game.round===round && !r.settled && this.pendingLine(choice,seat)===line
   }
 
   private pendingLine(choice:AccountInfo<Buffer>|null|undefined,seat:0|1){
@@ -302,7 +297,8 @@ export class Duel {
     // Only request our own PDA after observing an open round. A closing
     // permission must never block the room clock or manual recovery.
     const keys=[key,clock]
-    if(!accounts && this.active && this.room?.phase===1) keys.push(ix.choiceAddress(key,this.seat!))
+    const pickCrank=this.room?.phase===1 ? this.room.crank : undefined
+    if(!accounts && this.active && pickCrank) keys.push(ix.choiceAddress(key,pickCrank,this.seat!))
     const [account,time,choice]=accounts??await this.tee.getMultipleAccountsInfo(keys).catch(error=>{
       if(keys.length===2) throw error
       return this.tee.getMultipleAccountsInfo([key,clock])
@@ -329,7 +325,7 @@ export class Duel {
     offer[ix.coinIndex(r.mintB)]=r.stake[1]
     this.seat=seat
     if(this.sessionConfirmed===false && this.active) this.confirmSession()
-    this.privatePick=r.phase===1 && this.active && seat!==undefined?this.pendingLine(choice,seat):undefined
+    this.privatePick=r.phase===1 && pickCrank?.equals(r.crank) && this.active && seat!==undefined?this.pendingLine(choice,seat):undefined
     if(this.seat===0 && r.phase===10 && r.b.equals(PublicKey.default)){
       for(const {index} of playable){
         const amount=guestAmount(r,ix.MINTS[index])
@@ -381,8 +377,8 @@ export class Duel {
     const key=this.address!, r=this.room!
     switch(step){
       case 'delegate': return this.submit('Delegate',ix.delegate(payer,key),false,wallet)
-      case 'start': return this.submit('Start',ix.start(payer,key),true,wallet)
-      case 'finish': return this.submit('Finish',ix.finish(payer,key,!r.crank.equals(PublicKey.default)),true,wallet)
+      case 'start': return this.submit('Start',ix.start(payer,key,crypto.getRandomValues(new Uint8Array(32))),true,wallet)
+      case 'finish': return this.submit('Finish',ix.finish(payer,key,r.crank),true,wallet)
       case 'expire': return this.submit('Expire',ix.expire(key),false,wallet)
       case 'settle': {
         const batches=await ix.prepareSettlement(this.l1,payer,key,r.a,r.b,r.createdAt,r.game.result,r.mintA,r.mintB,wallet && !!this.wallet.signV1)

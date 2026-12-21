@@ -1,9 +1,12 @@
 ﻿import {afterEach,beforeEach,expect,test,vi} from 'vitest'
 import rpc from '../../api/rpc'
+import {CLIENT_VERSION,RELOAD_MESSAGE} from './clientVersion'
 
 const origin='https://wickwar.xyz'
 const program='B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ'
 const call={jsonrpc:'2.0',id:'1',method:'getLatestBlockhash',params:[]}
+const send={...call,id:'2',method:'sendTransaction'}
+const simulate={...send,method:'simulateTransaction'}
 const upstream=vi.fn<typeof fetch>()
 beforeEach(()=>{
   vi.stubEnv('MAINNET_UPSTREAM','')
@@ -17,8 +20,28 @@ function post(data:unknown,headers:Record<string,string>={}){
     body:typeof data==='string'?data:JSON.stringify(data)}))
 }
 
-test('forwards JSON without browser headers and preserves upstream status and body',async()=>{
-  const response=await post(JSON.stringify(call,null,2))
+test.each([
+  {data:send},{data:simulate},{data:send,version:'old'},{data:[call,send]},{data:[call,simulate]},
+  {data:[{...call,method:'getBlock'},send]},
+])('blocks the entire stale transaction request before forwarding %#',async({data,version})=>{
+  const response=await post(data,version?{'x-wickwar-client':version}:{})
+  expect(response.status).toBe(409)
+  expect(await response.json()).toMatchObject({jsonrpc:'2.0',error:{
+    code:-32001,message:RELOAD_MESSAGE
+  }})
+  expect(upstream).not.toHaveBeenCalled()
+})
+test.each([{data:send},{data:[call,simulate]}])('forwards current transactions without the client header %#',async({data})=>{
+  const response=await post(data,{'x-wickwar-client':CLIENT_VERSION})
+  expect(response.status).toBe(429)
+  expect(upstream).toHaveBeenCalledOnce()
+  const [,options]=upstream.mock.calls[0]
+  expect(options?.body).toBe(JSON.stringify(data))
+  expect(new Headers(options?.headers).has('x-wickwar-client')).toBe(false)
+})
+
+test('forwards unversioned reads without browser headers and preserves upstream status and body',async()=>{
+  const response=await post(call)
   const [url,options]=upstream.mock.calls[0]
   expect(url).toBe('https://api.mainnet-beta.solana.com')
   expect(options?.method).toBe('POST')
@@ -29,6 +52,14 @@ test('forwards JSON without browser headers and preserves upstream status and bo
   expect(response.status).toBe(429)
   expect(response.headers.get('cache-control')).toBe('no-store')
   expect(await response.text()).toBe('{"result":123}')
+})
+test('forwards the validated JSON when the body repeats the method key',async()=>{
+  const data=call
+  const body=JSON.stringify(data).replace('"method":','"method":"getBalance","method":')
+  await post(body)
+  expect(upstream).toHaveBeenCalledOnce()
+  const [,options]=upstream.mock.calls[0]
+  expect(options?.body).toBe(JSON.stringify(data))
 })
 test('allows filtered room queries on the configured upstream',async()=>{
   vi.stubEnv('MAINNET_UPSTREAM','https://rpc.example')
@@ -65,26 +96,4 @@ test('requires same-origin JSON POST',async()=>{
 test('allows checking a wallet-refreshed blockhash',async()=>{
   await post({...call,method:'isBlockhashValid',params:[program,{commitment:'confirmed'}]})
   expect(upstream).toHaveBeenCalledOnce()
-})
-
-const send={...call,method:'sendTransaction'}
-const simulate={...call,method:'simulateTransaction'}
-test.each([{data:send},{data:simulate},{data:[call,send]},{data:[call,simulate]}])('requires the client version for transaction calls %#',async({data})=>{
-  const response=await post(data)
-  expect(response.status).toBe(409)
-  expect(await response.json()).toEqual({jsonrpc:'2.0',id:null,error:{code:-32001,message:'WickWar was updated. Reload the page to keep playing.'}})
-  expect(upstream).not.toHaveBeenCalled()
-})
-
-test('rejects a differently cased client version',async()=>{
-  expect((await post(send,{'x-wickwar-client':'Freeze-1'})).status).toBe(409)
-  expect(upstream).not.toHaveBeenCalled()
-})
-
-test('forwards transaction calls from the current client without forwarding its version header',async()=>{
-  const data=[send,simulate]
-  const response=await post(data,{'x-wickwar-client':'freeze-1'})
-  expect(response.status).toBe(429)
-  expect(upstream.mock.calls[0][1]?.body).toBe(JSON.stringify(data))
-  expect(new Headers(upstream.mock.calls[0][1]?.headers).has('x-wickwar-client')).toBe(false)
 })

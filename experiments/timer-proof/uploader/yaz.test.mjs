@@ -485,7 +485,7 @@ test('ExtendProgram ve Upgrade baytları, hesap sırası, imzalar ve boyut', () 
   }
 });
 
-function yukseltmeDenemesi(boy) {
+function yukseltmeDenemesi(boy, { araHesapVar = true } = {}) {
   const d = deneme();
   const { rpc, ayar, adimlar } = d;
   Object.assign(ayar, { dagit: false, olustur: false, yukselt: true, program: ornekProgram });
@@ -494,7 +494,7 @@ function yukseltmeDenemesi(boy) {
   rpc.getAccountInfo = async adres => {
     if (adres.equals(ornekProgram)) return { owner: loader, executable: true, lamports: 36,
       data: Buffer.concat([Buffer.from([2,0,0,0]), ornekPda.toBuffer()]) };
-    if (adres.equals(ayar.buffer)) return adimlar.length ? { owner: loader, lamports: 39,
+    if (adres.equals(ayar.buffer)) return araHesapVar || adimlar.includes(0) ? { owner: loader, lamports: 39,
       data: Buffer.concat([Buffer.from([1,0,0,0,1]), ayar.yetkili.toBuffer(),
         adimlar.includes(1) ? ayar.so : Buffer.alloc(ayar.so.length)]) } : null;
     assert.ok(adres.equals(ornekPda));
@@ -506,20 +506,41 @@ function yukseltmeDenemesi(boy) {
   return d;
 }
 
-test('yükseltme yalnız kapasite yetmezse uzatır, kuru planda imzalamaz', async () => {
+test('mevcut ara hesapla yükseltme hesabı açmadan ilerler ve yalnız kapasite yetmezse uzatır', async () => {
   for (const boy of [1, 2, 3]) {
     const { rpc, ayar, adimlar } = yukseltmeDenemesi(boy);
-    assert.equal(await calistir(rpc, { ...ayar, kuru: true }), 0);
-    assert.deepEqual(adimlar, []);
     assert.equal(await calistir(rpc, ayar), 0);
-    assert.deepEqual(adimlar, [0, 'onay', 1, ...(boy < 2 ? [6, 'onay'] : []), 3, 'onay']);
+    assert.deepEqual(adimlar, [1, ...(boy < 2 ? [6, 'onay'] : []), 3, 'onay']);
   }
+});
+
+test('ara hesap kapatıldıktan sonra yükseltme hesabı yeniden açmadan durur', async () => {
+  const { rpc, ayar, adimlar } = yukseltmeDenemesi(3, { araHesapVar: false });
+  rpc.getLatestBlockhash = async () => assert.fail('Ara hesap yokken işlem hazırlanmamalı.');
+  await assert.rejects(calistir(rpc, ayar), /Ara hesap yok.*yükseltme ara hesap açmaz.*--olustur/);
+  assert.deepEqual(adimlar, []);
+});
+
+test('--yukselt ve --olustur birlikte verilirse kuru mod dahil dosya veya RPC açılmadan reddedilir', async () => {
+  const { main } = await import('./yaz.mjs');
+  const deps = {
+    dosyaOku: async () => assert.fail('Çakışan seçeneklerle dosya okunmamalı.'),
+    rpcKur: () => assert.fail('Çakışan seçeneklerle RPC açılmamalı.'),
+  };
+  const ortak = ['--yukselt', '--olustur', '--program', ornekProgram.toBase58(), '--so', 'program.so'];
+  for (const mod of [['--anahtar', 'yetkili', '--buffer-anahtar', 'ara'],
+    ['--kuru', '--yetkili', yetkili.toBase58()]]) {
+    await assert.rejects(main([...ortak, ...mod], deps), /--yukselt ve --olustur birlikte/);
+  }
+  const { rpc, ayar } = yukseltmeDenemesi(3);
+  rpc.getGenesisHash = () => assert.fail('Çakışan seçeneklerle ağ sorgulanmamalı.');
+  await assert.rejects(calistir(rpc, { ...ayar, olustur: true }), /--yukselt ve --olustur birlikte/);
 });
 
 test('kuru yükseltme ara hesap kirasını geçici, uzatma farkını kalıcı gösterir', async t => {
   const log = t.mock.method(console, 'log', () => {});
-  const { rpc, ayar, adimlar } = yukseltmeDenemesi(1);
-  assert.equal(await calistir(rpc, { ...ayar, kuru: true }), 0);
+  const { rpc, ayar, adimlar } = yukseltmeDenemesi(1, { araHesapVar: false });
+  assert.equal(await calistir(rpc, { ...ayar, kuru: true, buffer: undefined }), 0);
   const cikti = new Map(log.mock.calls.map(({ arguments: args }) => args));
   assert.equal(cikti.get('Yükseltmede geçici ara hesap kirası'), 39);
   assert.equal(cikti.get('ProgramData kira artışı'), 10_240);
@@ -538,7 +559,7 @@ test('yazma sonrası ara hesapta fark kalırsa uzatma ve yükseltme durur', asyn
     return info;
   };
   assert.equal(await calistir(rpc, ayar), 1);
-  assert.deepEqual(adimlar, [0, 'onay', 1]);
+  assert.deepEqual(adimlar, [1]);
 });
 
 test('yanlış yetki veya yükseltmeden sonra bozuk içerik reddedilir', async () => {

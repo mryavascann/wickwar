@@ -8,20 +8,46 @@ import { periodAccounts, checkClaim, checkClosed, claimTime, checkReplay, checkR
 import bs58 from "bs58";
 import { tickFreshness, checkDevnet, main, privacyProbe, checkPayout, transactionLink, PROGRAM, send, validatePlan, canFinish, fund, addresses } from "./e2e.mjs";
 
-test("session reuse plans two private matches with the same PDAs and a new opponent", async () => {
+test("session reuse keeps the room but rotates private match accounts", async () => {
   for (const args of [[], ["--pair", "2,3"]]) {
     const { matches } = await main(["--kuru", "--reuse-session", ...args]);
     assert.equal(matches.length, 2);
     const [first, second] = matches.map(m => m.accounts);
-    for (const field of ["a","sessionA","room","choiceA","choiceB","permissionA","permissionB"])
+    for (const field of ["a","sessionA","room"])
       assert.ok(first[field].equals(second[field]), field);
-    for (const field of ["b","sessionB"]) assert.ok(!first[field].equals(second[field]));
+    for (const field of ["b","sessionB","crank","choiceA","choiceB","permissionA","permissionB"])
+      assert.ok(!first[field].equals(second[field]), field);
     for (const m of matches) {
       assert.ok(m.flow.includes("TEE privacy probe") && m.flow.includes("settle"));
       for (const ix of ["tick","finish"])
         assert.deepEqual(m.instructions[ix].slice(-3), ["permissionA","permissionB","permissionProgram"]);
     }
     assert.doesNotMatch(JSON.stringify(matches), /secretKey/);
+  }
+});
+
+test("each start passes a fresh seed and binds both picks and permissions to its crank", async () => {
+  const { startInstruction, matchAccounts } = await import("./e2e.mjs");
+  const { default: sdk } = await import("@magicblock-labs/ephemeral-rollups-sdk");
+  const c = addresses(Array.from({ length: 7 }, () => Keypair.generate()));
+  const ix = (name, [seed]) => {
+    assert.equal(name, "start_match");
+    assert.equal(seed.length, 32);
+    const [crank] = PublicKey.findProgramAddressSync([Buffer.from("crank"), c.room.toBuffer(), Buffer.from(seed)], c.hydraProgram);
+    assert.ok(c.crank.equals(crank));
+    return crank;
+  };
+  const first = await startInstruction(ix, c);
+  const second = await startInstruction(ix, c);
+  assert.ok(!first.equals(second));
+  for (const accounts of [c, matchAccounts(c.room, PublicKey.default)]) {
+    for (const [seat, side] of ["A", "B"].entries()) {
+      const [pick] = PublicKey.findProgramAddressSync([
+        Buffer.from("choice"), c.room.toBuffer(), accounts.crank.toBuffer(), Buffer.from([seat]),
+      ], c.ownerProgram);
+      assert.ok(accounts["choice" + side].equals(pick));
+      assert.ok(accounts["permission" + side].equals(sdk.permissionPdaFromAccount(pick)));
+    }
   }
 });
 
@@ -68,7 +94,8 @@ test("mint setup signs real SPL transactions with capped transfers, correct unit
 
 test("offline Anchor encoding catches account schema changes before funding", async () => {
   const plan = await main(["--kuru"]);
-  const types = { create_room: [{ array: ["u64", 2] }, "pubkey"], join_room: ["pubkey"], choose: ["i8"], claim: ["i64"] };
+  const types = { create_room: [{ array: ["u64", 2] }, "pubkey"], join_room: ["pubkey"],
+    start_match: [{ array: ["u8", 32] }], choose: ["i8"], claim: ["i64"] };
   const idl = {
     address: PROGRAM,
     instructions: Object.entries(plan.instructions).map(([name, accounts], idx) => ({
