@@ -5,15 +5,14 @@ Turn your memecoin rivalry into a duel for your friend's real coins: secretly pi
 
 ![PENGU lands a +2 hit on BONK while the candle chart plays in the corner](docs/fight.jpg)
 
-[Free demo at wickwar.xyz](https://wickwar.xyz/) · [Live duel on Devnet](https://wickwar.xyz/?live) · [Weekly pool](https://wickwar.xyz/?live&pool)
+[Watch the 2-minute demo](VIDEO_URL) · [Free trial, no wallet](https://wickwar.xyz/) · [Live duel on mainnet](https://wickwar.xyz/?live) · [Devnet duel](https://wickwar.xyz/?live&net=devnet) · [Weekly pool](https://wickwar.xyz/?live&pool)
 
-Devnet program [`B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ`](https://explorer.solana.com/address/B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ?cluster=devnet)
+Program [`B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ`](https://explorer.solana.com/address/B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ) on Solana mainnet and [devnet](https://explorer.solana.com/address/B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ?cluster=devnet)
 
 ## How to try
-1. Use two browser profiles with separate Phantom wallets. In each, enable Testnet Mode and select Solana Devnet.
-2. Get Devnet SOL for both wallets from the [Solana faucet](https://faucet.solana.com).
-3. Open the live duel in both profiles and press Quick match in each, picking different fighters. When the private room opens, both press Ready.
-4. Both wallets receive test tokens automatically on entry.
+1. **Free trial:** open [wickwar.xyz](https://wickwar.xyz/) and pick Free trial. You fight a bot on recorded TEE prices; no wallet needed.
+2. **Live duel on mainnet:** use two browser profiles with separate Phantom wallets on Solana mainnet, each holding about 0.06 SOL for a $1 match or 0.1 SOL for $5. Open the [live duel](https://wickwar.xyz/?live) in both, pick different fighters and press Quick match. If a wallet doesn't hold its coin, one wallet request swaps SOL for the stake and enters. When the private room opens, both press Ready, and keep both tabs open until "SOL returned".
+3. **Devnet duel:** the same with Phantom's Testnet Mode on Solana Devnet and SOL from the [Solana faucet](https://faucet.solana.com), at [wickwar.xyz/?live&net=devnet](https://wickwar.xyz/?live&net=devnet). Both wallets receive test tokens automatically on entry.
 
 ## How a match works
 
@@ -54,6 +53,7 @@ A brief wick can decide a round. Reading prices every 2 seconds missed short spi
 
 ## Status
 
+- Live on Solana mainnet with real coins: a FARTCOIN vs WIF duel settled on-chain → [settle transaction](https://explorer.solana.com/tx/3K4ZHiMRArhNHQUJ87Ac5HnAmASVgCzNnpEX1NzpP5JkKUhhyaHZ4yDtR46MAkMXzzZpZ9k9SWc1E4GCwsNzApHw)
 - Timer + price feed proof on MagicBlock devnet TEE → [experiments/timer-proof](experiments/timer-proof/)
 - [Recorded devnet match](onchain/proof/devnet-match-2026-12-20.md) on the current program: picks stay hidden from the rival and never reach Solana's base layer (`choicesAbsentOnL1: true`), 40 price samples per candle, three rounds scored on-chain and a 97/3 settlement. The [earlier match](onchain/proof/devnet-match-2026-12-19.md) ran on the first version, which also delegated both pick accounts.
 - Match program, shared Rust rules engine and golden matches → [onchain](onchain/)
@@ -61,4 +61,4 @@ A brief wick can decide a round. Reading prices every 2 seconds missed short spi
 
 ## Built with
 
-Solana, Anchor 1.0.2, MagicBlock Ephemeral Rollups SDK 0.18.0, Hydra 0.2.2 and Pyth Lazer price feeds via the MagicBlock oracle (BONK, PENGU).
+Solana, Anchor 1.0.2, MagicBlock Ephemeral Rollups SDK 0.18.0, Hydra 0.2.2 and Pyth Lazer price feeds via the MagicBlock oracle (BONK, PENGU, WIF, POPCAT, FARTCOIN, MEW).
