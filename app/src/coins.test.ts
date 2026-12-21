@@ -1,6 +1,8 @@
 import sharp from 'sharp'
 import {readFileSync} from 'node:fs'
 import {expect,test,vi} from 'vitest'
+// Check preferred-guest encoding with the pre-freeze entry policy.
+vi.mock('./live/entryFreeze',()=>({ENTRY_FREEZE:'',assertEntriesOpen:()=>{}}))
 vi.hoisted(()=>{vi.stubGlobal('location',{search:'?live&net=devnet'})})
 import {Keypair,PublicKey} from '@solana/web3.js'
 import {coins,playable,pairLines} from './coins'

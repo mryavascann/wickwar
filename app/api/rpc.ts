@@ -1,6 +1,6 @@
 // Kept inline so the Vercel function has no cross-folder import.
 // src/live/rpc.test.ts checks they match src/live/clientVersion.ts.
-const CLIENT_VERSION='seed-1'
+const CLIENT_VERSION='seed-freeze-1'
 const RELOAD_MESSAGE='WickWar was updated. Reload the page to keep playing.'
 
 const limit=64*1024
