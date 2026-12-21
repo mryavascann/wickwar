@@ -60,10 +60,16 @@ test.each([1,2])('simulation failure at pass %i prevents signing',async pass=>{
   await expect(send(rpc,await connect([1]),[transfer()])).rejects.toThrow(/InsufficientFunds/)
   expect(signTransaction).not.toHaveBeenCalled()
 })
+const guard=new TransactionInstruction({programId:new PublicKey('L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95'),keys:[]})
+test('v1 reaches signature verification when Lighthouse reads the fee payer',async()=>{
+  const wallet=await connect([1])
+  const check=new TransactionInstruction({programId:guard.programId,keys:[{pubkey:payer,isSigner:false,isWritable:false}]})
+  signTransaction.mockResolvedValueOnce([{signedTransaction:packV1(payer,block,[transfer(),check])}])
+  await expect(wallet.signV1!(packV1(payer,block,[transfer()]))).rejects.toThrow('Invalid wallet signature')
+})
 test('permits guard and refreshed blockhash but rejects edits and unsigned bytes',async()=>{
   const wallet=await connect([1])
   const bytes=packV1(payer,block,[transfer()])
-  const guard=new TransactionInstruction({programId:new PublicKey('L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95'),keys:[]})
   for(const [ix,error] of [[[transfer(),guard],/Invalid wallet signature/],[[transfer(2)],/changed/],[[transfer(),extra(0)],/changed/]] as const){
     signTransaction.mockResolvedValueOnce([{signedTransaction:packV1(payer,{...block,blockhash:String(key(5))},[...ix])}])
     await expect(wallet.signV1!(bytes)).rejects.toThrow(error)

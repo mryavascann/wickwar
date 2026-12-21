@@ -174,7 +174,9 @@ const GUARD=new PublicKey('L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95')
 const ASSOCIATED=new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
 function walletAddition(ix:TransactionInstruction,payer:PublicKey,v1:boolean){
   const signers=ix.keys.filter(k=>k.isSigner)
-  if(ix.programId.equals(BUDGET) || ix.programId.equals(GUARD)) return signers.length===0
+  if(ix.programId.equals(BUDGET)) return signers.length===0
+  // Decoders mark the fee payer as a signer even when Lighthouse only reads the account.
+  if(ix.programId.equals(GUARD)) return signers.every(k=>k.pubkey.equals(payer))
   // CreateIdempotent or Create: the wallet pays for and owns the new account.
   return ix.programId.equals(ASSOCIATED) && ix.data.length<=1 && (ix.data[0]??0)<=1
     && ix.keys.length===6 && ix.keys[0].isSigner && signers.every(k=>k.pubkey.equals(payer))

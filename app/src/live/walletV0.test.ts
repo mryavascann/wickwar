@@ -34,6 +34,11 @@ test('v0 accepts a priority fee and interleaved Lighthouse check with a lookup t
     msg.instructions.unshift(ComputeBudgetProgram.setComputeUnitPrice({microLamports:5000}))
   })
 })
+test('v0 accepts a Lighthouse check that reads the fee payer',async()=>{
+  await check(msg=>msg.instructions.push(new TransactionInstruction({
+    programId:guard.programId,keys:[{pubkey:payerKey,isSigner:false,isWritable:false}]
+  })))
+})
 test('v0 allows the payer to open only their own token account',async()=>{
   const associated=new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
   const add=(owner:PublicKey)=>(msg:TransactionMessage)=>msg.instructions.unshift(new TransactionInstruction({

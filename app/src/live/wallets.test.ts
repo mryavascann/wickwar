@@ -20,7 +20,7 @@ const ownAccount=(owner:PublicKey,mint:PublicKey)=>new TransactionInstruction({p
   {pubkey:owner,isSigner:true,isWritable:true},{pubkey:ix.ata(owner,mint),isSigner:false,isWritable:true},
   {pubkey:owner,isSigner:false,isWritable:false},{pubkey:mint,isSigner:false,isWritable:false},
   {pubkey:SystemProgram.programId,isSigner:false,isWritable:false},{pubkey:TOKEN,isSigner:false,isWritable:false}]})
-const guard=()=>new TransactionInstruction({programId:LIGHTHOUSE,keys:[],data:Buffer.from([4,1])})
+const guard=(keys:TransactionInstruction['keys']=[])=>new TransactionInstruction({programId:LIGHTHOUSE,keys,data:Buffer.from([4,1])})
 
 const phantomLike:Change=(tx,owner)=>[
   ComputeBudgetProgram.setComputeUnitLimit({units:251234}),
@@ -28,6 +28,9 @@ const phantomLike:Change=(tx,owner)=>[
   ownAccount(owner,ix.MINTS[0]),...withoutBudget(tx),guard()]
 const honest:Record<string,Change>={
   Phantom:phantomLike,
+  'Phantom checking the fee payer and token account':(tx,owner)=>[...tx.instructions,guard([
+    {pubkey:owner,isSigner:false,isWritable:false},
+    {pubkey:ix.ata(owner,ix.MINTS[1]),isSigner:false,isWritable:false}])],
   'Phantom behind Pocket Universe':phantomLike,
   Solflare:tx=>[ComputeBudgetProgram.setComputeUnitPrice({microLamports:50000}),...tx.instructions],
   Backpack:tx=>tx.instructions,
@@ -41,6 +44,9 @@ const hostile:Record<string,[Change,RegExp]>={
   'drops the session funding':[tx=>tx.instructions.filter(i=>!i.programId.equals(SystemProgram.programId)),/Transaction changed/],
   'signs a guard check with another key':[tx=>[...tx.instructions,new TransactionInstruction({programId:LIGHTHOUSE,data:Buffer.from([1]),
     keys:[{pubkey:attacker,isSigner:true,isWritable:false}]})],/Transaction changed/],
+  'adds a guard with the fee payer and another signer':[(tx,owner)=>[...tx.instructions,guard([
+    {pubkey:owner,isSigner:false,isWritable:false},
+    {pubkey:attacker,isSigner:true,isWritable:false}])],/Transaction changed: added L2TExMFK/],
 }
 
 function standardWallet(name:string,change:Change,owner=Keypair.generate()){
