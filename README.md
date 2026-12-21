@@ -4,7 +4,7 @@
 
 **[▶ Full demo, 2 min](https://youtu.be/gVLjk7hr1qM)** · **[Play free against a bot, no wallet](https://wickwar.xyz/)** · **[Live duel on mainnet](https://wickwar.xyz/?live)** · **[Judges: check it in two minutes](#judges-check-it-in-two-minutes)**
 
-https://github.com/user-attachments/assets/9235ec89-ce49-401f-8512-e6218f2d1aa5
+https://github.com/user-attachments/assets/40541ab9-b16d-4c64-996e-5a61c09e72db
 
 You and your rival each stake $1 or $5 of your own memecoin: BONK, PENGU, WIF, POPCAT, FARTCOIN or MEW. The fight runs on one live chart, the price of the two coins against each other. Before each 20-second candle opens, you both secretly pick one of seven lines above or below its opening price. If the candle's wick touches your line, your hit lands; if you both hit, the line farther from the opening price wins the round. Near lines hit more often, far lines win the clash, and each line works once per match. After three rounds the winner keeps their stake and takes 97% of the rival's; the other 3% goes to a weekly pool paid to the players of the coin with the most wins.
 
