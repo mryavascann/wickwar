@@ -84,20 +84,42 @@ button.wallet img{width:20px;height:20px;border-radius:5px}
 .lobby .intro .ready{font-size:clamp(24px,4vw,34px);letter-spacing:.08em}
 .lobby .ready~small strong,.lobby .intro h2~small strong{color:var(--lime);font-variant-numeric:tabular-nums}
 
-.pool-screen{display:grid;grid-template-columns:minmax(0,1fr);gap:26px;padding:22px 0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.pool-page{isolation:isolate}
+.pool-background{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden}
+.pool-background::before{
+  content:'';position:absolute;inset:-20px;
+  background:url(/art/pool/vault.webp) 58% center/cover;
+  filter:blur(4px)
+}
+.pool-background::after{
+  content:'';position:absolute;inset:0;
+  /* Keep the full text column dark (740px main minus 16px on each side). */
+  background:linear-gradient(#050a1a99,transparent 34%),
+    linear-gradient(90deg,#050a1a0d,#050a1a73 calc(50% - 354px),#050a1a73 calc(50% + 354px),#050a1a0d)
+}
+.pool-screen{--muted:#c4cbd6;display:grid;grid-template-columns:minmax(0,1fr);gap:26px;padding:22px 0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .pool-screen h1{font-size:clamp(34px,8vw,54px);line-height:1.06;margin:20px 0 12px}
 .pool-screen h2{font-size:32px;margin:0 0 12px}
 .pool-screen h3{font-size:17px;margin:0}
 .pool-screen p{font-size:14px;margin:12px auto 0;max-width:none}
 .pool-line{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 10px}
 .pool-hero .pool-line{font:600 clamp(12px,3vw,14px) monospace}
+.pool-hero,.pool-screen>h2,.pool-screen>p{text-shadow:0 2px 14px #050a1ae6,0 0 2px #050a1a}
 .pool-usd{font-size:clamp(32px,8vw,48px);font-weight:900;color:var(--lime);letter-spacing:-.04em}
 .pool-totals{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:10px}
-.pool-totals b{display:flex;align-items:center;gap:8px;padding:10px 12px;background:#171c22;border:1px solid var(--edge);border-radius:10px;font:700 clamp(15px,3vw,20px) monospace}
+.pool-share,.pool-card,.pool-totals b{background:#101827;border:1px solid #c0dcff38}
+@supports (backdrop-filter:blur(12px)) or (-webkit-backdrop-filter:blur(12px)){
+ .pool-share,.pool-card,.pool-totals b{
+  background:rgba(10,18,34,.64);
+  -webkit-backdrop-filter:blur(12px);
+  backdrop-filter:blur(12px)
+ }
+}
+.pool-totals b{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;font:700 clamp(15px,3vw,20px) monospace}
 .pool-totals i{width:9px;height:9px;border-radius:50%;flex:none}
 .pool-usd+.pool-totals b{font-size:14px}
-.pool-share,.pool-card{border:1px solid var(--edge);background:#171c22;border-radius:14px;padding:clamp(14px,3vw,22px)}
-.pool-share{background:#111925;border-top:3px solid var(--lime)}
+.pool-share,.pool-card{border-radius:14px;padding:clamp(14px,3vw,22px)}
+.pool-share{border-top:3px solid var(--lime)}
 .pool-share .pool-warning{margin:0 0 12px}
 .pool-share button.wallet{justify-content:center;margin:0 auto 4px}
 .pool-share .secondary:disabled{opacity:1;background:#1e2733;color:#bcc6d4;padding:13px;margin-bottom:0}

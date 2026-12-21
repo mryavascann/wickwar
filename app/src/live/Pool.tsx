@@ -135,7 +135,8 @@ export function Pool(){
 
   return <>
     <header>{net.header}</header>
-    <main className="duel">
+    <main className="duel pool-page">
+      <div className="pool-background" aria-hidden="true"/>
       <nav><strong>WICK<em>WAR</em></strong>
         {address && <small>{address.slice(0,4)}…{address.slice(-4)}</small>}
         <a href={net.live}>Live duel</a>

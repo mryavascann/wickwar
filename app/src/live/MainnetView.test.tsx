@@ -476,7 +476,7 @@ test('devnet prints a test token ticket after a fee preview retry',async()=>{
   }
 })
 
-test.each(['setup','pool'])('mainnet %s warns before connection and preserves network',async page=>{
+test.each(['setup','pool'])('mainnet %s preserves the warning, network and pool-only background',async page=>{
   vi.resetModules()
   history.replaceState(null,'','?live&net=mainnet&'+page)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
@@ -485,6 +485,7 @@ test.each(['setup','pool'])('mainnet %s warns before connection and preserves ne
     const {default:Live}=await import('./Live')
     const {connectWallet}=await import('./network')
     await act(async()=>root.render(<Live/>))
+    expect(document.querySelectorAll('.pool-background')).toHaveLength(page==='pool'?1:0)
     expect(document.querySelector('header')?.textContent).toBe('Solana mainnet · Real BONK, PENGU, WIF, POPCAT, FARTCOIN, and MEW')
     expect(document.body.textContent?.split('Real tokens. $1 or $5 per side.')).toHaveLength(2)
     expect(document.body.textContent).not.toMatch(/devnet|test mints|test tokens/i)
