@@ -121,7 +121,7 @@ test.each(networks)('%s resumes a saved waiting host, allows cancel, settlement 
     await act(async()=>button('Connect Phantom')!.click())
     expect(net.login).toHaveBeenCalledWith(session)
     expect(button('Copy invite')).toBeUndefined()
-    expect(document.body.textContent).toContain('This room cannot start during the update. Cancel it to get your stake back.')
+    expect(document.querySelector('[role=alert]')?.textContent).toBe('A rival can still join this room during the pause. Cancel it now to get your stake back. If someone joins, press Ready within 2 minutes or you lose your stake.')
     await act(async()=>button('Cancel room')!.click())
     expect(net.send).toHaveBeenCalledWith(rpc,wallet,ix.cancel(wallet.publicKey,addr),false,expect.any(Function))
   }finally{act(()=>root.unmount())}

@@ -45,7 +45,7 @@ function WaitingRoom({createdAt}:{createdAt:number}){
   },[createdAt])
   return <>
     <h2>{stages[10]} <span>{minutes(seconds)}</span></h2>
-    {ENTRY_FREEZE ? <p role="alert">This room cannot start during the update. Cancel it to get your stake back.</p> : seconds>MAX_AGE_SECONDS
+    {ENTRY_FREEZE ? <p role="alert">A rival can still join this room during the pause. Cancel it now to get your stake back. If someone joins, press Ready within 2 minutes or you lose your stake.</p> : seconds>MAX_AGE_SECONDS
       ? <p role="alert">Your room is no longer listed. Cancel to get your stake back, then open a new one.</p>
       : <p>Your room is listed for {MAX_AGE_SECONDS/60} minutes.</p>}
   </>
