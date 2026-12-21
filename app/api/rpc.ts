@@ -1,3 +1,7 @@
+// Keep these inline for Vercel. The RPC tests check agreement with the web client.
+const CLIENT_VERSION='freeze-1'
+const RELOAD_MESSAGE='WickWar was updated. Reload the page to keep playing.'
+
 const limit=64*1024
 const program='B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ'
 const methods=new Set([
@@ -58,13 +62,17 @@ export default {
     if(request.method!=='POST') return error(405,'POST required')
     if(request.headers.get('origin')!==new URL(request.url).origin ||
       request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json') return error()
-    let body
+    let body:string
     try{
-      body=await readBody(request)
-      if(body===null) return error(413,'Request too large')
-      const data=JSON.parse(body)
+      const raw=await readBody(request)
+      if(raw===null) return error(413,'Request too large')
+      const data=JSON.parse(raw)
       const calls=Array.isArray(data)?data:[data]
+      if(request.headers.get('x-wickwar-client')!==CLIENT_VERSION &&
+        calls.some(call=>call?.method==='sendTransaction' || call?.method==='simulateTransaction'))
+        return error(409,RELOAD_MESSAGE,-32001)
       if(!calls.length || calls.length>20 || !calls.every(allowed)) return error()
+      body=JSON.stringify(data)
     }catch{
       return error(400,'Invalid JSON',-32700)
     }

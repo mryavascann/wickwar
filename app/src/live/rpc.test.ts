@@ -18,7 +18,7 @@ function post(data:unknown,headers:Record<string,string>={}){
 }
 
 test('forwards JSON without browser headers and preserves upstream status and body',async()=>{
-  const response=await post(call)
+  const response=await post(JSON.stringify(call,null,2))
   const [url,options]=upstream.mock.calls[0]
   expect(url).toBe('https://api.mainnet-beta.solana.com')
   expect(options?.method).toBe('POST')
@@ -65,4 +65,26 @@ test('requires same-origin JSON POST',async()=>{
 test('allows checking a wallet-refreshed blockhash',async()=>{
   await post({...call,method:'isBlockhashValid',params:[program,{commitment:'confirmed'}]})
   expect(upstream).toHaveBeenCalledOnce()
+})
+
+const send={...call,method:'sendTransaction'}
+const simulate={...call,method:'simulateTransaction'}
+test.each([{data:send},{data:simulate},{data:[call,send]},{data:[call,simulate]}])('requires the client version for transaction calls %#',async({data})=>{
+  const response=await post(data)
+  expect(response.status).toBe(409)
+  expect(await response.json()).toEqual({jsonrpc:'2.0',id:null,error:{code:-32001,message:'WickWar was updated. Reload the page to keep playing.'}})
+  expect(upstream).not.toHaveBeenCalled()
+})
+
+test('rejects a differently cased client version',async()=>{
+  expect((await post(send,{'x-wickwar-client':'Freeze-1'})).status).toBe(409)
+  expect(upstream).not.toHaveBeenCalled()
+})
+
+test('forwards transaction calls from the current client without forwarding its version header',async()=>{
+  const data=[send,simulate]
+  const response=await post(data,{'x-wickwar-client':'freeze-1'})
+  expect(response.status).toBe(429)
+  expect(upstream.mock.calls[0][1]?.body).toBe(JSON.stringify(data))
+  expect(new Headers(upstream.mock.calls[0][1]?.headers).has('x-wickwar-client')).toBe(false)
 })

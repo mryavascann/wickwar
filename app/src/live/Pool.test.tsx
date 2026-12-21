@@ -38,6 +38,24 @@ test('the pool restores the wallet without claiming anything',async()=>{
   }
 })
 
+test('a stale claim shows the reload message',async()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+  localStorage.setItem('wickwar-wallet','Phantom')
+  const root=createRoot(document.body)
+  const reload='WickWar was updated. Reload the page to keep playing.'
+  try{
+    await act(async()=>root.render(<Pool/>))
+    vi.mocked(send).mockRejectedValueOnce(Error(reload))
+    await act(async()=>document.querySelector('button')!.click())
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(reload)
+  }finally{
+    act(()=>root.unmount())
+    localStorage.clear()
+    vi.clearAllMocks()
+    vi.unstubAllGlobals()
+  }
+})
+
 test('the pool shows public amounts, then wallet wins and a single rent-only claim',async()=>{
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
   const root=createRoot(document.body)

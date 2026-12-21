@@ -1,4 +1,5 @@
 import {net,decimals} from './config'
+import {request} from './rpcRequest'
 import { getWallets } from '@wallet-standard/app'
 import { type AddressLookupTableAccount, ComputeBudgetProgram, Connection, Keypair, PublicKey, SystemProgram, Transaction, type TransactionInstruction, TransactionMessage, SYSVAR_CLOCK_PUBKEY, VersionedTransaction } from '@solana/web3.js'
 import bs58 from 'bs58'
@@ -8,7 +9,6 @@ import {playable} from '../coins'
 import { stakeFor } from './policy'
 
 export const TEE=net.tee
-const request:typeof fetch=(url,init)=>fetch(url,{...init,redirect:'error',signal:AbortSignal.timeout(9000)})
 function connect(url:string){
   return new Connection(url,{commitment:'confirmed',fetch:request,disableRetryOnRateLimit:true})
 }

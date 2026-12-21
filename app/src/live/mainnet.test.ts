@@ -1,15 +1,58 @@
 import {expect,test,vi,afterAll} from 'vitest'
+// Keep the pre-freeze entry protocol under test. freeze.test.tsx exercises the shipped gate.
+vi.mock('./entryFreeze',()=>({ENTRY_FREEZE:'',assertEntriesOpen:()=>{}}))
 import {Keypair,Transaction,type Connection} from '@solana/web3.js'
+import {CLIENT_VERSION} from './clientVersion'
 
 vi.stubGlobal('location',{search:'?live&net=mainnet',origin:'https://wickwar.xyz'})
 afterAll(()=>vi.unstubAllGlobals())
 const {net,selectNetwork,explorer}=await import('./config')
 const {MINTS,create,join,setupMints,PERIOD,TOKEN}=await import('./transactions')
-const {verifiedRpc,phantom,validateMints}=await import('./network')
+const {verifiedRpc,phantom,validateMints,reason}=await import('./network')
 const {format}=await import('./policy')
 const {checkEntry}=await import('./entry')
 const wallet=Keypair.generate().publicKey, session=Keypair.generate().publicKey
 const items=create(wallet,session,[500000000n,3000000n,3000000n,4000000000n],8000000)
+
+const reload='WickWar was updated. Reload the page to keep playing.'
+function stale(){
+  return Response.json({jsonrpc:'2.0',id:null,error:{code:-32001,message:reload}},{status:409})
+}
+test.each([
+  ['https://wickwar.xyz/api/rpc',CLIENT_VERSION],
+  ['https://other.example/api/rpc',null],['https://wickwar.xyz/other',null],
+  [selectNetwork('?net=devnet').rpc,null],[net.tee+'/?token=test',null],
+] as const)('only versions proxy reads and sends: %s',async(url,version)=>{
+  const original=net.rpc
+  const request=vi.spyOn(globalThis,'fetch').mockImplementation(async(_,init)=>{
+    const {id,method}=JSON.parse(String(init?.body))
+    return method==='getGenesisHash'?Response.json({jsonrpc:'2.0',id,result:net.genesis}):stale()
+  })
+  try{
+    net.rpc=url
+    const rpc=await verifiedRpc()
+    const error=await rpc.sendRawTransaction(Uint8Array.of(1)).catch(reason)
+    expect(request).toHaveBeenCalledTimes(2)
+    for(const [target,init] of request.mock.calls){
+      expect(target).toBe(url)
+      expect(new Headers(init?.headers).get('x-wickwar-client')).toBe(version)
+      expect(init?.redirect).toBe('error')
+      expect(init?.signal).toBeInstanceOf(AbortSignal)
+    }
+    if(version) expect(error).toBe(reload)
+    else expect(error).toContain('409')
+  }finally{net.rpc=original;request.mockRestore()}
+})
+
+test('v1 simulations carry the proxy version and surface the reload message',async()=>{
+  const {prepareV1}=await import('./v1')
+  const request=vi.spyOn(globalThis,'fetch').mockResolvedValue(stale())
+  try{
+    const rpc={rpcEndpoint:'https://wickwar.xyz/api/rpc'} as Connection
+    await expect(prepareV1(rpc,wallet,items,{blockhash:String(session),lastValidBlockHeight:100})).rejects.toThrow(reload)
+    expect(new Headers(request.mock.calls[0][1]?.headers).get('x-wickwar-client')).toBe(CLIENT_VERSION)
+  }finally{request.mockRestore()}
+})
 
 test('loads the mainnet override from Vite and supports tests without location',async()=>{
   vi.resetModules()

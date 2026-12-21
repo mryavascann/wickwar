@@ -1,5 +1,7 @@
 import {ROOM_SIZE} from './room'
 import {afterEach,describe,expect,test,vi} from 'vitest'
+// Keep the pre-freeze entry protocol under test. freeze.test.tsx exercises the shipped gate.
+vi.mock('./entryFreeze',()=>({ENTRY_FREEZE:'',assertEntriesOpen:()=>{}}))
 vi.hoisted(()=>{vi.stubGlobal('location',{search:'?live&net=devnet'})})
 import {Keypair,type Connection,SYSVAR_CLOCK_PUBKEY,SystemProgram} from '@solana/web3.js'
 import {Duel,sessionReserve} from './duel'

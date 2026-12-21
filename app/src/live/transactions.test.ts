@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import { ComputeBudgetProgram, PublicKey, SystemInstruction, SystemProgram, Transaction, type TransactionInstruction } from '@solana/web3.js'
 import { expect, test, vi } from 'vitest'
+// Keep the pre-freeze entry protocol under test. freeze.test.tsx exercises the shipped gate.
+vi.mock('./entryFreeze',()=>({ENTRY_FREEZE:'',assertEntriesOpen:()=>{}}))
 vi.hoisted(()=>{vi.stubGlobal('location',{search:'?live&net=devnet'})})
 import {
   PROGRAM, DELEGATION, TOKEN, MINTS, roomAddress, choiceAddress, ata, setupMints, create, join, delegate,

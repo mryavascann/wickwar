@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react'
 import type {Connection} from '@solana/web3.js'
 import {net,explorer} from './config'
+import {isUpdateError} from './clientVersion'
 import {verifiedRpc,connectWallet,send,type Wallet} from './network'
 import {WalletButton} from './WalletButton'
 import {claim,MINTS,PERIOD,PROGRAM} from './transactions'
@@ -43,8 +44,9 @@ export function Pool(){
       if(week===undefined) setWallet(await connectWallet(name,undefined,silent))
       else if(rpc && wallet) setSignature(await send(rpc,wallet,claim(wallet.publicKey,week,pair)))
       setPool(undefined)
-    }catch{
+    }catch(e){
       if(silent) return
+      if(isUpdateError(e)) return setError(e.message)
       setError(week===undefined?'Check your '+name+' connection.':'Claim failed or unconfirmed. Check your wallet and '+net.name+' balance.')
     }finally{setBusy(false)}
   }

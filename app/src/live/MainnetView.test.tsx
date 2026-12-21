@@ -3,6 +3,8 @@ import {PublicKey} from '@solana/web3.js'
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {afterEach,expect,test,vi} from 'vitest'
+// Keep the pre-freeze entry protocol under test. freeze.test.tsx exercises the shipped gate.
+vi.mock('./entryFreeze',()=>({ENTRY_FREEZE:'',assertEntriesOpen:()=>{}}))
 import type {Duel as Match} from './duel'
 import {ROOM_SIZE,type Room} from './room'
 
@@ -268,6 +270,10 @@ test.each([false,true])('room polling and listing lifetime (invited: %s)',async 
     await advance(20000)
     expect(document.querySelector('.playing')).toBeTruthy()
     expect(openRooms).toHaveBeenCalledTimes(3)
+    const reload='WickWar was updated. Reload the page to keep playing.'
+    vi.mocked(Duel.prototype.tick).mockRejectedValueOnce(Error(reload))
+    await advance(500)
+    expect(document.body.textContent).toContain(reload)
   }finally{
     act(()=>root.unmount())
     vi.restoreAllMocks()

@@ -1,6 +1,8 @@
 import {coins,playable} from '../coins'
 import {guestAmount} from './matchmaking'
 import {net,explorer} from './config'
+import {isUpdateError} from './clientVersion'
+import {assertEntriesOpen} from './entryFreeze'
 import {loadSession,saveSession,removeSession} from './session'
 import {sendSwap} from './swapBatch'
 import {checkEntry,estimateEntry,EntryError,type Ticket} from './entry'
@@ -76,6 +78,7 @@ export class Duel {
   }
   private approved?:Ticket
   async withTicket(ticket:Ticket,enter:()=>Promise<void>){
+    assertEntriesOpen()
     this.approved=ticket
     try{await enter()}finally{this.approved=undefined}
   }
@@ -110,7 +113,8 @@ export class Duel {
             bought=true
           },submitted,plan.swap.tables)
         }catch(e){
-          if(bought) throw new EntryError('Swap confirmed. Entry not confirmed. Check your wallet before retrying.')
+          if(bought) throw new EntryError('Swap confirmed. Entry not confirmed. '+
+            (isUpdateError(e)?e.message:'Check your wallet before retrying.'))
           throw e
         }
       }
@@ -138,6 +142,7 @@ export class Duel {
   }
 
   async preview(mint:PublicKey,stake:bigint,address?:PublicKey,host?:PublicKey){
+    assertEntriesOpen()
     const ticket=await estimateEntry(this.l1,this.wallet.publicKey,address?1:0,stake,this.reserve,
       this.entryItems(mint,address,host),mint,undefined,!!this.wallet.signV1)
     ticket.receipt.tier=this.tier
@@ -145,6 +150,7 @@ export class Duel {
   }
 
   async joinRival(address:PublicKey,mint:PublicKey,stake:bigint){
+    assertEntriesOpen()
     if(this.address || this.playing) throw Error('Already in a room')
     const quote=this.stakes
     this.address=address
@@ -160,6 +166,7 @@ export class Duel {
   }
 
   async enter(picked?:PublicKey,expectedStake?:bigint){
+    assertEntriesOpen()
     if(this.playing) throw Error('Already submitted')
     const base=await quote(this.tee)
     const wallet=this.wallet.publicKey, key=this.session.publicKey

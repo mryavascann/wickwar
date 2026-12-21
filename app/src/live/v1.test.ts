@@ -1,6 +1,8 @@
 import nacl from 'tweetnacl'
 import bs58 from 'bs58'
 import {test,expect,vi,afterEach} from 'vitest'
+// Keep the pre-freeze entry protocol under test. freeze.test.tsx exercises the shipped gate.
+vi.mock('./entryFreeze',()=>({ENTRY_FREEZE:'',assertEntriesOpen:()=>{}}))
 import {PublicKey,SystemProgram,TransactionInstruction,type Connection} from '@solana/web3.js'
 import {getTransactionDecoder,getCompiledTransactionMessageDecoder} from '@solana/kit'
 vi.stubGlobal('location',{search:'?live&net=mainnet'})
@@ -50,6 +52,7 @@ test('measures, adds headroom and simulates the final message',async()=>{
   const {bytes,limits}=await prepareV1(rpc,payer,[transfer()],block)
   expect(limits).toEqual({computeUnitLimit:360000,loadedAccountsDataSizeLimit:2400000,priorityFeeLamports:7200n})
   expect(request).toHaveBeenCalledTimes(2)
+  for(const [,init] of request.mock.calls) expect(new Headers(init.headers).has('x-wickwar-client')).toBe(false)
   expect(JSON.parse(String(request.mock.calls[1][1].body)).params).toEqual([Buffer.from(bytes).toString('base64'),
     expect.objectContaining({sigVerify:false,replaceRecentBlockhash:false,encoding:'base64'})])
 })

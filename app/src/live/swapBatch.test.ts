@@ -1,4 +1,6 @@
 import {afterEach,expect,test,vi} from 'vitest'
+// Keep the pre-freeze entry protocol under test. freeze.test.tsx exercises the shipped gate.
+vi.mock('./entryFreeze',()=>({ENTRY_FREEZE:'',assertEntriesOpen:()=>{}}))
 vi.hoisted(()=>{vi.stubGlobal('location',{search:'?live&net=devnet'})})
 import {AddressLookupTableAccount,ComputeBudgetProgram,PublicKey,TransactionInstruction,VersionedTransaction,type Connection} from '@solana/web3.js'
 import bs58 from 'bs58'

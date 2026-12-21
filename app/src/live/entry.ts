@@ -1,4 +1,5 @@
 import {net} from './config'
+import {assertEntriesOpen} from './entryFreeze'
 import {getSwap,type Swap} from './jupiter'
 import {packSwap,swapUnits} from './swapBatch'
 import {playable} from '../coins'
@@ -111,6 +112,7 @@ export type Ticket=Awaited<ReturnType<typeof entryPlan>> & {
 
 export async function estimateEntry(rpc:Connection,wallet:PublicKey,seat:0|1,stake:bigint,
   reserve:number,items:TransactionInstruction[],mint=MINTS[seat],previous?:Ticket,v1=false):Promise<Ticket>{
+  assertEntriesOpen()
   const coin=coinIndex(mint)
   const testTokens=hasEntryFaucet(items,wallet,mint)?FAUCET[coin]:0n
   const {keys,accounts}=await entryAccounts(rpc,wallet,items)
@@ -157,6 +159,7 @@ export async function estimateEntry(rpc:Connection,wallet:PublicKey,seat:0|1,sta
 
 export async function checkEntry(rpc:Connection,wallet:PublicKey,seat:0|1,stake:bigint,
   reserve:number,items:TransactionInstruction[],mint=MINTS[seat]){
+  assertEntriesOpen()
   const coin=coinIndex(mint)
   const testTokens=hasEntryFaucet(items,wallet,mint)?FAUCET[coin]:0n
   const {keys,accounts}=await entryAccounts(rpc,wallet,items)

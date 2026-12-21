@@ -4,6 +4,7 @@ import {AccountRole,address,appendTransactionMessageInstructions,blockhash,compi
   setTransactionMessageConfig,setTransactionMessageFeePayer,setTransactionMessageLifetimeUsingBlockhash} from '@solana/kit'
 import {ComputeBudgetProgram,PublicKey,TransactionInstruction,type BlockhashWithExpiryBlockHeight as Block,type Connection} from '@solana/web3.js'
 import {priorityFee} from './transactions'
+import {request} from './rpcRequest'
 
 const maxUnits=1_400_000,maxData=64*1024*1024
 function config(computeUnitLimit:number,loadedAccountsDataSizeLimit:number){
@@ -62,7 +63,7 @@ export function inspectV1(bytes:Uint8Array){
 }
 
 async function simulate(rpc:Connection,bytes:Uint8Array){
-  const res=await fetch(rpc.rpcEndpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),
+  const res=await request(rpc.rpcEndpoint,{method:'POST',signal:AbortSignal.timeout(15000),
     headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'simulateTransaction',
       params:[Buffer.from(bytes).toString('base64'),{encoding:'base64',commitment:'confirmed',sigVerify:false,replaceRecentBlockhash:false}]})})
   if(!res.ok) throw Error('Simulation unavailable (HTTP '+res.status+'). Try again.')

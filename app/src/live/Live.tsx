@@ -8,6 +8,8 @@ import {Battle} from './Battle'
 import {Duel,sessionReserve} from './duel'
 import {Pool} from './Pool'
 import {net,explorer,devnetPaused} from './config'
+import {isUpdateError} from './clientVersion'
+import {ENTRY_FREEZE,assertEntriesOpen} from './entryFreeze'
 import {EntryError,formatSol,purchaseLines,readWalletCoins,receiptLines} from './entry'
 import {verifiedRpc,validateMints,connectWallet,quote,reason} from './network'
 import {WalletButton} from './WalletButton'
@@ -43,7 +45,7 @@ function WaitingRoom({createdAt}:{createdAt:number}){
   },[createdAt])
   return <>
     <h2>{stages[10]} <span>{minutes(seconds)}</span></h2>
-    {seconds>MAX_AGE_SECONDS
+    {ENTRY_FREEZE ? <p>Cancel to get your stake back.</p> : seconds>MAX_AGE_SECONDS
       ? <p role="alert">Your room is no longer listed. Cancel to get your stake back, then open a new one.</p>
       : <p>Your room is listed for {MAX_AGE_SECONDS/60} minutes.</p>}
   </>
@@ -204,6 +206,7 @@ function Match(){
         setSync('')
       }catch(e){
         delay=1500
+        if(isUpdateError(e)){setSync(e.message);return}
         setSync(e instanceof Error && e.message==='Invalid invitation'?e.message:'Waiting for '+net.name+' or the private room. Retrying…')
       }
       if(stopped) return
@@ -239,7 +242,7 @@ function Match(){
 
   async function startSession(owner:Duel['wallet'],l1:Duel['l1'],reserve:number,roomId:string|null){
     const d=await Duel.open(owner,l1,roomId===null?undefined:new PublicKey(roomId),reserve)
-    if(!d.address && !setup) d.stakes=await quote(d.tee)
+    if(!ENTRY_FREEZE && !d.address && !setup) d.stakes=await quote(d.tee)
     return d
   }
 
@@ -262,6 +265,7 @@ function Match(){
   }
 
   async function quickMatch(d:Duel,stake:bigint){
+    assertEntriesOpen()
     setNotice('')
     try{
       const rooms=await openRooms(d.l1,d.wallet.publicKey)
@@ -289,7 +293,7 @@ function Match(){
   const coin=room?coinIndex(duel.seat===0?room.mintA:room.mintB):picked
   const pair=guestCoin!==undefined?[hostCoin,guestCoin]:opponent!==undefined?[coin,opponent]:[]
   for(const index of pair) preload(portraitUrl(fighters[index]),{as:'image',fetchPriority:'high'})
-  const newDuel=duel?.complete && <button className="primary" disabled={!!busy} onClick={()=>run('Opening lobby…',async()=>{
+  const newDuel=duel?.complete && <button className="primary" disabled={!!ENTRY_FREEZE || !!busy} onClick={()=>run('Opening lobby…',async()=>{
     const next=await startSession(duel.wallet,duel.l1,duel.reserve,null)
     history.replaceState(null,'',lobby)
     setInvite(null)
@@ -298,7 +302,7 @@ function Match(){
   },'Could not open the lobby. Try again.')}>New duel</button>
   const target=duel?.address??rival?.address
   const stake=rival?.guestStake??duel?.stakes?.[coin]
-  const hosts=useRivalHosts(canEnter && !address?duel:undefined)
+  const hosts=useRivalHosts(!ENTRY_FREEZE && canEnter && !address?duel:undefined)
   const summary=hosts?.map((names,i)=>names.length
     ? waiting(names.length)+' for '+fighters[i]+' (host: '+[...new Set(names)].join(', ')+')':'').filter(Boolean).join(' · ')
   const labels=coins || hosts?fighters.map((fighter,i)=>{
@@ -314,12 +318,13 @@ function Match(){
         <a href={'?net='+net.name}>Free trial</a>
       </nav>
       {!battle && <Select otherSide={opponent===undefined?undefined:fighters[opponent]} side={invite!==null && !room?null:fighters[coin]}
-        cards={(invite===null || !!room) && !playing && !setup && !missing && (!address || canEnter)?{labels,disabled:!!busy || !!address}:undefined}
+        cards={!ENTRY_FREEZE && (invite===null || !!room) && !playing && !setup && !missing && (!address || canEnter)?{labels,disabled:!!busy || !!address}:undefined}
         onPick={side=>{pick(byName(side).index);resetSearch()}}
         rival={room && !looking || rival?'found':playing?'searching':'waiting'}>
         <section className="intro">
+        {ENTRY_FREEZE && (!playing || looking) && <p role="status">{ENTRY_FREEZE}</p>}
         {!duel && <>
-          <p>{invite!==null?'Connect to see your invited side.':'Choose a fighter, then use Quick match.'} Pick a line the live price will touch in 20 seconds. Each line burns after one use.</p>
+          {!ENTRY_FREEZE && <p>{invite!==null?'Connect to see your invited side.':'Choose a fighter, then use Quick match.'} Pick a line the live price will touch in 20 seconds. Each line burns after one use.</p>}
           {net.mainnet && <p>Real tokens. $1 or $5 per side.</p>}
           {!net.mainnet && devnetPaused()
             ? <p className="maintenance">The devnet test duel is under maintenance. Play the <a href="?live&net=mainnet">live duel on mainnet</a> or the <a href="/">free trial</a>.</p>
@@ -332,7 +337,8 @@ function Match(){
           :<p>Test mints are not initialized yet.</p>)}
         {duel && !missing && setup && <a href={net.live}>Mints ready · Open lobby</a>}
         {notice && (canEnter || (playing && (!room || room.phase===10) && !room?.settled)) && <p role="status">{notice}</p>}
-        {canEnter && stake!==undefined && <>
+        {ENTRY_FREEZE && canEnter && <button className="primary" disabled>{target?'Join':'Quick match'}</button>}
+        {!ENTRY_FREEZE && canEnter && stake!==undefined && <>
           {net.mainnet && !target && <div className="stake-choice" role="group" aria-label="Stake per side">
             {([1,5] as const).map(tier=><button key={tier} type="button" aria-pressed={duel.tier===tier}
               disabled={!!busy} onClick={()=>run('Updating stake…',()=>changeTier(duel,tier),'Could not update stake.')}>
@@ -355,8 +361,10 @@ function Match(){
           <ReadyRoom duel={duel} busy={!!busy} onReady={()=>run('Confirming readiness…',()=>duel.ready(),'Could not confirm readiness.')}/>}
         {room?.settled && room.phase!==3 && <><h2>Room closed</h2>{newDuel}</>}
         {looking && !room.settled && <>
-          <label>Invite your rival<input readOnly value={link} onFocus={e=>e.target.select()}/></label>
-          <button className="primary" onClick={()=>navigator.clipboard.writeText(link).then(()=>setCopied(true),()=>setError('Select and copy the link above.'))}>{copied?'Copied':'Copy invite'}</button>
+          {!ENTRY_FREEZE && <>
+            <label>Invite your rival<input readOnly value={link} onFocus={e=>e.target.select()}/></label>
+            <button className="primary" onClick={()=>navigator.clipboard.writeText(link).then(()=>setCopied(true),()=>setError('Select and copy the link above.'))}>{copied?'Copied':'Copy invite'}</button>
+          </>}
           <button className="secondary" disabled={!!busy} onClick={()=>run('Canceling…',()=>duel.cancel(),'Cancellation failed. Check the room status.')}>Cancel room</button>
         </>}
         {room && room.phase!==10 && duel.seat===undefined && <p>This room is closed to new players.</p>}

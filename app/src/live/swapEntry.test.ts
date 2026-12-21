@@ -1,6 +1,8 @@
 import bs58 from 'bs58'
 import {PublicKey,TransactionInstruction,VersionedTransaction,type Connection} from '@solana/web3.js'
 import {expect,test,vi,afterAll,beforeEach} from 'vitest'
+// Keep the pre-freeze entry protocol under test. freeze.test.tsx exercises the shipped gate.
+vi.mock('./entryFreeze',()=>({ENTRY_FREEZE:'',assertEntriesOpen:()=>{}}))
 vi.stubGlobal('location',{search:'?live&net=mainnet'})
 afterAll(()=>vi.unstubAllGlobals())
 vi.mock('./network',()=>({quote:vi.fn(),send:vi.fn(),login:vi.fn(),wait:vi.fn(),sweep:vi.fn()}))
@@ -76,7 +78,8 @@ test('does not ask the wallet to approve a higher price after expiration',async(
   expect(duel.playing).toBe(false)
 })
 
-test('after a confirmed purchase and failed entry a fresh ticket uses the new balance',async()=>{
+test.each([false,true])('after purchase, failed entry uses the new balance (stale: %s)',async stale=>{
+  const reload='WickWar was updated. Reload the page to keep playing.'
   const {Duel}=await import('./duel')
   const {quote}=await import('./network')
   const stakes=[1000000000n,200000000n,3000000n,400000000n,500000n,5000000n]
@@ -84,7 +87,10 @@ test('after a confirmed purchase and failed entry a fresh ticket uses the new ba
   const signBatch=vi.fn(async(txs:VersionedTransaction[])=>txs)
   const connection={
     ...rpc,
-    sendRawTransaction:async()=>bs58.encode(new Uint8Array(64)),
+    sendRawTransaction:async()=>{
+      if(stale && data.readBigUInt64LE(64)===stakes[0]) throw Error(reload)
+      return bs58.encode(new Uint8Array(64))
+    },
     getSignatureStatuses:vi.fn().mockImplementationOnce(async()=>{
       data.writeBigUInt64LE(stakes[0],64)
       return {value:[{confirmationStatus:'confirmed',err:null}]}
@@ -98,7 +104,9 @@ test('after a confirmed purchase and failed entry a fresh ticket uses the new ba
   expect(ticket.transactions).toHaveLength(2)
   expect(ticket.receipt.networkFee).toBe(30247)
   for(const tx of ticket.transactions!) expect(Buffer.from(tx.message.compiledInstructions[1].data).readBigUInt64LE(1)).toBe(20000n)
-  await expect(duel.withTicket(ticket,()=>duel.enter(MINTS[0],stakes[0]))).rejects.toThrow('Swap confirmed')
+  const entry=duel.withTicket(ticket,()=>duel.enter(MINTS[0],stakes[0]))
+  await expect(entry).rejects.toThrow('Swap confirmed')
+  if(stale) await expect(entry).rejects.toThrow(reload)
   expect(duel.playing).toBe(false)
   expect(signBatch).toHaveBeenCalledWith(expect.any(Array),swap.tables)
   expect((await duel.preview(MINTS[0],stakes[0])).swap).toBeUndefined()
