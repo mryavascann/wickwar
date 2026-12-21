@@ -2,7 +2,7 @@
 
 **WickWar turns memecoin rivalry into a 1v1 duel for real coins.**
 
-You and your rival each stake $1 or $5 in the memecoin you fight as: BONK, PENGU, WIF, POPCAT, FARTCOIN or MEW. The fight runs on one live chart, the price of the two coins against each other: up means your coin is pulling ahead, down means your rival's is. Before each 20-second candle opens, you both secretly pick one of seven lines above or below its opening price. If the candle's wick touches your line, your hit lands, so you win by calling the move, not by your coin going up; if you both hit, the line farther from the opening price wins the round. Near lines hit more often, far lines win the clash, and each line works once per match. After three rounds the winner keeps their stake and takes 97% of the rival's; the other 3% goes to a weekly pool paid to the players of the coin with the most wins.
+You and your rival each stake $1 or $5 in the memecoin you fight as: BONK, PENGU, WIF, POPCAT, FARTCOIN or MEW. The fight runs on one live chart, the price of the two coins against each other: up means your coin is pulling ahead, down means your rival's is. Before each 20-second candle opens, you both secretly pick one of seven lines above or below its opening price. If the candle's wick touches your line, your hit lands, so you win by calling the move, not by your coin going up; if you both hit, the line farther from the opening price wins the round. Near lines hit more often, far lines win the clash, and each line works once per match. After three rounds the winner keeps their stake and takes 97% of the rival's; the other 3% goes to that pairing's weekly pot, paid to the players of whichever of the two coins wins more duels that week.
 
 Picks live in a MagicBlock Private Ephemeral Rollup inside a TEE (a sealed hardware enclave), so your rival can't read them. MagicBlock's Hydra crank, an on-chain timer, reads both prices from the MagicBlock oracle every 0.5 seconds, 40 times per candle, so even a short wick counts. A session key signs your picks, so there are no wallet pop-ups mid-fight.
 
@@ -14,8 +14,8 @@ Picks live in a MagicBlock Private Ephemeral Rollup inside a TEE (a sealed hardw
 
 **Try it**
 
-1. **Free trial, one minute, no wallet.** Open [wickwar.xyz](https://wickwar.xyz/) and pick Free trial. You fight a bot on prices recorded from MagicBlock's TEE oracle.
-2. **Live duel on mainnet.** Open [wickwar.xyz/?live](https://wickwar.xyz/?live), connect Phantom, pick your fighter and stake, and press Quick match: it joins a rival waiting with the same stake, or opens your room. If your wallet doesn't hold your coin yet, one wallet request swaps SOL for the stake through Jupiter and enters the match; the app shows the SOL needed before you sign. When your rival joins, both press Ready. Best on a desktop browser.
+1. **Free trial, two minutes, no wallet.** Open [wickwar.xyz](https://wickwar.xyz/) and pick Free trial. You fight a bot on prices recorded from MagicBlock's TEE oracle.
+2. **Live duel on mainnet.** Open [wickwar.xyz/?live](https://wickwar.xyz/?live), connect Phantom, pick your fighter and stake, and press Quick match: it joins a rival waiting with the same stake, or opens your room. If your wallet doesn't hold your coin yet, one wallet request swaps SOL for the stake through Jupiter and enters the match; the app shows the SOL needed before you sign. If nobody is waiting, your room stays open until a rival joins, and Cancel room returns your stake. When your rival joins, both press Ready. Best on a desktop browser.
 3. **Devnet duel.** The same at [wickwar.xyz/?live&net=devnet](https://wickwar.xyz/?live&net=devnet) with Phantom's Testnet Mode and SOL from the [Solana faucet](https://faucet.solana.com). Test tokens arrive on entry. To fight yourself, use two browser profiles with two wallets.
 
 ![The pick screen: seven lines from +3 to -3, the BONK / POPCAT chart, the live candle on the right and the bot's hidden pick](docs/pick-and-candle.jpg)
@@ -29,7 +29,7 @@ Picks live in a MagicBlock Private Ephemeral Rollup inside a TEE (a sealed hardw
 | Program, mainnet and devnet | [`B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ`](https://explorer.solana.com/address/B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ) · [devnet](https://explorer.solana.com/address/B77wKux3Uyjb97XkWth84NqRoateymRe859BQcvqyZMZ?cluster=devnet) |
 | Mainnet match | [FARTCOIN vs WIF, settled on Solana](https://explorer.solana.com/tx/3K4ZHiMRArhNHQUJ87Ac5HnAmASVgCzNnpEX1NzpP5JkKUhhyaHZ4yDtR46MAkMXzzZpZ9k9SWc1E4GCwsNzApHw) |
 | Privacy proof | [Recorded devnet match](onchain/proof/devnet-match-2026-12-20.md): the rival's read of a pick returns `hidden` |
-| Price timer proof | [183 of 186 wick calls right at 0.5 s ticks](experiments/timer-proof/) |
+| Price timer proof | [183 of 186 wick calls right at 0.5 s ticks](experiments/timer-proof/), in a separate 10-minute devnet experiment on BONK / PENGU |
 | MagicBlock fee | 0.0015 SOL per player per match; match account rent is returned |
 | Team | Buğra Yavaşcan · GitHub [@mryavascann](https://github.com/mryavascann) · X [@wickwarxyz](https://x.com/wickwarxyz) |
 
@@ -37,7 +37,7 @@ Picks live in a MagicBlock Private Ephemeral Rollup inside a TEE (a sealed hardw
 
 | # | Do this | What you'll see |
 |---|---|---|
-| 1 | [Play one free match](https://wickwar.xyz/) | The whole loop: a hidden pick, the live candle, the hit replay and the round result |
+| 1 | [Play one free match](https://wickwar.xyz/) | The whole loop on recorded oracle prices: a hidden pick, the candle, the hit replay and the round result |
 | 2 | [Open a mainnet settlement](https://explorer.solana.com/tx/3K4ZHiMRArhNHQUJ87Ac5HnAmASVgCzNnpEX1NzpP5JkKUhhyaHZ4yDtR46MAkMXzzZpZ9k9SWc1E4GCwsNzApHw) | Program `B77w…ZMZ` runs `Settle` on Solana mainnet and pays the winner in real coins |
 | 3 | [Open the recorded devnet match](onchain/proof/devnet-match-2026-12-20.md) | `"bReadsChoiceA": "hidden"`, `"publicReadsChoiceA": "hidden"` and `"choicesAbsentOnL1": true`, with every transaction linked |
 | 4 | [Open the timer proof](experiments/timer-proof/) | Hydra ticks every 0.5 s agreed with a 250 ms reference on 183 of 186 wick calls; ticks every 2 s agreed on 169 |
@@ -53,7 +53,7 @@ Picks live in a MagicBlock Private Ephemeral Rollup inside a TEE (a sealed hardw
 ## How a match works
 
 1. Once your rival joins, both of you press Ready within 2 minutes. If only one player does, that player wins as if they had won the match, and if neither does, both stakes return.
-2. You have 8 seconds to secretly pick one of seven lines (−3 to +3), and you can't reuse a line. The next pick opens after the hit replay.
+2. You have 8 seconds (10 in the free trial) to secretly pick one of seven lines (−3 to +3), and you can't reuse a line. The next pick opens after the hit replay.
 3. You hit if the price touches your line during the 20-second candle. If you both hit, the line farther from the opening price wins the round.
 4. Whoever leads after three rounds keeps their coins and takes 97% of the rival's stake.
 5. A tie triggers one extra round, then the greater total distance of successful hits wins, and a remaining tie refunds both players.
@@ -75,22 +75,22 @@ Each player pays 0.0015 SOL per live match in MagicBlock fees. Settlement return
 | MagicBlock piece | What it does in WickWar | Without it | Code | Proof |
 |---|---|---|---|---|
 | Private Ephemeral Rollup (TEE) | Each pick is an ephemeral account inside the TEE; only that player and their session key may read it, and it closes when the match ends | A pick on Solana's base layer is public, so the second player could read it and counter | [`per.rs`](onchain/programs/wickwar/src/per.rs) | [devnet match](onchain/proof/devnet-match-2026-12-20.md) |
-| Ephemeral Rollup delegation | Only the room is delegated for the match; the result commits back to Solana at settlement | Every pick and price tick would be a paid base-layer transaction | [`per.rs`](onchain/programs/wickwar/src/per.rs), [`lib.rs`](onchain/programs/wickwar/src/lib.rs) | `delegate_match` in the [devnet match](onchain/proof/devnet-match-2026-12-20.md) |
+| Ephemeral Rollup delegation | Only the room is delegated for the match; it commits back to Solana when the match ends, and `settle` then pays out on the base layer | Every pick and price tick would be a paid base-layer transaction | [`per.rs`](onchain/programs/wickwar/src/per.rs), [`lib.rs`](onchain/programs/wickwar/src/lib.rs) | `delegate_match` in the [devnet match](onchain/proof/devnet-match-2026-12-20.md) |
 | Hydra crank | Calls `tick` every 50 slots (0.5 s) inside the rollup, 40 price samples per 20-second candle | Polling every 2 s missed short spikes: 169 of 186 instead of 183 | [`lib.rs`](onchain/programs/wickwar/src/lib.rs), [`engine`](onchain/engine/src/lib.rs) | [timer proof](experiments/timer-proof/) |
 | MagicBlock oracle (Pyth Lazer feeds) | Reads both coins' prices inside the TEE and rejects prices older than 3 seconds or not fully verified | No trusted price inside the private rollup | [`oracle.rs`](onchain/programs/wickwar/src/oracle.rs) | [timer proof](experiments/timer-proof/) |
-| Session key | You sign once to enter; a per-room session key signs your picks inside the rollup, with no pop-ups or fees during the fight | A wallet pop-up for every pick inside an 8-second window | [`session.ts`](app/src/live/session.ts) | [devnet match](onchain/proof/devnet-match-2026-12-20.md) |
+| Session key (WickWar's own, one per room) | You sign once to enter; a per-room session key signs your picks inside the rollup, with no pop-ups or fees during the fight | A wallet pop-up for every pick inside an 8-second window | [`session.ts`](app/src/live/session.ts) | [devnet match](onchain/proof/devnet-match-2026-12-20.md) |
 | Solana base layer | Escrow, payouts and the weekly pool, in real SPL tokens | | [`funds.rs`](onchain/programs/wickwar/src/funds.rs) | [mainnet settlements](#on-chain-proof) |
 
 ## Weekly pool
 
-3% of every loser's stake goes to a weekly pool. Each week, the pool pays the players of the coin that won the most matches, split by their counted wins. Open **Pool** in a live duel ([wickwar.xyz/?live&pool](https://wickwar.xyz/?live&pool)) to see both coin totals and your wins, then **Claim** when the week ends.
+3% of every loser's stake goes to a weekly pot for that coin pairing, so BONK vs PENGU and BONK vs WIF each have their own. Each week, a pot pays the players of the coin with more counted wins in that pairing, split by their counted wins. Open **Pool** in a live duel ([wickwar.xyz/?live&pool](https://wickwar.xyz/?live&pool)) to see both coin totals and your wins, then **Claim** when the week ends.
 
 <details>
 <summary>Full pool rules</summary>
 
 Each decisive match adds its fee to the pool for the period when the second player joined. Matches between the same two wallets that started on the same UTC day earn at most one win for the league. The first decisive result to settle earns that win for the winner's coin. Swapping seats or switching coins does not reset the limit. Rematches still pay out and contribute fees.
 
-The coin with the most counted wins leads the league. If both coins tie, both lead. Your share of **each token** is your counted wins for the leaders divided by all counted wins for the leaders. For example, if BONK leads with 10 wins and you earned 2 of them, you receive 20% of both token balances, rounded down to whole base units.
+In each pairing, the coin with more counted wins leads. If both coins tie, both lead. Your share of **each token** is your counted wins for the leaders divided by all counted wins for the leaders. For example, if BONK leads with 10 wins and you earned 2 of them, you receive 20% of both token balances, rounded down to whole base units.
 
 Mainnet periods last seven days from the Unix epoch. Claims open one hour after each period ends. Devnet uses 15-minute periods and a one-minute wait. The first claim fixes both balances and the standings. Later fees stay in the pool.
 

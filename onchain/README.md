@@ -31,7 +31,7 @@ Each player pays 0.0015 SOL per live match in MagicBlock fees. Match account ren
 - Board fields appended in this version require new rooms. The first `tick_count` bits of `fresh_bits` record accepted ticks from match start, least significant bit first. A set bit means both prices passed validation and freshness checks.
 - `invalid_reason` is 0 for no error, 1 for missing opening prices, 2 for lock failure, 3 for a gap over six seconds, 4 for more than 25% stale samples, 5 for invalid ppm arithmetic, 6 for a round or sample limit and 7 for cancellation or timeout.
 - Results are 0 pending, 1 A, 2 B, 3 draw and 4 invalid. Wait for the room to return to program ownership on L1. Supply both writable player wallets and all four player associated token accounts (ATAs) at settlement.
-- `cancel_room` refunds an unmatched creator. `expire` invalidates a joined room after 120 seconds without delegation. `finish` retries a finished return or invalidates a stalled rollup after 180 seconds from join before start, or more than 15 seconds without ticks during play. Call `settle` after return.
+- `cancel_room` refunds an unmatched creator. `expire` invalidates a joined room after 120 seconds without delegation. `finish` retries a finished return or closes a room that has not started 120 seconds after join (a lone Ready wins, otherwise both stakes return), or invalidates a match after more than 15 seconds without ticks during play. Call `settle` after return.
 
 ## Settlement and league
 
