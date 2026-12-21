@@ -18,9 +18,9 @@ Picks live in a MagicBlock Private Ephemeral Rollup inside a TEE (a sealed hardw
 2. **Live duel on mainnet.** Open [wickwar.xyz/?live](https://wickwar.xyz/?live), connect Phantom, pick your fighter and stake, and press Quick match: it joins a rival waiting with the same stake, or opens your room. If your wallet doesn't hold your coin yet, one wallet request swaps SOL for the stake through Jupiter and enters the match; the app shows the SOL needed before you sign. If nobody is waiting, your room stays open until a rival joins, and Cancel room returns your stake. When your rival joins, both press Ready. Best on a desktop browser.
 3. **Devnet duel.** The same at [wickwar.xyz/?live&net=devnet](https://wickwar.xyz/?live&net=devnet) with Phantom's Testnet Mode and SOL from the [Solana faucet](https://faucet.solana.com). Test tokens arrive on entry. To fight yourself, use two browser profiles with two wallets.
 
-![The pick screen: seven lines from +3 to -3, the BONK / POPCAT chart, the live candle on the right and the bot's hidden pick](docs/pick-and-candle.jpg)
+![One free-trial round: BONK picks +3, the bot's pick stays hidden, the 20-second candle runs, and POPCAT takes the round](docs/gameplay.gif)
 
-*The pick screen. Up is BONK ahead, down is POPCAT ahead. You picked +3 (green); the bot's pick stays a ? until the candle closes. The live candle on the right grows as the price moves, and the hit chances are on the right edge.*
+*One round of the free trial, 10 seconds: you pick +3, the bot's pick stays a ?, the candle runs on the BONK / POPCAT chart, and POPCAT takes the round.*
 
 [![WickWar demo video, 2 minutes](docs/demo-thumbnail.jpg)](https://youtu.be/gVLjk7hr1qM)
 
@@ -52,6 +52,10 @@ Picks live in a MagicBlock Private Ephemeral Rollup inside a TEE (a sealed hardw
 | Demo | [2-minute video](https://youtu.be/gVLjk7hr1qM) with English captions |
 
 ## How a match works
+
+![The pick screen: seven lines from +3 to -3, the BONK / POPCAT chart, the live candle on the right and the bot's hidden pick](docs/pick-and-candle.jpg)
+
+*The pick screen. Up is BONK ahead, down is POPCAT ahead. You picked +3 (green); the bot's pick stays a ? until the candle closes. The live candle on the right grows as the price moves, and the hit chances are on the right edge.*
 
 1. Once your rival joins, both of you press Ready within 2 minutes. If only one player does, that player wins as if they had won the match, and if neither does, both stakes return.
 2. You have 8 seconds (10 in the free trial) to secretly pick one of seven lines (−3 to +3), and you can't reuse a line. The next pick opens after the hit replay.
